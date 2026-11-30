@@ -300,6 +300,10 @@ class Storage:
         return None, None
 
     BUY_PRESSURE_HALF_LIFE = 0.02
+    # 2026-11-30 15:20:00 UTC — cutoff right before the first H=2% Buy Pressure snapshot (1796052130).
+    # All pre-cutoff buy_pressure_pct points (legacy 75% / ±10% formulas) are nulled out while keeping
+    # Buy (₿) and Sell (PP) order book history intact.
+    BUY_PRESSURE_H2_START_TS = 1796052000
 
     @staticmethod
     def compute_weighted_depth_money(
@@ -354,16 +358,44 @@ class Storage:
         return round((buy_w / total_w) * 100, 1) if total_w > 0 else 50.0
 
     @staticmethod
+    def clean_orderbook_history(history: dict[str, Any]) -> dict[str, Any]:
+        """
+        Migrates legacy 'liquidity_pct' -> 'buy_pressure_pct' and nulls out any
+        buy_pressure_pct entries recorded prior to BUY_PRESSURE_H2_START_TS so the
+        chart and future backtests only contain pure H=2% values.
+        """
+        if not isinstance(history, dict) or "items" not in history:
+            return history
+        labels = history.get("labels") or []
+        cutoff_ts = Storage.BUY_PRESSURE_H2_START_TS
+        nulled_points = 0
+
+        for item_hist in (history.get("items") or {}).values():
+            if not isinstance(item_hist, dict):
+                continue
+            if "liquidity_pct" in item_hist:
+                legacy_series = item_hist.pop("liquidity_pct")
+                if "buy_pressure_pct" not in item_hist:
+                    item_hist["buy_pressure_pct"] = legacy_series
+            bp_series = item_hist.get("buy_pressure_pct")
+            if isinstance(bp_series, list) and labels:
+                limit = min(len(bp_series), len(labels))
+                for idx in range(limit):
+                    if labels[idx] < cutoff_ts and bp_series[idx] is not None:
+                        bp_series[idx] = None
+                        nulled_points += 1
+
+        if nulled_points > 0:
+            logger.info(
+                f"OrderBookHistory cleaner: cleared {nulled_points} legacy pre-H=2% buy_pressure_pct points."
+            )
+        return history
+
+    @staticmethod
     def load_orderbook_history() -> dict[str, Any]:
         raw = Storage._read_json(config.HISTORY_ORDERBOOK_FILE)
         if isinstance(raw, dict) and "labels" in raw and "items" in raw:
-            # Migrate legacy 'liquidity_pct' series key -> 'buy_pressure_pct' in-place
-            for item_hist in raw.get("items", {}).values():
-                if isinstance(item_hist, dict) and "liquidity_pct" in item_hist:
-                    legacy_series = item_hist.pop("liquidity_pct")
-                    if "buy_pressure_pct" not in item_hist:
-                        item_hist["buy_pressure_pct"] = legacy_series
-            return raw
+            return Storage.clean_orderbook_history(raw)
         return {
             "labels": [],
             "items": {
@@ -385,6 +417,7 @@ class Storage:
     def append_orderbook_snapshot(
         history: dict[str, Any], snapshot: dict[str, Any]
     ) -> dict[str, Any]:
+        Storage.clean_orderbook_history(history)
         now_ts = int(datetime.now(timezone.utc).timestamp())
         history["labels"].append(now_ts)
         prev_len = len(history["labels"]) - 1
@@ -402,18 +435,18 @@ class Storage:
 
         for item in config.ALL_MARKET_ITEMS:
             if item not in history["items"]:
-                history["items"][item] = {k: [0] * prev_len for k in metrics_keys}
+                history["items"][item] = {
+                    k: ([None] * prev_len if k == "buy_pressure_pct" else [0] * prev_len)
+                    for k in metrics_keys
+                }
 
             item_hist = history["items"][item]
-            if "liquidity_pct" in item_hist:
-                legacy_series = item_hist.pop("liquidity_pct")
-                if "buy_pressure_pct" not in item_hist:
-                    item_hist["buy_pressure_pct"] = legacy_series
             for k in metrics_keys:
+                pad_val = None if k == "buy_pressure_pct" else 0
                 if k not in item_hist:
-                    item_hist[k] = [0] * prev_len
+                    item_hist[k] = [pad_val] * prev_len
                 while len(item_hist[k]) < prev_len:
-                    item_hist[k].insert(0, 0)
+                    item_hist[k].insert(0, pad_val)
 
             it_snap = snapshot.get(item, {})
             sell_block = it_snap.get("sell", it_snap)
@@ -483,6 +516,236 @@ class Storage:
     @staticmethod
     def save_orderbook_history(history: dict[str, Any]) -> None:
         Storage._write_json(config.HISTORY_ORDERBOOK_FILE, history)
+
+    # =========================================================================
+    # 2B. FORECASTING SIGNAL RESEARCH LOG (data_store/signal_history.json.gz)
+    # =========================================================================
+
+    SIGNAL_HISTORY_METRICS = (
+        "best_bid",
+        "best_ask",
+        "buy_w2",
+        "sell_w2",
+        "bp_top1",
+        "bp_h1",
+        "bp_h2",
+        "bp_h3",
+        "bp_h5",
+        "buy_top1_btc",
+        "sell_top1_btc",
+        "taker_buy_pct_15m",
+        "vol_15m_btc",
+        "tx_15m",
+        "vwap_15m",
+    )
+
+    @staticmethod
+    def load_signal_history() -> dict[str, Any]:
+        raw = Storage._read_json_gz(config.HISTORY_SIGNALS_FILE)
+        if isinstance(raw, dict) and "labels" in raw and "items" in raw:
+            return raw
+        return {
+            "version": 1,
+            "started_at": Storage.BUY_PRESSURE_H2_START_TS,
+            "labels": [],
+            "items": {
+                item: {k: [] for k in Storage.SIGNAL_HISTORY_METRICS}
+                for item in config.ALL_MARKET_ITEMS
+            },
+        }
+
+    @staticmethod
+    def append_signal_snapshot(
+        history: dict[str, Any],
+        ob_snapshot: dict[str, Any],
+        trades_cache: dict[str, Any] | None = None,
+        now_ts: int | None = None,
+    ) -> dict[str, Any]:
+        """
+        Records a compact microstructure & order-flow snapshot per item for future
+        price-direction backtesting (stored only in data_store/signal_history.json.gz).
+        Uses zero extra API calls — computed purely from latest_orderbook + raw_trades.
+        """
+        if not isinstance(ob_snapshot, dict) or not ob_snapshot:
+            return history
+
+        snap_ts = int(now_ts if now_ts is not None else datetime.now(timezone.utc).timestamp())
+        labels = history.setdefault("labels", [])
+        prev_ts = labels[-1] if labels else None
+
+        # Guard against duplicate appends within 2 minutes (e.g. manual re-runs)
+        if prev_ts is not None and abs(snap_ts - prev_ts) < 120:
+            logger.info(
+                f"Signal history already recorded at {prev_ts} ({snap_ts - prev_ts}s ago); skipping duplicate."
+            )
+            return history
+
+        prev_len = len(labels)
+        use_prev_window = prev_ts is not None and 0 < (snap_ts - prev_ts) <= 3600
+        window_start = prev_ts if use_prev_window else (snap_ts - 900)
+
+        # Group recent executed trades within (window_start, snap_ts] by itemCode
+        trades_by_item: dict[str, list[tuple[float, float, float, int]]] = {}
+        raw_trades = (trades_cache or {}).get("raw_trades") or []
+        for tx in raw_trades:
+            if not isinstance(tx, dict):
+                continue
+            code = tx.get("itemCode")
+            if code not in config.ALL_MARKET_ITEMS:
+                continue
+            qty = int(tx.get("quantity", 0) or 0)
+            money = float(tx.get("money", 0.0) or 0.0)
+            created_str = tx.get("createdAt")
+            if qty <= 0 or money <= 0 or not created_str:
+                continue
+            try:
+                tx_ts = datetime.fromisoformat(
+                    str(created_str).replace("Z", "+00:00")
+                ).timestamp()
+            except Exception:
+                continue
+            if tx_ts <= window_start or tx_ts > snap_ts:
+                continue
+            trades_by_item.setdefault(code, []).append((tx_ts, money / qty, money, qty))
+
+        for tlist in trades_by_item.values():
+            tlist.sort(key=lambda r: r[0])
+
+        items_map = history.setdefault("items", {})
+        labels.append(snap_ts)
+
+        for item in config.ALL_MARKET_ITEMS:
+            if item not in items_map:
+                items_map[item] = {k: [None] * prev_len for k in Storage.SIGNAL_HISTORY_METRICS}
+            item_hist = items_map[item]
+            for k in Storage.SIGNAL_HISTORY_METRICS:
+                if k not in item_hist:
+                    item_hist[k] = [None] * prev_len
+                while len(item_hist[k]) < prev_len:
+                    item_hist[k].insert(0, None)
+
+            it_snap = ob_snapshot.get(item, {})
+            sell_block = it_snap.get("sell", it_snap)
+            buy_block = it_snap.get("buy", it_snap.get("buy_depth", {}))
+            s_ladder = sell_block.get("ladder", it_snap.get("ladder", [])) or []
+            b_ladder = buy_block.get("ladder", []) or []
+
+            best_bid = (
+                round(float(b_ladder[0].get("p", b_ladder[0].get("price", 0.0))), 4)
+                if b_ladder
+                else 0.0
+            )
+            best_ask = (
+                round(float(s_ladder[0].get("p", s_ladder[0].get("price", 0.0))), 4)
+                if s_ladder
+                else 0.0
+            )
+
+            if b_ladder and best_bid > 0:
+                b0_q = int(b_ladder[0].get("q", b_ladder[0].get("quantity", 0)))
+                buy_top1_btc = round(float(b_ladder[0].get("m", best_bid * b0_q)), 2)
+            else:
+                buy_top1_btc = 0.0
+
+            if s_ladder and best_ask > 0:
+                s0_q = int(s_ladder[0].get("q", s_ladder[0].get("quantity", 0)))
+                sell_top1_btc = round(float(s_ladder[0].get("m", best_ask * s0_q)), 2)
+            else:
+                sell_top1_btc = 0.0
+
+            tot_top1 = buy_top1_btc + sell_top1_btc
+            bp_top1 = round((buy_top1_btc / tot_top1) * 100, 1) if tot_top1 > 0 else None
+
+            def _weighted_pair(half_life: float) -> tuple[float, float, float | None]:
+                bw = Storage.compute_weighted_depth_money(b_ladder, best_bid, True, half_life)
+                sw = Storage.compute_weighted_depth_money(s_ladder, best_ask, False, half_life)
+                tot = bw + sw
+                bp = round((bw / tot) * 100, 1) if tot > 0 else None
+                return bw, sw, bp
+
+            _, _, bp_h1 = _weighted_pair(0.01)
+            buy_w2_raw, sell_w2_raw, bp_h2 = _weighted_pair(0.02)
+            _, _, bp_h3 = _weighted_pair(0.03)
+            _, _, bp_h5 = _weighted_pair(0.05)
+
+            # Taker Buy % via Lee-Ready Quote Rule (linearly interpolated mid from prev -> cur) + Tick Rule tiebreaker
+            prev_bid = item_hist["best_bid"][-1] if prev_len > 0 else None
+            prev_ask = item_hist["best_ask"][-1] if prev_len > 0 else None
+            prev_mid = (
+                (float(prev_bid) + float(prev_ask)) / 2.0
+                if (prev_bid and prev_ask and prev_bid > 0 and prev_ask > 0)
+                else 0.0
+            )
+            cur_mid = (best_bid + best_ask) / 2.0 if (best_bid > 0 and best_ask > 0) else 0.0
+
+            item_trades = trades_by_item.get(item) or []
+            buy_vol = 0.0
+            sell_vol = 0.0
+            total_money = 0.0
+            total_units = 0
+            last_tx_price: float | None = None
+            span = float(snap_ts - prev_ts) if use_prev_window and prev_ts is not None else 0.0
+
+            for tx_ts, tx_price, tx_money, tx_qty in item_trades:
+                total_money += tx_money
+                total_units += tx_qty
+
+                if use_prev_window and prev_mid > 0 and cur_mid > 0 and span > 0:
+                    alpha = min(1.0, max(0.0, (tx_ts - prev_ts) / span))
+                    ref_mid = prev_mid + alpha * (cur_mid - prev_mid)
+                else:
+                    ref_mid = cur_mid if cur_mid > 0 else prev_mid
+
+                if ref_mid > 0:
+                    if tx_price > ref_mid + 1e-9:
+                        buy_vol += tx_money
+                    elif tx_price < ref_mid - 1e-9:
+                        sell_vol += tx_money
+                    elif last_tx_price is not None and tx_price > last_tx_price + 1e-9:
+                        buy_vol += tx_money
+                    elif last_tx_price is not None and tx_price < last_tx_price - 1e-9:
+                        sell_vol += tx_money
+                    else:
+                        buy_vol += tx_money * 0.5
+                        sell_vol += tx_money * 0.5
+                last_tx_price = tx_price
+
+            classified_vol = buy_vol + sell_vol
+            taker_buy_pct_15m = (
+                round((buy_vol / classified_vol) * 100, 1) if classified_vol > 0 else None
+            )
+            vol_15m_btc = round(total_money, 2)
+            tx_15m = len(item_trades)
+            vwap_15m = round(total_money / total_units, 4) if total_units > 0 else None
+
+            item_hist["best_bid"].append(best_bid if best_bid > 0 else None)
+            item_hist["best_ask"].append(best_ask if best_ask > 0 else None)
+            item_hist["buy_w2"].append(round(buy_w2_raw, 2))
+            item_hist["sell_w2"].append(round(sell_w2_raw, 2))
+            item_hist["bp_top1"].append(bp_top1)
+            item_hist["bp_h1"].append(bp_h1)
+            item_hist["bp_h2"].append(bp_h2)
+            item_hist["bp_h3"].append(bp_h3)
+            item_hist["bp_h5"].append(bp_h5)
+            item_hist["buy_top1_btc"].append(buy_top1_btc)
+            item_hist["sell_top1_btc"].append(sell_top1_btc)
+            item_hist["taker_buy_pct_15m"].append(taker_buy_pct_15m)
+            item_hist["vol_15m_btc"].append(vol_15m_btc)
+            item_hist["tx_15m"].append(tx_15m)
+            item_hist["vwap_15m"].append(vwap_15m)
+
+        if len(labels) > config.MAX_HISTORY_POINTS:
+            history["labels"] = labels[-config.MAX_HISTORY_POINTS :]
+            for item_data in items_map.values():
+                for k in item_data:
+                    if isinstance(item_data[k], list):
+                        item_data[k] = item_data[k][-config.MAX_HISTORY_POINTS :]
+
+        return history
+
+    @staticmethod
+    def save_signal_history(history: dict[str, Any]) -> None:
+        Storage._write_json_gz(config.HISTORY_SIGNALS_FILE, history)
 
     # =========================================================================
     # 3. TRADES, DAILY STATS, LEADERBOARDS & PLAYERS CACHE
@@ -1301,8 +1564,8 @@ class Storage:
             if "buy_pressure_pct" not in it_hist or len(it_hist["buy_pressure_pct"]) < hist_len:
                 existing_bp = list(it_hist.get("buy_pressure_pct") or [])
                 while len(existing_bp) < hist_len:
-                    existing_bp.insert(0, 0)
-                if hist_len > 0 and not existing_bp[-1]:
+                    existing_bp.insert(0, None)
+                if hist_len > 0 and existing_bp[-1] is None:
                     existing_bp[-1] = cur_bp_pct
                 it_hist["buy_pressure_pct"] = existing_bp
 

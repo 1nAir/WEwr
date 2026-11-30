@@ -13,6 +13,7 @@ HISTORY_PROFITABILITY_FILE = os.path.join(DATA_STORE_DIR, "history_profitability
 
 LATEST_ORDERBOOK_FILE = os.path.join(DATA_STORE_DIR, "latest_orderbook.json")
 HISTORY_ORDERBOOK_FILE = os.path.join(DATA_STORE_DIR, "history_orderbook.json")
+HISTORY_SIGNALS_FILE = os.path.join(DATA_STORE_DIR, "signal_history.json.gz")
 
 LATEST_TRADES_FILE = os.path.join(DATA_STORE_DIR, "latest_trades.json.gz")
 LEGACY_LATEST_TRADES_FILE = os.path.join(DATA_STORE_DIR, "latest_trades.json")

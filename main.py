@@ -85,6 +85,23 @@ def run_trades(client: TRPCClient) -> None:
     logger.info("Market trades history updated successfully.")
 
 
+def run_signals() -> None:
+    """Appends a compact order-book + order-flow research snapshot to data_store/signal_history.json.gz."""
+    logger.info("--- Recording Forecasting Signal Research Snapshot ---")
+    ob_snapshot, _ = Storage.load_latest_orderbook()
+    trades_cache, _ = Storage.load_latest_trades()
+    if not ob_snapshot:
+        logger.warning("Skipping signal snapshot: latest_orderbook.json not found.")
+        return
+
+    history = Storage.load_signal_history()
+    history = Storage.append_signal_snapshot(history, ob_snapshot, trades_cache)
+    Storage.save_signal_history(history)
+    logger.info(
+        f"Saved signal research history ({len(history.get('labels', []))} points) to {config.HISTORY_SIGNALS_FILE}"
+    )
+
+
 def run_leaderboards(client: TRPCClient) -> None:
     """Builds pre-aggregated Top-25 leaderboards for live order book and historical trades."""
     logger.info("--- Starting Market Leaderboards Generation ---")
@@ -180,6 +197,7 @@ def main() -> None:
             "orderbook",
             "depth",
             "trades",
+            "signals",
             "leaderboards",
             "build",
             "all",
@@ -236,6 +254,9 @@ def main() -> None:
 
         if args.task in ("trades", "all"):
             run_trades(client)
+
+        if args.task in ("signals", "all"):
+            run_signals()
 
         if args.task in ("leaderboards", "all"):
             run_leaderboards(client)
