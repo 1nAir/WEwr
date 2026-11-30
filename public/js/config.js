@@ -33,6 +33,7 @@ export const GUIDE_CONTENT = {
   `,
   orderbook: `
     <div style="display:flex;flex-direction:column;gap:8px;font-size:0.83rem">
+      <div><strong class="text-buy">⚖️ Buy Pressure (%)</strong> — Distance-weighted Order Book Imbalance (<code>H = 2%</code> half-life from Best Bid / Best Ask). Orders near the spread carry the highest weight (<code>0% → 100%</code>, <code>2% → 50%</code>, <code>4% → 25%</code>), measuring near-term buying vs selling pressure.</div>
       <div><strong class="text-buy">🟢 Buy Depth (Bids)</strong> — Active buy orders sorted by total ₿ locked on the market. Click any price row to simulate selling into buy orders down to that price.</div>
       <div><strong class="text-sell">🔴 Sell Depth (Asks)</strong> — Active sell orders sorted by total PP listed on the market. Click any price row to simulate buying out the market up to that price.</div>
       <div class="text-muted" style="font-size:0.78rem">Extreme orders (≥2x Ask or ≤0.5x Bid) are grouped at the bottom of the ladder.</div>

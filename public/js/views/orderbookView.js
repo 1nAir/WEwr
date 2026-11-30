@@ -14,9 +14,11 @@ import { renderSparklineSvg } from '../components/sparkline.js';
 import { HistoryChartWidget } from '../components/historyChart.js';
 
 const COMPACT_TIER_LIMIT = 8;
+const BUY_PRESSURE_HALF_LIFE = 0.02;
 
 /**
  * View Module: Market Subtab 1 — Unified Order Book (Buy & Sell Depth Combined).
+ * - Buy Pressure (%) measures exponentially distance-weighted Order Book Imbalance (H=2%).
  * - Buy Demand column is sorted & measured primarily by Money on market (₿).
  * - Sell Supply column is sorted & measured primarily by Production Points (PP) on market.
  * - Price ladders render cumulative market volume shading across each row and inline
@@ -26,7 +28,7 @@ export class OrderBookView {
   constructor(mountEl) {
     this.mountEl = mountEl;
     this.data = null;
-    this.sortField = 'sell_pp'; // 'name' | 'spread' | 'buy_btc' | 'sell_pp'
+    this.sortField = 'sell_pp'; // 'buy_pressure' | 'spread' | 'buy_btc' | 'sell_pp'
     this.sortDesc = true;
     this.expandedItems = new Set();
 
@@ -53,8 +55,10 @@ export class OrderBookView {
         <table class="terminal-table">
           <thead>
             <tr>
-              <th class="sortable ${this.sortField === 'name' ? 'sorted' : ''}" data-sort="name" style="width:32%;text-align:left" title="Sort by ±10% Depth Liquidity (%)">
-                Liquidity ${this.renderSortArrow('name')}
+              <th class="sortable ${this.sortField === 'buy_pressure' ? 'sorted' : ''}" data-sort="buy_pressure" style="width:32%;text-align:left" title="Sort by Buy Pressure (%) — distance-weighted Order Book Imbalance (H=2%)">
+                <span class="desktop-only">Buy Pressure</span>
+                <span class="mobile-only">Pressure</span>
+                ${this.renderSortArrow('buy_pressure')}
               </th>
               <th class="sortable ${this.sortField === 'spread' ? 'sorted' : ''}" data-sort="spread" style="width:24%;text-align:right" title="Sort by Spread (%)">
                 Spread ${this.renderSortArrow('spread')}
@@ -138,18 +142,11 @@ export class OrderBookView {
       const metaB = store.getItemMeta(b);
       let cmp = 0;
 
-      if (this.sortField === 'name') {
-        const buyA = this.compute10PctDepthMoney(itA.buy, itA.best_bid, true);
-        const sellA = this.compute10PctDepthMoney(itA.sell, itA.best_ask, false);
-        const totA = buyA + sellA;
-        const pctA = totA > 0 ? (buyA / totA) * 100 : 50;
+      if (this.sortField === 'buy_pressure') {
+        const bpA = this.computeBuyPressure(itA).pctExact;
+        const bpB = this.computeBuyPressure(itB).pctExact;
 
-        const buyB = this.compute10PctDepthMoney(itB.buy, itB.best_bid, true);
-        const sellB = this.compute10PctDepthMoney(itB.sell, itB.best_ask, false);
-        const totB = buyB + sellB;
-        const pctB = totB > 0 ? (buyB / totB) * 100 : 50;
-
-        cmp = pctA - pctB;
+        cmp = bpA - bpB;
         if (cmp === 0) {
           cmp = (metaA?.name || a).localeCompare(metaB?.name || b);
         }
@@ -181,27 +178,54 @@ export class OrderBookView {
   }
 
   /**
-   * Computes total ₿ volume within ±10% of the top-of-book price (inclusive):
-   * - Buy (Bids): tiers with price >= best_bid * 0.90
-   * - Sell (Asks): tiers with price <= best_ask * 1.10
+   * Computes exponentially distance-weighted ₿ depth from the top-of-book price:
+   * w(d) = 0.5 ** (d / halfLife), where:
+   * - Buy (Bids):  d = max(0, (best_bid - price) / best_bid)
+   * - Sell (Asks): d = max(0, (price - best_ask) / best_ask)
+   * With halfLife = 0.02 (2%):
+   *   0% -> 100%, 1% -> 71%, 2% -> 50%, 4% -> 25%, 6% -> 12.5%, 10% -> 3.1%.
    */
-  compute10PctDepthMoney(sideData, bestPrice, isBuy) {
+  computeWeightedDepthMoney(
+    sideData,
+    bestPrice,
+    isBuy,
+    halfLife = BUY_PRESSURE_HALF_LIFE
+  ) {
     const rawLadder = sideData?.ladder || [];
-    if (!rawLadder.length || !(bestPrice > 0)) return 0;
+    if (!rawLadder.length || !(bestPrice > 0) || !(halfLife > 0)) return 0;
 
-    const limitPrice = isBuy ? bestPrice * 0.9 : bestPrice * 1.1;
-    let totalMoney = 0;
+    const maxDist = halfLife * 40; // 0.5 ** 40 < 1e-12
+    let totalWeighted = 0;
 
     for (const row of rawLadder) {
       const p = Number(row.p || 0);
       const qty = Number(row.q || 0);
       if (qty <= 0 || p <= 0) continue;
-      if (isBuy && p < limitPrice - 1e-9) continue;
-      if (!isBuy && p > limitPrice + 1e-9) continue;
-      totalMoney += Number(row.m ?? p * qty);
+      const money = Number(row.m ?? p * qty);
+      if (money <= 0) continue;
+      let dist = isBuy ? (bestPrice - p) / bestPrice : (p - bestPrice) / bestPrice;
+      if (dist < 0) dist = 0;
+      if (dist > maxDist) continue;
+      totalWeighted += money * Math.pow(0.5, dist / halfLife);
     }
 
-    return totalMoney;
+    return totalWeighted;
+  }
+
+  /**
+   * Computes Buy Pressure (%) = Weighted Order Book Imbalance in [0, 100].
+   */
+  computeBuyPressure(item) {
+    const buyWeighted = this.computeWeightedDepthMoney(item.buy, item.best_bid, true);
+    const sellWeighted = this.computeWeightedDepthMoney(item.sell, item.best_ask, false);
+    const totalWeighted = buyWeighted + sellWeighted;
+    const pctExact = totalWeighted > 0 ? (buyWeighted / totalWeighted) * 100 : 50;
+    return {
+      buyWeighted,
+      sellWeighted,
+      pctExact,
+      pct: Math.round(pctExact),
+    };
   }
 
   renderTableRows() {
@@ -231,10 +255,8 @@ export class OrderBookView {
       const buyDisp = this.formatBuyDisplay(it.buy, meta.pp);
       const sellDisp = this.formatSellDisplay(it.sell, meta.pp);
 
-      const buyMoney10 = this.compute10PctDepthMoney(it.buy, it.best_bid, true);
-      const sellMoney10 = this.compute10PctDepthMoney(it.sell, it.best_ask, false);
-      const totalLiq = buyMoney10 + sellMoney10;
-      const buyRatioPct = totalLiq > 0 ? Math.round((buyMoney10 / totalLiq) * 100) : 50;
+      const { buyWeighted, sellWeighted, pct: buyPressurePct } =
+        this.computeBuyPressure(it);
       const hasSpread = it.best_bid > 0 && it.best_ask > 0;
       const spreadQualityClass = it.spread_pct > 5.0 ? 'spread-wide' : 'spread-normal';
 
@@ -249,11 +271,11 @@ export class OrderBookView {
                   ${renderItemName(meta)}
                 </div>
                 <div class="liquidity-group">
-                  <div class="liquidity-bar-track" title="Liquidity Balance (±10% Depth): ${buyRatioPct}% Buy (${formatCompact(buyMoney10)} ₿) / ${100 - buyRatioPct}% Sell (${formatCompact(sellMoney10)} ₿)">
-                    <div class="liquidity-bar-buy" style="width:${buyRatioPct}%"></div>
+                  <div class="liquidity-bar-track" title="Buy Pressure (Weighted Depth, H=2%): ${buyPressurePct}% Buy (${formatCompact(buyWeighted)} ₿ eff.) / ${100 - buyPressurePct}% Sell (${formatCompact(sellWeighted)} ₿ eff.)">
+                    <div class="liquidity-bar-buy" style="width:${buyPressurePct}%"></div>
                     <div class="liquidity-bar-sell"></div>
                   </div>
-                  <span class="liquidity-pct ${buyRatioPct >= 50 ? 'text-buy' : 'text-sell'}" title="Liquidity Balance">${buyRatioPct}%</span>
+                  <span class="liquidity-pct ${buyPressurePct >= 50 ? 'text-buy' : 'text-sell'}" title="Buy Pressure (Weighted Order Book Imbalance, H=2%)">${buyPressurePct}%</span>
                 </div>
               </div>
             </div>
@@ -811,8 +833,10 @@ export class OrderBookView {
           title: 'Order Book History',
           metrics: [
             {
-              key: 'liquidity_pct',
-              label: 'Liquidity (%)',
+              key: 'buy_pressure_pct',
+              label: 'Buy Pressure (%)',
+              getSeries: (seriesObj) =>
+                seriesObj.buy_pressure_pct || seriesObj.liquidity_pct || [],
               yFormatter: (v) => `${Math.round(Number(v))}%`,
               itemFormatter: (v) => `${Number(v).toFixed(1)}%`,
             },
@@ -834,7 +858,7 @@ export class OrderBookView {
                 meta.pp > 0 ? `${formatCompact(v)} PP` : `${formatCompact(v)} pcs`,
             },
           ],
-          defaultMetric: 'liquidity_pct',
+          defaultMetric: 'buy_pressure_pct',
           includeCases: true,
           yFormatter: (v) => formatCompact(v),
         });

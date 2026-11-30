@@ -299,41 +299,76 @@ class Storage:
             return raw["data"], raw.get("timestamp")
         return None, None
 
+    BUY_PRESSURE_HALF_LIFE = 0.02
+
     @staticmethod
-    def compute_10pct_depth_money(
-        ladder: list[dict[str, Any]], best_price: float, is_buy: bool
+    def compute_weighted_depth_money(
+        ladder: list[dict[str, Any]],
+        best_price: float,
+        is_buy: bool,
+        half_life: float = BUY_PRESSURE_HALF_LIFE,
     ) -> float:
         """
-        Computes total ₿ volume within ±10% of the top-of-book price (inclusive):
-        - Buy (Bids): tiers with price >= best_bid * 0.90
-        - Sell (Asks): tiers with price <= best_ask * 1.10
+        Computes exponentially distance-weighted ₿ depth from the top-of-book price:
+        w(d) = 0.5 ** (d / half_life), where:
+        - Buy (Bids):  d = max(0, (best_bid - price) / best_bid)
+        - Sell (Asks): d = max(0, (price - best_ask) / best_ask)
+        With half_life = 0.02 (2%):
+          0% -> 100%, 1% -> 71%, 2% -> 50%, 4% -> 25%, 6% -> 12.5%, 10% -> 3.1%.
         """
-        if not ladder or best_price <= 0:
+        if not ladder or best_price <= 0 or half_life <= 0:
             return 0.0
-        limit_price = best_price * 0.90 if is_buy else best_price * 1.10
-        total_money = 0.0
+        max_dist = half_life * 40.0  # 0.5 ** 40 < 1e-12
+        total_weighted = 0.0
         for row in ladder:
             p = float(row.get("p", row.get("price", 0.0)))
             q = int(row.get("q", row.get("quantity", 0)))
             if q <= 0 or p <= 0:
                 continue
-            if is_buy and p < limit_price - 1e-9:
+            money = float(row.get("m", p * q))
+            if money <= 0:
                 continue
-            if not is_buy and p > limit_price + 1e-9:
+            dist = ((best_price - p) / best_price) if is_buy else ((p - best_price) / best_price)
+            if dist < 0.0:
+                dist = 0.0
+            if dist > max_dist:
                 continue
-            total_money += float(row.get("m", p * q))
-        return round(total_money, 2)
+            total_weighted += money * (0.5 ** (dist / half_life))
+        return total_weighted
+
+    @staticmethod
+    def compute_buy_pressure_pct(
+        buy_ladder: list[dict[str, Any]],
+        best_bid: float,
+        sell_ladder: list[dict[str, Any]],
+        best_ask: float,
+        half_life: float = BUY_PRESSURE_HALF_LIFE,
+    ) -> float:
+        """
+        Computes Buy Pressure (%) = Weighted Order Book Imbalance in [0, 100]:
+        buy_weighted / (buy_weighted + sell_weighted) * 100.
+        """
+        buy_w = Storage.compute_weighted_depth_money(buy_ladder, best_bid, True, half_life)
+        sell_w = Storage.compute_weighted_depth_money(sell_ladder, best_ask, False, half_life)
+        total_w = buy_w + sell_w
+        return round((buy_w / total_w) * 100, 1) if total_w > 0 else 50.0
 
     @staticmethod
     def load_orderbook_history() -> dict[str, Any]:
         raw = Storage._read_json(config.HISTORY_ORDERBOOK_FILE)
         if isinstance(raw, dict) and "labels" in raw and "items" in raw:
+            # Migrate legacy 'liquidity_pct' series key -> 'buy_pressure_pct' in-place
+            for item_hist in raw.get("items", {}).values():
+                if isinstance(item_hist, dict) and "liquidity_pct" in item_hist:
+                    legacy_series = item_hist.pop("liquidity_pct")
+                    if "buy_pressure_pct" not in item_hist:
+                        item_hist["buy_pressure_pct"] = legacy_series
             return raw
         return {
             "labels": [],
             "items": {
                 item: {
-                    "liquidity_pct": [],
+                    "buy_pressure_pct": [],
                     "buy_money_btc": [],
                     "sell_supply": [],
                     "total_units": [],
@@ -355,7 +390,7 @@ class Storage:
         prev_len = len(history["labels"]) - 1
 
         metrics_keys = (
-            "liquidity_pct",
+            "buy_pressure_pct",
             "buy_money_btc",
             "sell_supply",
             "total_units",
@@ -370,6 +405,10 @@ class Storage:
                 history["items"][item] = {k: [0] * prev_len for k in metrics_keys}
 
             item_hist = history["items"][item]
+            if "liquidity_pct" in item_hist:
+                legacy_series = item_hist.pop("liquidity_pct")
+                if "buy_pressure_pct" not in item_hist:
+                    item_hist["buy_pressure_pct"] = legacy_series
             for k in metrics_keys:
                 if k not in item_hist:
                     item_hist[k] = [0] * prev_len
@@ -418,13 +457,12 @@ class Storage:
                     ),
                     2,
                 )
-            buy_10 = Storage.compute_10pct_depth_money(b_ladder, best_bid, is_buy=True)
-            sell_10 = Storage.compute_10pct_depth_money(s_ladder, best_ask, is_buy=False)
-            total_10 = buy_10 + sell_10
-            liq_pct = round((buy_10 / total_10) * 100, 1) if total_10 > 0 else 50.0
+            buy_pressure_pct = Storage.compute_buy_pressure_pct(
+                b_ladder, best_bid, s_ladder, best_ask
+            )
             sell_supply = s_pp if pp_rate > 0 else s_units
 
-            item_hist["liquidity_pct"].append(liq_pct)
+            item_hist["buy_pressure_pct"].append(buy_pressure_pct)
             item_hist["buy_money_btc"].append(round(b_btc, 2))
             item_hist["sell_supply"].append(sell_supply)
             item_hist["total_units"].append(s_units)
@@ -1231,7 +1269,7 @@ class Storage:
             norm_it = Storage._normalize_orderbook_item(code, raw_it, spark_ob)
             ob_items_out[code] = norm_it
 
-            # Ensure sell_supply, buy_money_btc, and liquidity_pct exist in ob_hist
+            # Ensure sell_supply, buy_money_btc, and buy_pressure_pct exist in ob_hist
             pp_rate = config.ALL_ITEMS_PP.get(code, 0)
             if "sell_supply" not in it_hist or len(it_hist["sell_supply"]) < hist_len:
                 base_src = it_hist.get("total_pp" if pp_rate > 0 else "total_units") or []
@@ -1250,17 +1288,23 @@ class Storage:
 
             b_lad = norm_it.get("buy", {}).get("ladder", [])
             s_lad = norm_it.get("sell", {}).get("ladder", [])
-            buy_10 = Storage.compute_10pct_depth_money(b_lad, float(norm_it.get("best_bid", 0.0)), True)
-            sell_10 = Storage.compute_10pct_depth_money(s_lad, float(norm_it.get("best_ask", 0.0)), False)
-            tot_10 = buy_10 + sell_10
-            cur_liq_pct = round((buy_10 / tot_10) * 100, 1) if tot_10 > 0 else 50.0
-            if "liquidity_pct" not in it_hist or len(it_hist["liquidity_pct"]) < hist_len:
-                existing_lq = list(it_hist.get("liquidity_pct") or [])
-                while len(existing_lq) < hist_len:
-                    existing_lq.insert(0, 0)
-                if hist_len > 0 and not existing_lq[-1]:
-                    existing_lq[-1] = cur_liq_pct
-                it_hist["liquidity_pct"] = existing_lq
+            cur_bp_pct = Storage.compute_buy_pressure_pct(
+                b_lad,
+                float(norm_it.get("best_bid", 0.0)),
+                s_lad,
+                float(norm_it.get("best_ask", 0.0)),
+            )
+            if "liquidity_pct" in it_hist:
+                legacy_bp = it_hist.pop("liquidity_pct")
+                if "buy_pressure_pct" not in it_hist:
+                    it_hist["buy_pressure_pct"] = legacy_bp
+            if "buy_pressure_pct" not in it_hist or len(it_hist["buy_pressure_pct"]) < hist_len:
+                existing_bp = list(it_hist.get("buy_pressure_pct") or [])
+                while len(existing_bp) < hist_len:
+                    existing_bp.insert(0, 0)
+                if hist_len > 0 and not existing_bp[-1]:
+                    existing_bp[-1] = cur_bp_pct
+                it_hist["buy_pressure_pct"] = existing_bp
 
         Storage._write_json(
             config.FE_ORDERBOOK_FILE,
