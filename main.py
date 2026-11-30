@@ -85,8 +85,8 @@ def run_trades(client: TRPCClient) -> None:
     logger.info("Market trades history updated successfully.")
 
 
-def run_signals() -> None:
-    """Appends a compact order-book + order-flow research snapshot to data_store/signal_history.json.gz."""
+def run_signals(client: TRPCClient | None = None) -> None:
+    """Appends a compact order-book + order-flow + battle-activity research snapshot to data_store/signal_history.json.gz."""
     logger.info("--- Recording Forecasting Signal Research Snapshot ---")
     ob_snapshot, _ = Storage.load_latest_orderbook()
     trades_cache, _ = Storage.load_latest_trades()
@@ -94,11 +94,27 @@ def run_signals() -> None:
         logger.warning("Skipping signal snapshot: latest_orderbook.json not found.")
         return
 
+    battles_list: list[dict] | None = None
+    if client is not None:
+        try:
+            res = client.call(
+                "battle.getBattles", {"limit": 100}, raise_on_error=False
+            )
+            if isinstance(res, dict) and "result" in res:
+                items = (res.get("result", {}).get("data") or {}).get("items")
+                if isinstance(items, list):
+                    battles_list = items
+        except Exception as exc:
+            logger.warning(f"Failed to fetch battle.getBattles for signal history: {exc}")
+
     history = Storage.load_signal_history()
-    history = Storage.append_signal_snapshot(history, ob_snapshot, trades_cache)
+    history = Storage.append_signal_snapshot(
+        history, ob_snapshot, trades_cache, battles_list=battles_list
+    )
     Storage.save_signal_history(history)
     logger.info(
-        f"Saved signal research history ({len(history.get('labels', []))} points) to {config.HISTORY_SIGNALS_FILE}"
+        f"Saved signal research history ({len(history.get('labels', []))} points, "
+        f"battles_fetched={len(battles_list) if battles_list is not None else 'none'}) to {config.HISTORY_SIGNALS_FILE}"
     )
 
 
@@ -236,6 +252,7 @@ def main() -> None:
         "orderbook",
         "depth",
         "trades",
+        "signals",
         "leaderboards",
         "all",
     ):
@@ -256,7 +273,7 @@ def main() -> None:
             run_trades(client)
 
         if args.task in ("signals", "all"):
-            run_signals()
+            run_signals(client)
 
         if args.task in ("leaderboards", "all"):
             run_leaderboards(client)

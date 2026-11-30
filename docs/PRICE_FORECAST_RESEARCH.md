@@ -27,14 +27,21 @@
 Перед началом анализа выполнить `git fetch origin data`. Все данные обновляются каждые ~15 минут (кроме `companies_history`, который обновляется реже):
 
 1. **`data_store/signal_history.json.gz`** *(главный исследовательский файл, НЕ публикуется на фронтенд)*
-   - Пишется в `main.py` → `run_signals()` → `Storage.append_signal_snapshot()` (0 дополнительных API-запросов).
-   - Хранит 15-минутные срезы по всем 23 товарам (`config.ALL_MARKET_ITEMS`, включая `scraps`, `case1`, `case2`):
+   - Пишется в `main.py` → `run_signals(client)` → `Storage.append_signal_snapshot()` (всего **+1 API-запрос** `battle.getBattles({"limit": 100})` на прогон; при сбое батл-запроса остальные признаки всё равно сохраняются).
+   - Хранит **глобальный блок `battles`** (боевой спрос на `ammo`, еду, `pill`, `oil`):
+     - `active_battles` — число активных битв на карте в момент снимка.
+     - `hits_15m` — суммарное число ударов по всему миру за интервал `(prev_ts, snap_ts]` (прямой прокси расхода патронов и еды).
+     - `damage_15m` — суммарный нанесённый урон по всему миру за интервал (с корректным учётом активного vs завершённого раунда без двойного счёта).
+     - `active_bounty_pool` — суммарный `moneyPool` (в `₿`) в активных битвах.
+   - Хранит 15-минутные срезы **по всем 23 товарам** (`config.ALL_MARKET_ITEMS`, включая `scraps`, `case1`, `case2`):
      - `best_bid`, `best_ask` — лучшие цены стакана в момент снимка (отсюда считаем `mid = (bid + ask) / 2`, спред и будущие доходности).
      - `buy_w2`, `sell_w2` — абсолютная экспоненциально взвешенная глубина стакана в `₿` при `H = 2%`.
      - `bp_top1`, `bp_h1`, `bp_h2`, `bp_h3`, `bp_h5` — `Buy Pressure (%)` на 5 масштабах глубины: самый край стакана (`top1`) и экспоненциальное затухание с `H = 1% / 2% / 3% / 5%`.
      - `buy_top1_btc`, `sell_top1_btc` — объём в `₿` на самом лучшем ценовом уровне Bid / Ask (позволяет мерить концентрацию стенки `buy_top1_btc / buy_w2`).
      - `taker_buy_pct_15m` — доля агрессивных покупок (`%` объёма в `₿`) среди всех реальных сделок в интервале `(prev_ts, snap_ts]` (метод Lee-Ready Quote Rule с линейной интерполяцией `mid` между `prev_ts` и `snap_ts` + Tick Rule для сделок ровно по `mid`; `null`, если сделок не было).
      - `vol_15m_btc`, `tx_15m`, `vwap_15m` — оборот в `₿`, число сделок и VWAP за интервал.
+     - `unique_buyers_15m`, `unique_sellers_15m` — число уникальных покупателей и продавцов за интервал (фильтр «массовый рынок vs 1 кит»).
+     - `top1_buyer_share_15m`, `top1_seller_share_15m` — доля (`%`) крупнейшего покупателя / продавца в обороте за интервал.
 2. **`public/data/orderbook_history.json`** — `buy_pressure_pct` (чистые данные `H = 2%` начиная с `1796052130`, `2026-11-30 15:22:10 UTC`), `buy_money_btc`, `sell_supply`.
 3. **`public/data/profitability_history.json`** — `ask`, `bid`, `min_pp`, `max_pp` (более длинная история цен).
 4. **`public/data/trades_history.json`** — `hourly_money`, `hourly_units`, `hourly_vwap`, `hourly_tx`.
@@ -56,16 +63,19 @@ $$\text{ret}_{H}(t) = \frac{\text{mid}(t + H) - \text{mid}(t)}{\text{mid}(t)}$$
 2. **Нормализация под конкретный товар (убрать структурный перекос в сторону Sell):**
    - `bp_zscore_24h` / `bp_zscore_72h` = `(bp_h2 - rolling_mean) / rolling_std`.
    - `bp_delta_1h` / `bp_delta_3h` / `bp_delta_6h` = резкое изменение `Buy Pressure`.
-3. **Агрессивный поток сделок (Order Flow):**
+3. **Агрессивный поток сделок и ширина рынка (Order Flow + Breadth):**
    - `taker_buy_pct_15m` и скользящий объёмно-взвешенный `taker_buy_pct` за `1h / 3h / 6h`.
+   - Фильтр **«толпа vs 1 кит»**: `unique_buyers_15m / (unique_buyers_15m + unique_sellers_15m)` и `top1_buyer_share_15m` / `top1_seller_share_15m` (проверить, дают ли покупки с низким `top1_buyer_share` более устойчивый рост, а разовые выкупы одного кита — откат).
    - Связка **«стакан + сделки»** (например, высокий `bp_h2` + высокий `taker_buy_pct_3h`).
-4. **Изменение глубины и пробиваемость стены:**
+4. **Боевая активность (`battles`) для военной линейки и еды:**
+   - Всплески `hits_15m`, `damage_15m`, `hits_1h` (скользящая сумма за 1ч/3ч), `active_battles` и `active_bounty_pool` против будущих доходностей `ammo`, `lightAmmo`, `heavyAmmo`, `bread`, `steak`, `cookedFish`, `cocain`, `oil` (и их сырья).
+5. **Изменение глубины и пробиваемость стены:**
    - **Depth OFI**: `Δbuy_w2` vs `Δsell_w2`, нормированное на `buy_w2 + sell_w2`.
    - **Time-to-Clear / Absorption**: `vol_1h_btc / sell_w2` против `vol_1h_btc / buy_w2` (тонкая стена при высоком обороте пробивается быстрее).
    - **Концентрация стенки**: `buy_top1_btc / buy_w2` и `sell_top1_btc / sell_w2` (проверить, не являются ли одиночные «китовые» стенки на краю ложным сигналом / спуфингом).
-5. **Фундаментал и возврат к среднему:**
+6. **Фундаментал и возврат к среднему:**
    - `traded_pct` из `companies_history.json` (если рынок стабильно торгует >120–150% от производства vs <70%).
-   - Отклонение `mid` от `hourly_vwap` / 24h VWAP.
+   - Отклонение `mid` от `hourly_vwap` / 24h VWAP и арбитражные лаги по цепочкам крафта («сырьё → продукт»).
 
 ---
 

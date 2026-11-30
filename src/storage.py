@@ -537,6 +537,17 @@ class Storage:
         "vol_15m_btc",
         "tx_15m",
         "vwap_15m",
+        "unique_buyers_15m",
+        "unique_sellers_15m",
+        "top1_buyer_share_15m",
+        "top1_seller_share_15m",
+    )
+
+    SIGNAL_BATTLE_METRICS = (
+        "active_battles",
+        "hits_15m",
+        "damage_15m",
+        "active_bounty_pool",
     )
 
     @staticmethod
@@ -545,9 +556,11 @@ class Storage:
         if isinstance(raw, dict) and "labels" in raw and "items" in raw:
             return raw
         return {
-            "version": 1,
+            "version": 2,
             "started_at": Storage.BUY_PRESSURE_H2_START_TS,
             "labels": [],
+            "battles": {k: [] for k in Storage.SIGNAL_BATTLE_METRICS},
+            "_battle_state": {},
             "items": {
                 item: {k: [] for k in Storage.SIGNAL_HISTORY_METRICS}
                 for item in config.ALL_MARKET_ITEMS
@@ -555,21 +568,45 @@ class Storage:
         }
 
     @staticmethod
+    def _extract_battle_totals(battle: dict[str, Any]) -> tuple[int, float, float]:
+        """Returns (total_hits, total_damage, active_bounty_pool) for a single battle."""
+        att = battle.get("attacker") or {}
+        dfn = battle.get("defender") or {}
+        total_hits = int(att.get("hitCount", 0) or 0) + int(dfn.get("hitCount", 0) or 0)
+        top_dmg = float(att.get("damages", 0.0) or 0.0) + float(dfn.get("damages", 0.0) or 0.0)
+        cr = battle.get("currentRound") or {}
+        # While currentRound is active its live damage is NOT yet folded into top-level damages;
+        # once finished, top-level damages already includes it.
+        if battle.get("isActive") and cr.get("isActive"):
+            cr_att = cr.get("attacker") or {}
+            cr_dfn = cr.get("defender") or {}
+            top_dmg += float(cr_att.get("damages", 0.0) or 0.0) + float(
+                cr_dfn.get("damages", 0.0) or 0.0
+            )
+        bounty_pool = 0.0
+        if battle.get("isActive"):
+            bounty_pool = max(0.0, float(att.get("moneyPool", 0.0) or 0.0)) + max(
+                0.0, float(dfn.get("moneyPool", 0.0) or 0.0)
+            )
+        return total_hits, top_dmg, bounty_pool
+
+    @staticmethod
     def append_signal_snapshot(
         history: dict[str, Any],
         ob_snapshot: dict[str, Any],
         trades_cache: dict[str, Any] | None = None,
+        battles_list: list[dict[str, Any]] | None = None,
         now_ts: int | None = None,
     ) -> dict[str, Any]:
         """
-        Records a compact microstructure & order-flow snapshot per item for future
-        price-direction backtesting (stored only in data_store/signal_history.json.gz).
-        Uses zero extra API calls — computed purely from latest_orderbook + raw_trades.
+        Records a compact microstructure, order-flow, and global battle-activity snapshot
+        for future price-direction backtesting (stored only in data_store/signal_history.json.gz).
         """
         if not isinstance(ob_snapshot, dict) or not ob_snapshot:
             return history
 
         snap_ts = int(now_ts if now_ts is not None else datetime.now(timezone.utc).timestamp())
+        history["version"] = 2
         labels = history.setdefault("labels", [])
         prev_ts = labels[-1] if labels else None
 
@@ -585,7 +622,8 @@ class Storage:
         window_start = prev_ts if use_prev_window else (snap_ts - 900)
 
         # Group recent executed trades within (window_start, snap_ts] by itemCode
-        trades_by_item: dict[str, list[tuple[float, float, float, int]]] = {}
+        # Tuple: (tx_ts, price, money, qty, buyer_id, seller_id)
+        trades_by_item: dict[str, list[tuple[float, float, float, int, str | None, str | None]]] = {}
         raw_trades = (trades_cache or {}).get("raw_trades") or []
         for tx in raw_trades:
             if not isinstance(tx, dict):
@@ -606,10 +644,94 @@ class Storage:
                 continue
             if tx_ts <= window_start or tx_ts > snap_ts:
                 continue
-            trades_by_item.setdefault(code, []).append((tx_ts, money / qty, money, qty))
+            buyer_id = (
+                tx.get("buyerCountryId")
+                or tx.get("buyerPartyId")
+                or tx.get("buyerMuId")
+                or tx.get("buyerId")
+            )
+            seller_id = (
+                tx.get("sellerCountryId")
+                or tx.get("sellerPartyId")
+                or tx.get("sellerMuId")
+                or tx.get("sellerId")
+            )
+            trades_by_item.setdefault(code, []).append(
+                (
+                    tx_ts,
+                    money / qty,
+                    money,
+                    qty,
+                    str(buyer_id) if buyer_id else None,
+                    str(seller_id) if seller_id else None,
+                )
+            )
 
         for tlist in trades_by_item.values():
             tlist.sort(key=lambda r: r[0])
+
+        # Compute global battle activity (active battles, 15m hits & damage delta, active bounty pool)
+        battles_hist = history.setdefault(
+            "battles", {k: [None] * prev_len for k in Storage.SIGNAL_BATTLE_METRICS}
+        )
+        for bk in Storage.SIGNAL_BATTLE_METRICS:
+            if bk not in battles_hist:
+                battles_hist[bk] = [None] * prev_len
+            while len(battles_hist[bk]) < prev_len:
+                battles_hist[bk].insert(0, None)
+
+        prev_battle_state = history.get("_battle_state")
+        if not isinstance(prev_battle_state, dict):
+            prev_battle_state = {}
+
+        if isinstance(battles_list, list):
+            active_battles = 0
+            active_bounty_pool = 0.0
+            new_battle_state: dict[str, list[float]] = {}
+            has_prev_state = bool(prev_battle_state) and use_prev_window
+            hits_delta = 0 if has_prev_state else None
+            dmg_delta = 0.0 if has_prev_state else None
+
+            for b in battles_list:
+                if not isinstance(b, dict) or not b.get("_id"):
+                    continue
+                bid = str(b["_id"])
+                cur_hits, cur_dmg, b_pool = Storage._extract_battle_totals(b)
+                if b.get("isActive"):
+                    active_battles += 1
+                    active_bounty_pool += b_pool
+                new_battle_state[bid] = [cur_hits, round(cur_dmg, 1)]
+
+                if has_prev_state and hits_delta is not None and dmg_delta is not None:
+                    if bid in prev_battle_state and isinstance(prev_battle_state[bid], list) and len(prev_battle_state[bid]) >= 2:
+                        prev_h = int(prev_battle_state[bid][0] or 0)
+                        prev_d = float(prev_battle_state[bid][1] or 0.0)
+                        hits_delta += max(0, cur_hits - prev_h)
+                        dmg_delta += max(0.0, cur_dmg - prev_d)
+                    else:
+                        # Brand new battle created within this window
+                        b_created = b.get("createdAt")
+                        if b_created:
+                            try:
+                                b_ts = datetime.fromisoformat(
+                                    str(b_created).replace("Z", "+00:00")
+                                ).timestamp()
+                                if b_ts > window_start:
+                                    hits_delta += cur_hits
+                                    dmg_delta += cur_dmg
+                            except Exception:
+                                pass
+
+            battles_hist["active_battles"].append(active_battles)
+            battles_hist["hits_15m"].append(hits_delta)
+            battles_hist["damage_15m"].append(round(dmg_delta) if dmg_delta is not None else None)
+            battles_hist["active_bounty_pool"].append(round(active_bounty_pool, 2))
+            history["_battle_state"] = new_battle_state
+        else:
+            battles_hist["active_battles"].append(None)
+            battles_hist["hits_15m"].append(None)
+            battles_hist["damage_15m"].append(None)
+            battles_hist["active_bounty_pool"].append(None)
 
         items_map = history.setdefault("items", {})
         labels.append(snap_ts)
@@ -668,7 +790,7 @@ class Storage:
             _, _, bp_h3 = _weighted_pair(0.03)
             _, _, bp_h5 = _weighted_pair(0.05)
 
-            # Taker Buy % via Lee-Ready Quote Rule (linearly interpolated mid from prev -> cur) + Tick Rule tiebreaker
+            # Taker Buy % + participant breadth & whale concentration over the interval
             prev_bid = item_hist["best_bid"][-1] if prev_len > 0 else None
             prev_ask = item_hist["best_ask"][-1] if prev_len > 0 else None
             prev_mid = (
@@ -683,12 +805,18 @@ class Storage:
             sell_vol = 0.0
             total_money = 0.0
             total_units = 0
+            buyer_vols: dict[str, float] = {}
+            seller_vols: dict[str, float] = {}
             last_tx_price: float | None = None
             span = float(snap_ts - prev_ts) if use_prev_window and prev_ts is not None else 0.0
 
-            for tx_ts, tx_price, tx_money, tx_qty in item_trades:
+            for tx_ts, tx_price, tx_money, tx_qty, b_id, s_id in item_trades:
                 total_money += tx_money
                 total_units += tx_qty
+                if b_id:
+                    buyer_vols[b_id] = buyer_vols.get(b_id, 0.0) + tx_money
+                if s_id:
+                    seller_vols[s_id] = seller_vols.get(s_id, 0.0) + tx_money
 
                 if use_prev_window and prev_mid > 0 and cur_mid > 0 and span > 0:
                     alpha = min(1.0, max(0.0, (tx_ts - prev_ts) / span))
@@ -717,6 +845,18 @@ class Storage:
             vol_15m_btc = round(total_money, 2)
             tx_15m = len(item_trades)
             vwap_15m = round(total_money / total_units, 4) if total_units > 0 else None
+            unique_buyers_15m = len(buyer_vols)
+            unique_sellers_15m = len(seller_vols)
+            top1_buyer_share_15m = (
+                round((max(buyer_vols.values()) / total_money) * 100, 1)
+                if (total_money > 0 and buyer_vols)
+                else None
+            )
+            top1_seller_share_15m = (
+                round((max(seller_vols.values()) / total_money) * 100, 1)
+                if (total_money > 0 and seller_vols)
+                else None
+            )
 
             item_hist["best_bid"].append(best_bid if best_bid > 0 else None)
             item_hist["best_ask"].append(best_ask if best_ask > 0 else None)
@@ -733,9 +873,16 @@ class Storage:
             item_hist["vol_15m_btc"].append(vol_15m_btc)
             item_hist["tx_15m"].append(tx_15m)
             item_hist["vwap_15m"].append(vwap_15m)
+            item_hist["unique_buyers_15m"].append(unique_buyers_15m)
+            item_hist["unique_sellers_15m"].append(unique_sellers_15m)
+            item_hist["top1_buyer_share_15m"].append(top1_buyer_share_15m)
+            item_hist["top1_seller_share_15m"].append(top1_seller_share_15m)
 
         if len(labels) > config.MAX_HISTORY_POINTS:
             history["labels"] = labels[-config.MAX_HISTORY_POINTS :]
+            for bk in Storage.SIGNAL_BATTLE_METRICS:
+                if isinstance(battles_hist.get(bk), list):
+                    battles_hist[bk] = battles_hist[bk][-config.MAX_HISTORY_POINTS :]
             for item_data in items_map.values():
                 for k in item_data:
                     if isinstance(item_data[k], list):
