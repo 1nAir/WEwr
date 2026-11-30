@@ -53,7 +53,7 @@ export class OrderBookView {
         <table class="terminal-table">
           <thead>
             <tr>
-              <th class="sortable ${this.sortField === 'name' ? 'sorted' : ''}" data-sort="name" style="width:32%;text-align:left" title="Sort by 75% Depth Liquidity (%)">
+              <th class="sortable ${this.sortField === 'name' ? 'sorted' : ''}" data-sort="name" style="width:32%;text-align:left" title="Sort by ±10% Depth Liquidity (%)">
                 Liquidity ${this.renderSortArrow('name')}
               </th>
               <th class="sortable ${this.sortField === 'spread' ? 'sorted' : ''}" data-sort="spread" style="width:24%;text-align:right" title="Sort by Spread (%)">
@@ -139,13 +139,13 @@ export class OrderBookView {
       let cmp = 0;
 
       if (this.sortField === 'name') {
-        const buyA = this.compute75DepthMoney(itA.buy, itA.best_bid, true);
-        const sellA = this.compute75DepthMoney(itA.sell, itA.best_ask, false);
+        const buyA = this.compute10PctDepthMoney(itA.buy, itA.best_bid, true);
+        const sellA = this.compute10PctDepthMoney(itA.sell, itA.best_ask, false);
         const totA = buyA + sellA;
         const pctA = totA > 0 ? (buyA / totA) * 100 : 50;
 
-        const buyB = this.compute75DepthMoney(itB.buy, itB.best_bid, true);
-        const sellB = this.compute75DepthMoney(itB.sell, itB.best_ask, false);
+        const buyB = this.compute10PctDepthMoney(itB.buy, itB.best_bid, true);
+        const sellB = this.compute10PctDepthMoney(itB.sell, itB.best_ask, false);
         const totB = buyB + sellB;
         const pctB = totB > 0 ? (buyB / totB) * 100 : 50;
 
@@ -181,47 +181,27 @@ export class OrderBookView {
   }
 
   /**
-   * Computes cumulative ₿ (Received for Buy book / Total Cost for Sell book)
-   * across regular price tiers until cumulative quantity crosses >= 75%
-   * of regular book units (Demand Cleared / Market Share >= 75%).
-   * The tier that crosses the 75% threshold is included in full.
+   * Computes total ₿ volume within ±10% of the top-of-book price (inclusive):
+   * - Buy (Bids): tiers with price >= best_bid * 0.90
+   * - Sell (Asks): tiers with price <= best_ask * 1.10
    */
-  compute75DepthMoney(sideData, bestPrice, isBuy) {
+  compute10PctDepthMoney(sideData, bestPrice, isBuy) {
     const rawLadder = sideData?.ladder || [];
-    if (!rawLadder.length) return 0;
+    if (!rawLadder.length || !(bestPrice > 0)) return 0;
 
-    const normalTiers = [];
-    const thresholdPrice = bestPrice > 0 ? (isBuy ? bestPrice * 0.5 : bestPrice * 2.0) : 0;
+    const limitPrice = isBuy ? bestPrice * 0.9 : bestPrice * 1.1;
+    let totalMoney = 0;
 
     for (const row of rawLadder) {
-      if (bestPrice > 0) {
-        if (isBuy && row.p < thresholdPrice - 1e-9) continue;
-        if (!isBuy && row.p >= thresholdPrice - 1e-9) continue;
-      }
-      normalTiers.push(row);
-    }
-
-    const regularTotalUnits = normalTiers.reduce(
-      (sum, r) => sum + Number(r.q || 0),
-      0
-    );
-    if (regularTotalUnits <= 0) return 0;
-
-    const targetUnits = regularTotalUnits * 0.75;
-    let runningCumQty = 0;
-    let runningCumMoney = 0;
-
-    for (const row of normalTiers) {
+      const p = Number(row.p || 0);
       const qty = Number(row.q || 0);
-      const tierMoney = Number(row.m ?? row.p * qty);
-      runningCumQty += qty;
-      runningCumMoney += tierMoney;
-      if (runningCumQty >= targetUnits - 1e-9) {
-        break;
-      }
+      if (qty <= 0 || p <= 0) continue;
+      if (isBuy && p < limitPrice - 1e-9) continue;
+      if (!isBuy && p > limitPrice + 1e-9) continue;
+      totalMoney += Number(row.m ?? p * qty);
     }
 
-    return runningCumMoney;
+    return totalMoney;
   }
 
   renderTableRows() {
@@ -251,10 +231,10 @@ export class OrderBookView {
       const buyDisp = this.formatBuyDisplay(it.buy, meta.pp);
       const sellDisp = this.formatSellDisplay(it.sell, meta.pp);
 
-      const buyReceived75 = this.compute75DepthMoney(it.buy, it.best_bid, true);
-      const sellCost75 = this.compute75DepthMoney(it.sell, it.best_ask, false);
-      const totalLiq = buyReceived75 + sellCost75;
-      const buyRatioPct = totalLiq > 0 ? Math.round((buyReceived75 / totalLiq) * 100) : 50;
+      const buyMoney10 = this.compute10PctDepthMoney(it.buy, it.best_bid, true);
+      const sellMoney10 = this.compute10PctDepthMoney(it.sell, it.best_ask, false);
+      const totalLiq = buyMoney10 + sellMoney10;
+      const buyRatioPct = totalLiq > 0 ? Math.round((buyMoney10 / totalLiq) * 100) : 50;
       const hasSpread = it.best_bid > 0 && it.best_ask > 0;
       const spreadQualityClass = it.spread_pct > 5.0 ? 'spread-wide' : 'spread-normal';
 
@@ -269,7 +249,7 @@ export class OrderBookView {
                   ${renderItemName(meta)}
                 </div>
                 <div class="liquidity-group">
-                  <div class="liquidity-bar-track" title="Liquidity Balance (≥75% Depth): ${buyRatioPct}% Buy (${formatCompact(buyReceived75)} ₿) / ${100 - buyRatioPct}% Sell (${formatCompact(sellCost75)} ₿)">
+                  <div class="liquidity-bar-track" title="Liquidity Balance (±10% Depth): ${buyRatioPct}% Buy (${formatCompact(buyMoney10)} ₿) / ${100 - buyRatioPct}% Sell (${formatCompact(sellMoney10)} ₿)">
                     <div class="liquidity-bar-buy" style="width:${buyRatioPct}%"></div>
                     <div class="liquidity-bar-sell"></div>
                   </div>

@@ -15,8 +15,22 @@ class CompanyAnalyzer:
     Disabled companies (disabledAt != null) are excluded.
     """
 
+    MAX_STEP_FAILURE_RATIO = 0.10
+
     def __init__(self, client: TRPCClient):
         self.client = client
+
+    @classmethod
+    def _assert_step_completeness(
+        cls, step_name: str, failed: int, total: int, min_total: int = 100
+    ) -> None:
+        if total >= min_total and failed > 0:
+            ratio = failed / total
+            if ratio > cls.MAX_STEP_FAILURE_RATIO:
+                raise RuntimeError(
+                    f"{step_name} had {failed}/{total} failed API calls ({ratio * 100:.1f}% > "
+                    f"{cls.MAX_STEP_FAILURE_RATIO * 100:.0f}% limit); aborting incomplete companies snapshot."
+                )
 
     def _fetch_eligible_level15_users(self, country_ids: list[str]) -> list[str]:
         """
@@ -36,13 +50,17 @@ class CompanyAnalyzer:
             for cid in country_ids
         ]
         pending_cids: list[str] = list(country_ids)
+        country_pages_total = 0
+        country_pages_failed = 0
 
         while pending_calls:
+            country_pages_total += len(pending_calls)
             resps = self.client.batch_call(pending_calls, raise_on_error=False)
             next_calls: list[tuple[str, dict[str, Any]]] = []
             next_cids: list[str] = []
             for idx, resp in enumerate(resps):
-                if not isinstance(resp, dict):
+                if not isinstance(resp, dict) or "result" not in resp:
+                    country_pages_failed += 1
                     continue
                 d = resp.get("result", {}).get("data", {})
                 if not isinstance(d, dict):
@@ -67,6 +85,12 @@ class CompanyAnalyzer:
             pending_calls = next_calls
             pending_cids = next_cids
 
+        self._assert_step_completeness(
+            "Step 2a (user.getUsersByCountry)",
+            country_pages_failed,
+            country_pages_total,
+            min_total=20,
+        )
         logger.info(
             f"Collected {len(all_user_ids)} active players from user.getUsersByCountry; verifying XP via user.getUserLite..."
         )
@@ -77,13 +101,15 @@ class CompanyAnalyzer:
 
         eligible_users: list[str] = []
         seen_eligible: set[str] = set()
+        failed_user_lites = 0
         chunk_size = 5000
         for start in range(0, len(all_user_ids), chunk_size):
             sub_uids = all_user_ids[start : start + chunk_size]
             calls = [("user.getUserLite", {"userId": uid}) for uid in sub_uids]
             resps = self.client.batch_call(calls, raise_on_error=False)
             for idx, resp in enumerate(resps):
-                if not isinstance(resp, dict):
+                if not isinstance(resp, dict) or "result" not in resp:
+                    failed_user_lites += 1
                     continue
                 u_data = resp.get("result", {}).get("data")
                 if not isinstance(u_data, dict):
@@ -99,6 +125,9 @@ class CompanyAnalyzer:
                 f"(Level 15+ eligible: {len(eligible_users)})..."
             )
 
+        self._assert_step_completeness(
+            "Step 2b (user.getUserLite)", failed_user_lites, len(all_user_ids)
+        )
         if not eligible_users:
             raise RuntimeError(
                 "No Level 15+ players found after user.getUserLite checks; aborting companies snapshot."
@@ -206,9 +235,11 @@ class CompanyAnalyzer:
         ]
         user_responses = self.client.batch_call(user_calls, raise_on_error=False)
 
+        failed_comp_lists = 0
         next_page_calls: list[tuple[str, dict[str, Any]]] = []
         for idx, resp in enumerate(user_responses):
-            if not isinstance(resp, dict):
+            if not isinstance(resp, dict) or "result" not in resp:
+                failed_comp_lists += 1
                 continue
             d = resp.get("result", {}).get("data", {})
             if not isinstance(d, dict):
@@ -230,11 +261,15 @@ class CompanyAnalyzer:
                     )
                 )
 
+        self._assert_step_completeness(
+            "Step 3 (company.getCompanies)", failed_comp_lists, len(eligible_users)
+        )
+
         while next_page_calls:
             extra_resps = self.client.batch_call(next_page_calls, raise_on_error=False)
             follow_up: list[tuple[str, dict[str, Any]]] = []
             for idx, resp in enumerate(extra_resps):
-                if not isinstance(resp, dict):
+                if not isinstance(resp, dict) or "result" not in resp:
                     continue
                 d = resp.get("result", {}).get("data", {})
                 if not isinstance(d, dict):
@@ -263,6 +298,7 @@ class CompanyAnalyzer:
         active_companies: dict[str, dict[str, Any]] = {}
         estimate_candidates: list[str] = []
         disabled_skipped = 0
+        failed_company_details = 0
 
         chunk_size = 5000
         for start in range(0, len(company_ids), chunk_size):
@@ -271,7 +307,8 @@ class CompanyAnalyzer:
             resps = self.client.batch_call(calls, raise_on_error=False)
 
             for resp in resps:
-                if not isinstance(resp, dict):
+                if not isinstance(resp, dict) or "result" not in resp:
+                    failed_company_details += 1
                     continue
                 c_data = resp.get("result", {}).get("data")
                 if not isinstance(c_data, dict):
@@ -327,12 +364,17 @@ class CompanyAnalyzer:
                 f"(active: {len(active_companies)}, disabled skipped: {disabled_skipped})..."
             )
 
+        self._assert_step_completeness(
+            "Step 4 (company.getById)", failed_company_details, len(company_ids)
+        )
+
         # ---------------------------------------------------------------------
         # 5. Fetch Employee & Manager Estimates (employee.getCompanyEstimate)
         # ---------------------------------------------------------------------
         logger.info(
             f"Step 5/5: Fetching live employee/manager estimates for {len(estimate_candidates)} companies with Break Rooms..."
         )
+        failed_estimates = 0
         for start in range(0, len(estimate_candidates), chunk_size):
             sub_ids = estimate_candidates[start : start + chunk_size]
             calls = [
@@ -341,7 +383,8 @@ class CompanyAnalyzer:
             resps = self.client.batch_call(calls, raise_on_error=False)
 
             for idx, resp in enumerate(resps):
-                if not isinstance(resp, dict):
+                if not isinstance(resp, dict) or "result" not in resp:
+                    failed_estimates += 1
                     continue
                 est = resp.get("result", {}).get("data")
                 if not isinstance(est, dict):
@@ -359,6 +402,12 @@ class CompanyAnalyzer:
                 logger.info(
                     f"  Estimated {min(start + chunk_size, len(estimate_candidates))}/{len(estimate_candidates)} companies..."
                 )
+
+        self._assert_step_completeness(
+            "Step 5 (employee.getCompanyEstimate)",
+            failed_estimates,
+            len(estimate_candidates),
+        )
 
         # ---------------------------------------------------------------------
         # 6. Aggregate Metrics by Items, Countries, and Regions

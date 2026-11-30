@@ -300,47 +300,29 @@ class Storage:
         return None, None
 
     @staticmethod
-    def compute_75_depth_money(
+    def compute_10pct_depth_money(
         ladder: list[dict[str, Any]], best_price: float, is_buy: bool
     ) -> float:
         """
-        Computes cumulative ₿ (Received for Buy book / Total Cost for Sell book)
-        across regular price tiers until cumulative quantity crosses >= 85%
-        of regular book units (Demand Cleared / Market Share >= 85%).
-        The tier that crosses the 85% threshold is included in full.
+        Computes total ₿ volume within ±10% of the top-of-book price (inclusive):
+        - Buy (Bids): tiers with price >= best_bid * 0.90
+        - Sell (Asks): tiers with price <= best_ask * 1.10
         """
-        if not ladder:
+        if not ladder or best_price <= 0:
             return 0.0
-        threshold_price = (
-            (best_price * 0.5 if is_buy else best_price * 2.0)
-            if best_price > 0
-            else 0.0
-        )
-        normal_tiers: list[tuple[int, float]] = []
+        limit_price = best_price * 0.90 if is_buy else best_price * 1.10
+        total_money = 0.0
         for row in ladder:
             p = float(row.get("p", row.get("price", 0.0)))
             q = int(row.get("q", row.get("quantity", 0)))
-            if best_price > 0:
-                if is_buy and p < threshold_price - 1e-9:
-                    continue
-                if not is_buy and p >= threshold_price - 1e-9:
-                    continue
-            m = float(row.get("m", p * q))
-            normal_tiers.append((q, m))
-
-        reg_total_units = sum(q for q, _ in normal_tiers)
-        if reg_total_units <= 0:
-            return 0.0
-
-        target_units = reg_total_units * 0.75
-        cum_qty = 0
-        cum_money = 0.0
-        for q, m in normal_tiers:
-            cum_qty += q
-            cum_money += m
-            if cum_qty >= target_units - 1e-9:
-                break
-        return round(cum_money, 2)
+            if q <= 0 or p <= 0:
+                continue
+            if is_buy and p < limit_price - 1e-9:
+                continue
+            if not is_buy and p > limit_price + 1e-9:
+                continue
+            total_money += float(row.get("m", p * q))
+        return round(total_money, 2)
 
     @staticmethod
     def load_orderbook_history() -> dict[str, Any]:
@@ -436,10 +418,10 @@ class Storage:
                     ),
                     2,
                 )
-            buy_75 = Storage.compute_75_depth_money(b_ladder, best_bid, is_buy=True)
-            sell_75 = Storage.compute_75_depth_money(s_ladder, best_ask, is_buy=False)
-            total_75 = buy_75 + sell_75
-            liq_pct = round((buy_75 / total_75) * 100, 1) if total_75 > 0 else 50.0
+            buy_10 = Storage.compute_10pct_depth_money(b_ladder, best_bid, is_buy=True)
+            sell_10 = Storage.compute_10pct_depth_money(s_ladder, best_ask, is_buy=False)
+            total_10 = buy_10 + sell_10
+            liq_pct = round((buy_10 / total_10) * 100, 1) if total_10 > 0 else 50.0
             sell_supply = s_pp if pp_rate > 0 else s_units
 
             item_hist["liquidity_pct"].append(liq_pct)
@@ -708,6 +690,7 @@ class Storage:
     _COMPANIES_INCIDENT_START_TS = 1794837000
     _COMPANIES_INCIDENT_END_TS = 1794960000
     _COMPANIES_INCIDENT_MIN_VALID = 10000
+    _COMPANIES_V_DIP_RATIO = 0.92  # Single-point dropout (>8% below both immediate neighbors)
 
     @staticmethod
     def _prune_series_by_indices(
@@ -720,8 +703,27 @@ class Storage:
                 ]
 
     @classmethod
+    def _is_v_shaped_dip(cls, series: list[Any], idx: int) -> bool:
+        if idx <= 0 or idx >= len(series) - 1:
+            return False
+        prev_v = series[idx - 1]
+        curr_v = series[idx]
+        next_v = series[idx + 1]
+        if not (
+            isinstance(prev_v, (int, float))
+            and isinstance(curr_v, (int, float))
+            and isinstance(next_v, (int, float))
+        ):
+            return False
+        neighbor_min = min(prev_v, next_v)
+        return neighbor_min > 0 and curr_v < neighbor_min * cls._COMPANIES_V_DIP_RATIO
+
+    @classmethod
     def clean_companies_history(cls, history: dict[str, Any]) -> dict[str, Any]:
-        """Removes corrupted companies snapshots captured during the v0.28.3-beta ranking outage."""
+        """
+        Removes corrupted companies snapshots captured during the v0.28.3-beta ranking outage
+        as well as single-point V-shaped dropouts caused by partial API batch failures.
+        """
         if not isinstance(history, dict):
             return history
         labels = history.get("labels")
@@ -731,18 +733,22 @@ class Storage:
         comp_series = glob.get("companies")
         if not isinstance(comp_series, list) or not labels:
             return history
+        pp_series = glob.get("pp_hr") if isinstance(glob.get("pp_hr"), list) else []
 
         keep_indices: list[int] = []
         removed = 0
         for idx, ts in enumerate(labels):
             comp_val = comp_series[idx] if idx < len(comp_series) else None
-            is_corrupted = (
+            is_outage = (
                 isinstance(ts, (int, float))
                 and cls._COMPANIES_INCIDENT_START_TS <= ts <= cls._COMPANIES_INCIDENT_END_TS
                 and isinstance(comp_val, (int, float))
                 and comp_val < cls._COMPANIES_INCIDENT_MIN_VALID
             )
-            if is_corrupted:
+            is_v_dip = cls._is_v_shaped_dip(comp_series, idx) or (
+                len(pp_series) == len(labels) and cls._is_v_shaped_dip(pp_series, idx)
+            )
+            if is_outage or is_v_dip:
                 removed += 1
             else:
                 keep_indices.append(idx)
@@ -1244,10 +1250,10 @@ class Storage:
 
             b_lad = norm_it.get("buy", {}).get("ladder", [])
             s_lad = norm_it.get("sell", {}).get("ladder", [])
-            buy_75 = Storage.compute_75_depth_money(b_lad, float(norm_it.get("best_bid", 0.0)), True)
-            sell_75 = Storage.compute_75_depth_money(s_lad, float(norm_it.get("best_ask", 0.0)), False)
-            tot_75 = buy_75 + sell_75
-            cur_liq_pct = round((buy_75 / tot_75) * 100, 1) if tot_75 > 0 else 50.0
+            buy_10 = Storage.compute_10pct_depth_money(b_lad, float(norm_it.get("best_bid", 0.0)), True)
+            sell_10 = Storage.compute_10pct_depth_money(s_lad, float(norm_it.get("best_ask", 0.0)), False)
+            tot_10 = buy_10 + sell_10
+            cur_liq_pct = round((buy_10 / tot_10) * 100, 1) if tot_10 > 0 else 50.0
             if "liquidity_pct" not in it_hist or len(it_hist["liquidity_pct"]) < hist_len:
                 existing_lq = list(it_hist.get("liquidity_pct") or [])
                 while len(existing_lq) < hist_len:

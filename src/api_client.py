@@ -1,4 +1,5 @@
 import json
+import logging
 import time
 from collections import deque
 from itertools import cycle
@@ -6,6 +7,8 @@ from typing import Any
 from urllib.parse import quote
 
 import requests
+
+logger = logging.getLogger(__name__)
 
 
 class TRPCClient:
@@ -15,6 +18,8 @@ class TRPCClient:
     """
 
     BATCH_SIZE = 100
+    RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
+    MAX_RETRIES = 3
 
     def __init__(self, api_keys: list[str], rate_limit: int = 150):
         if not api_keys:
@@ -56,38 +61,63 @@ class TRPCClient:
         method: str,
         params: dict[str, Any] | None = None,
         raise_on_error: bool = True,
+        max_retries: int | None = None,
     ) -> Any:
         params = params or {}
-        key = self._get_valid_key()
         encoded_input = quote(json.dumps(params))
         url = f"{self.base_url}/{method}?input={encoded_input}"
+        retries = self.MAX_RETRIES if max_retries is None else max_retries
 
-        try:
-            resp = self.session.get(url, headers={"X-API-Key": key}, timeout=20)
-            if raise_on_error:
-                resp.raise_for_status()
-            return resp.json() if resp.text else {}
-        except requests.RequestException:
-            if raise_on_error:
-                raise
-            return {}
+        last_exc: Exception | None = None
+        for attempt in range(retries + 1):
+            key = self._get_valid_key()
+            try:
+                resp = self.session.get(url, headers={"X-API-Key": key}, timeout=20)
+                if resp.status_code in self.RETRYABLE_STATUS_CODES:
+                    last_exc = requests.HTTPError(
+                        f"HTTP {resp.status_code} on {method}", response=resp
+                    )
+                    if attempt < retries:
+                        backoff = min(2.0 * (2**attempt), 10.0)
+                        logger.warning(
+                            f"Transient HTTP {resp.status_code} on {method} (attempt {attempt + 1}/{retries + 1}); retrying in {backoff:.1f}s..."
+                        )
+                        time.sleep(backoff)
+                        continue
+                if raise_on_error:
+                    resp.raise_for_status()
+                return resp.json() if resp.text else {}
+            except (requests.RequestException, ValueError) as exc:
+                last_exc = exc
+                if attempt < retries:
+                    backoff = min(2.0 * (2**attempt), 10.0)
+                    logger.warning(
+                        f"Request error on {method} (attempt {attempt + 1}/{retries + 1}): {exc}; retrying in {backoff:.1f}s..."
+                    )
+                    time.sleep(backoff)
+                    continue
+
+        if raise_on_error and last_exc is not None:
+            raise last_exc
+        return {}
 
     def batch_call(
         self,
         calls: list[tuple[str, dict[str, Any]]],
         raise_on_error: bool = True,
         batch_size: int | None = None,
+        max_retries: int | None = None,
     ) -> list[Any]:
-        """Executes multiple tRPC calls in a single HTTP request."""
+        """Executes multiple tRPC calls in a single HTTP request with transient retries."""
         if not calls:
             return []
 
         actual_batch_size = batch_size or self.BATCH_SIZE
+        retries = self.MAX_RETRIES if max_retries is None else max_retries
         results = []
 
         for i in range(0, len(calls), actual_batch_size):
             chunk = calls[i : i + actual_batch_size]
-            key = self._get_valid_key()
             methods = [c[0] for c in chunk]
             inputs = {str(idx): c[1] for idx, c in enumerate(chunk)}
 
@@ -95,21 +125,64 @@ class TRPCClient:
             method_string = ",".join(methods)
             url = f"{self.base_url}/{method_string}?batch=1&input={encoded_input}"
 
-            try:
-                resp = self.session.get(url, headers={"X-API-Key": key}, timeout=25)
-                if raise_on_error:
-                    resp.raise_for_status()
+            chunk_result: list[Any] | None = None
+            last_exc: Exception | None = None
 
-                data = resp.json() if resp.text else []
-                if isinstance(data, list):
-                    results.extend(data)
-                else:
+            for attempt in range(retries + 1):
+                key = self._get_valid_key()
+                try:
+                    resp = self.session.get(url, headers={"X-API-Key": key}, timeout=25)
+                    if resp.status_code in self.RETRYABLE_STATUS_CODES:
+                        last_exc = requests.HTTPError(
+                            f"HTTP {resp.status_code} on batch ({methods[0]} x{len(chunk)})",
+                            response=resp,
+                        )
+                        if attempt < retries:
+                            backoff = min(2.0 * (2**attempt), 10.0)
+                            logger.warning(
+                                f"Transient HTTP {resp.status_code} on batch {methods[0]} x{len(chunk)} "
+                                f"(attempt {attempt + 1}/{retries + 1}); retrying in {backoff:.1f}s..."
+                            )
+                            time.sleep(backoff)
+                            continue
                     if raise_on_error:
-                        raise requests.RequestException(f"Invalid batch response: {data}")
-                    results.extend([{} for _ in chunk])
-            except requests.RequestException:
-                if raise_on_error:
-                    raise
+                        resp.raise_for_status()
+
+                    data = resp.json() if resp.text else []
+                    if isinstance(data, list) and len(data) == len(chunk):
+                        chunk_result = data
+                        break
+
+                    last_exc = requests.RequestException(
+                        f"Invalid batch response for {methods[0]} x{len(chunk)}: "
+                        f"{type(data).__name__} (len={len(data) if isinstance(data, list) else 'n/a'})"
+                    )
+                    if attempt < retries:
+                        backoff = min(2.0 * (2**attempt), 10.0)
+                        logger.warning(
+                            f"{last_exc} (attempt {attempt + 1}/{retries + 1}); retrying in {backoff:.1f}s..."
+                        )
+                        time.sleep(backoff)
+                        continue
+                except (requests.RequestException, ValueError) as exc:
+                    last_exc = exc
+                    if attempt < retries:
+                        backoff = min(2.0 * (2**attempt), 10.0)
+                        logger.warning(
+                            f"Batch request error on {methods[0]} x{len(chunk)} "
+                            f"(attempt {attempt + 1}/{retries + 1}): {exc}; retrying in {backoff:.1f}s..."
+                        )
+                        time.sleep(backoff)
+                        continue
+
+            if chunk_result is not None:
+                results.extend(chunk_result)
+            else:
+                if raise_on_error and last_exc is not None:
+                    raise last_exc
+                logger.warning(
+                    f"Batch {methods[0]} x{len(chunk)} failed after {retries + 1} attempts: {last_exc}"
+                )
                 results.extend([{} for _ in chunk])
 
         return results

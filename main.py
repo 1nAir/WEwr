@@ -100,8 +100,29 @@ def run_leaderboards(client: TRPCClient) -> None:
 def run_companies(client: TRPCClient) -> None:
     """Collects global Level 15+ company production, wages, and country/region tax revenues."""
     logger.info("--- Starting Global Companies & Regional Tax Analysis (Level 15+) ---")
+    prev_snapshot, _ = Storage.load_latest_companies()
     analyzer = CompanyAnalyzer(client)
     snapshot = analyzer.analyze()
+
+    # Guard against partial API outage overwriting valid prod data or polluting history
+    if isinstance(prev_snapshot, dict):
+        prev_summary = prev_snapshot.get("summary") or {}
+        new_summary = snapshot.get("summary") or {}
+        prev_companies = int(prev_summary.get("total_companies", 0) or 0)
+        new_companies = int(new_summary.get("total_companies", 0) or 0)
+        prev_pp_hr = float(prev_summary.get("total_pp_hr", 0.0) or 0.0)
+        new_pp_hr = float(new_summary.get("total_pp_hr", 0.0) or 0.0)
+
+        if prev_companies >= 10000 and new_companies < prev_companies * 0.80:
+            raise RuntimeError(
+                f"Suspicious companies snapshot drop: {new_companies} vs previous {prev_companies} "
+                f"({(new_companies / prev_companies - 1) * 100:.1f}%). Aborting save to protect history."
+            )
+        if prev_pp_hr >= 100000 and new_pp_hr < prev_pp_hr * 0.80:
+            raise RuntimeError(
+                f"Suspicious companies PP/hr drop: {new_pp_hr:.1f} vs previous {prev_pp_hr:.1f} "
+                f"({(new_pp_hr / prev_pp_hr - 1) * 100:.1f}%). Aborting save to protect history."
+            )
 
     Storage.save_latest_companies(snapshot)
     logger.info(f"Saved latest companies snapshot to {config.LATEST_COMPANIES_FILE}")
