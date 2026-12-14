@@ -64,6 +64,15 @@ export class AnalyticsView {
     return `~${h.toFixed(1)}h`;
   }
 
+  formatBtcShort(val) {
+    const n = Number(val) || 0;
+    const abs = Math.abs(n);
+    if (abs >= 1e9) return `${(n / 1e9).toFixed(1)}B`;
+    if (abs >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
+    if (abs >= 1e3) return `${(n / 1e3).toFixed(1)}K`;
+    return Math.round(n).toLocaleString('en-US');
+  }
+
   renderSortArrow(field) {
     if (this.sortField !== field) return '';
     return `<span class="sort-arrow">${this.sortDesc ? '↓' : '↑'}</span>`;
@@ -152,7 +161,6 @@ export class AnalyticsView {
     }
 
     const pulse = this.data.market_pulse || {};
-    const cal = this.data.calibration || {};
     const counts = this.getFilterCounts();
 
     const battleX = pulse.battle_intensity_x;
@@ -174,7 +182,7 @@ export class AnalyticsView {
                 ? ` · ${Math.round(it.taker_buy_pct_1h)}% Buy`
                 : '';
             return `
-              <button type="button" class="hot-anomaly-chip" data-jump-item="${escapeHtml(code)}" title="Click to inspect ${escapeHtml(meta.name)} (${formatCompact(it.vol_1h_btc)} ₿ in last 1h)">
+              <button type="button" class="hot-anomaly-chip" data-jump-item="${escapeHtml(code)}" title="Click to inspect ${escapeHtml(meta.name)} (${this.formatBtcShort(it.vol_1h_btc)} ₿ in last 1h)">
                 <img src="assets/${escapeHtml(code)}.webp" alt="" class="hot-chip-icon" />
                 <span>${escapeHtml(meta.short || meta.name)}</span>
                 <span class="mono text-btc">${Number(it.vol_spike_x).toFixed(1)}×</span>
@@ -184,9 +192,6 @@ export class AnalyticsView {
           })
           .join('')
       : `<div class="text-muted" style="font-size:0.76rem">Quiet tape — no item ≥ 2.5× hourly vol</div>`;
-
-    const calDays = Number(cal.window_days || 0);
-    const calLabel = calDays >= 29.5 ? '30d Rolling Cal' : `Cal: ${calDays.toFixed(1)}d`;
 
     this.mountEl.innerHTML = `
       <div class="analytics-stack">
@@ -201,7 +206,7 @@ export class AnalyticsView {
           <div class="pulse-card-sub mono">
             Hits 1h: ${pulse.hits_1h !== null && pulse.hits_1h !== undefined ? formatCompact(pulse.hits_1h) : '—'}
             ${pulse.hits_24h_avg_hr ? `(${formatCompact(pulse.hits_24h_avg_hr)}/hr)` : ''}
-            ${pulse.active_bounty_pool !== null && pulse.active_bounty_pool !== undefined ? ` • Pool ${formatCompact(pulse.active_bounty_pool)} ₿` : ''}
+            ${pulse.active_bounty_pool !== null && pulse.active_bounty_pool !== undefined ? ` • Pool ${this.formatBtcShort(pulse.active_bounty_pool)} ₿` : ''}
           </div>
         </div>
 
@@ -232,9 +237,6 @@ export class AnalyticsView {
           ${this.renderFilterPill('strong', 'Strong', counts.strong)}
           ${this.renderFilterPill('hot', '🔥 Hot Vol', counts.hot)}
         </div>
-        <div class="toolbar-right">
-          <span class="period-badge" title="Rolling calibration window">${escapeHtml(calLabel)}</span>
-        </div>
       </div>
 
       <!-- Main Analytics Screener Table (4 lock-aligned columns on all screens) -->
@@ -251,8 +253,10 @@ export class AnalyticsView {
               <th class="sortable ${this.sortField === 'score_24h' ? 'sorted' : ''}" data-sort="score_24h" style="width:20%;text-align:center" title="24h Primary Price Forecast (Order Book + Production Fundamentals)">
                 24h ${this.renderSortArrow('score_24h')}
               </th>
-              <th class="sortable ${this.sortField === 'vol_spike_x' ? 'sorted' : ''}" data-sort="vol_spike_x" style="width:30%;text-align:right" title="Sort by 1h Volume Spike ratio vs 24h hourly average; subline shows near-book wall depth in ₿ and clear time">
-                Flow &amp; Wall ${this.renderSortArrow('vol_spike_x')}
+              <th class="sortable ${this.sortField === 'vol_spike_x' ? 'sorted' : ''}" data-sort="vol_spike_x" style="width:30%;text-align:right" title="Sort by 1h Volume Spike vs 24h hourly average; subline shows near-book wall depth (₿) and time to clear">
+                <span class="desktop-only">Vol 1h &amp; Wall</span>
+                <span class="mobile-only">Vol &amp; Wall</span>
+                ${this.renderSortArrow('vol_spike_x')}
               </th>
             </tr>
           </thead>
@@ -316,23 +320,23 @@ export class AnalyticsView {
       const f6 = it.forecast_6h || {};
       const f24 = it.forecast_24h || {};
 
-      // Flow line: 1h Vol (×norm) + Taker Buy %
-      const vol1hStr = `${formatCompact(it.vol_1h_btc || 0)} ₿`;
+      // Flow line: 1h Vol · spike ratio · Taker Buy %
+      const vol1hStr = `${this.formatBtcShort(it.vol_1h_btc || 0)} ₿`;
       const spikeX = Number(it.vol_spike_x || 0);
       const spikeCls = it.is_hot_anomaly ? 'text-btc' : spikeX >= 1.5 ? 'text-primary' : 'text-muted';
       const takerVal = it.taker_buy_pct_1h;
       const takerHtml =
         takerVal !== null && takerVal !== undefined
-          ? ` <span class="${takerVal >= 60 ? 'text-buy' : takerVal <= 40 ? 'text-sell' : 'text-muted'}">${Math.round(takerVal)}%B</span>`
+          ? `<span class="desktop-only"> <span class="text-dim">·</span> <span class="${takerVal >= 60 ? 'text-buy' : takerVal <= 40 ? 'text-sell' : 'text-muted'}" style="font-size:0.75rem">${Math.round(takerVal)}% Buy</span></span>`
           : '';
 
       // Wall line: show near-book wall in ₿ + clear time on the side opposing the 24h direction
       const isBearish24 = Number(f24.tier || 0) < 0;
       const wallLabel = isBearish24 ? 'Bid' : 'Ask';
+      const wallSideCls = isBearish24 ? 'text-buy' : 'text-sell';
       const wallBtc = isBearish24 ? Number(it.buy_w2_btc || 0) : Number(it.sell_w2_btc || 0);
       const wallHrs = isBearish24 ? it.clear_buy_hrs : it.clear_sell_hrs;
-      const wallThinWarn = wallBtc > 0 && wallBtc < 25000;
-      const wallTip = `Near-book walls (H=2%): Buy ${formatCompact(it.buy_w2_btc)} ₿ (${this.formatClearHrs(it.clear_buy_hrs)}) / Sell ${formatCompact(it.sell_w2_btc)} ₿ (${this.formatClearHrs(it.clear_sell_hrs)}) • 6h OFI: ${this.formatSigned(it.ofi_6h, 2)}`;
+      const wallTip = `1h Vol: ${this.formatBtcShort(it.vol_1h_btc || 0)} ₿ (${spikeX.toFixed(1)}× avg)${takerVal !== null && takerVal !== undefined ? ` • Taker Buy: ${Math.round(takerVal)}%` : ''} • Walls (H=2%): Bid ${this.formatBtcShort(it.buy_w2_btc)} ₿ (${this.formatClearHrs(it.clear_buy_hrs)}) / Ask ${this.formatBtcShort(it.sell_w2_btc)} ₿ (${this.formatClearHrs(it.clear_sell_hrs)})`;
 
       const hotTag = it.is_hot_anomaly
         ? `<span class="hot-vol-pill" title="1h volume spike: ${spikeX.toFixed(1)}× normal hourly volume">🔥 ${spikeX.toFixed(1)}×</span>`
@@ -377,10 +381,10 @@ export class AnalyticsView {
           </td>
           <td class="text-right" title="${escapeHtml(wallTip)}">
             <span class="metric-primary mono" style="font-size:0.82rem">
-              ${escapeHtml(vol1hStr)} <span class="${spikeCls}" style="font-size:0.74rem">(${spikeX.toFixed(1)}×)</span>${takerHtml}
+              ${escapeHtml(vol1hStr)} <span class="text-dim">·</span> <span class="${spikeCls}" style="font-size:0.75rem">${spikeX.toFixed(1)}×</span>${takerHtml}
             </span>
             <span class="metric-sub mono">
-              ${wallLabel} <span class="${wallThinWarn ? 'text-btc' : 'text-secondary'}">${formatCompact(wallBtc)} ₿</span> · ${escapeHtml(this.formatClearHrs(wallHrs))}
+              <span class="${wallSideCls}">${wallLabel}</span> ${escapeHtml(this.formatBtcShort(wallBtc))} ₿ · ${escapeHtml(this.formatClearHrs(wallHrs))}
             </span>
           </td>
         </tr>
@@ -535,18 +539,18 @@ export class AnalyticsView {
             <div class="analytics-diag-grid">
               <div class="analytics-diag-box">
                 <div class="analytics-diag-label">Buy Wall (H=2%)</div>
-                <div class="analytics-diag-val text-buy mono">${formatCompact(it.buy_w2_btc || 0)} ₿</div>
+                <div class="analytics-diag-val text-buy mono">${this.formatBtcShort(it.buy_w2_btc || 0)} ₿</div>
                 <div class="analytics-diag-sub mono">Clear: ${escapeHtml(this.formatClearHrs(it.clear_buy_hrs))}</div>
               </div>
               <div class="analytics-diag-box">
                 <div class="analytics-diag-label">Sell Wall (H=2%)</div>
-                <div class="analytics-diag-val text-sell mono">${formatCompact(it.sell_w2_btc || 0)} ₿</div>
+                <div class="analytics-diag-val text-sell mono">${this.formatBtcShort(it.sell_w2_btc || 0)} ₿</div>
                 <div class="analytics-diag-sub mono">Clear: ${escapeHtml(this.formatClearHrs(it.clear_sell_hrs))}</div>
               </div>
               <div class="analytics-diag-box">
                 <div class="analytics-diag-label">1h Volume &amp; Taker</div>
-                <div class="analytics-diag-val text-btc mono">${formatCompact(it.vol_1h_btc || 0)} ₿ (${Number(it.vol_spike_x || 0).toFixed(1)}×)</div>
-                <div class="analytics-diag-sub mono">Taker Buy: ${it.taker_buy_pct_1h !== null && it.taker_buy_pct_1h !== undefined ? `${Number(it.taker_buy_pct_1h).toFixed(0)}%` : '—'} • Avg ${formatCompact(it.vol_24h_avg_hr || 0)}/hr</div>
+                <div class="analytics-diag-val text-btc mono">${this.formatBtcShort(it.vol_1h_btc || 0)} ₿ (${Number(it.vol_spike_x || 0).toFixed(1)}×)</div>
+                <div class="analytics-diag-sub mono">Taker Buy: ${it.taker_buy_pct_1h !== null && it.taker_buy_pct_1h !== undefined ? `${Number(it.taker_buy_pct_1h).toFixed(0)}%` : '—'} • Avg ${this.formatBtcShort(it.vol_24h_avg_hr || 0)}/hr</div>
               </div>
               <div class="analytics-diag-box">
                 <div class="analytics-diag-label">Order Flow (OFI)</div>
