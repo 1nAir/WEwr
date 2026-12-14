@@ -19,19 +19,9 @@ export class AnalyticsView {
     this.data = null;
     this.loadError = null;
     this.filter = 'all'; // 'all' | 'strong' | 'hot'
-    this.sortField = 'abs_24h'; // 'abs_24h' | 'score_24h' | 'score_6h' | 'vol_spike_x' | 'pp_chg_72h_pct'
+    this.sortField = 'abs_24h'; // 'abs_24h' | 'score_24h' | 'score_6h' | 'vol_spike_x'
     this.sortDesc = true;
     this.expandedItems = new Set();
-    this._mobileMq = window.matchMedia ? window.matchMedia('(max-width: 768px)') : null;
-    if (this._mobileMq && this._mobileMq.addEventListener) {
-      this._mobileMq.addEventListener('change', () => {
-        if (this.data) this.renderTableRows();
-      });
-    }
-  }
-
-  getColSpan() {
-    return this._mobileMq && this._mobileMq.matches ? 4 : 5;
   }
 
   async init(forceRefresh = false) {
@@ -132,8 +122,6 @@ export class AnalyticsView {
         cmp = numOr(a.forecast_6h?.score, -999) - numOr(b.forecast_6h?.score, -999);
       } else if (this.sortField === 'vol_spike_x') {
         cmp = numOr(a.vol_spike_x, -1) - numOr(b.vol_spike_x, -1);
-      } else if (this.sortField === 'pp_chg_72h_pct') {
-        cmp = numOr(a.pp_chg_72h_pct, -999) - numOr(b.pp_chg_72h_pct, -999);
       }
 
       if (cmp === 0) {
@@ -249,25 +237,22 @@ export class AnalyticsView {
         </div>
       </div>
 
-      <!-- Main Analytics Screener Table -->
+      <!-- Main Analytics Screener Table (4 lock-aligned columns on all screens) -->
       <div class="table-card">
         <table class="terminal-table analytics-table">
           <thead>
             <tr>
-              <th class="sortable ${this.sortField === 'abs_24h' ? 'sorted' : ''}" data-sort="abs_24h" style="width:26%;text-align:left" title="Sort by strongest 24h forecast magnitude |score|">
+              <th class="sortable ${this.sortField === 'abs_24h' ? 'sorted' : ''}" data-sort="abs_24h" style="width:32%;text-align:left" title="Sort by strongest 24h forecast magnitude |score|">
                 Item ${this.renderSortArrow('abs_24h')}
               </th>
-              <th class="sortable ${this.sortField === 'score_6h' ? 'sorted' : ''}" data-sort="score_6h" style="width:15%;text-align:center" title="6h Tactical Timing score (Buy Pressure H=1%, Slope, 72h Z, 6h OFI)">
+              <th class="sortable ${this.sortField === 'score_6h' ? 'sorted' : ''}" data-sort="score_6h" style="width:18%;text-align:center" title="6h Tactical Timing score (Buy Pressure H=1%, Slope, 72h Z, 6h OFI)">
                 6h ${this.renderSortArrow('score_6h')}
               </th>
-              <th class="sortable ${this.sortField === 'score_24h' ? 'sorted' : ''}" data-sort="score_24h" style="width:16%;text-align:center" title="24h Primary Price Forecast (Order Book + Production Fundamentals)">
+              <th class="sortable ${this.sortField === 'score_24h' ? 'sorted' : ''}" data-sort="score_24h" style="width:20%;text-align:center" title="24h Primary Price Forecast (Order Book + Production Fundamentals)">
                 24h ${this.renderSortArrow('score_24h')}
               </th>
-              <th class="sortable ${this.sortField === 'vol_spike_x' ? 'sorted' : ''}" data-sort="vol_spike_x" style="width:26%;text-align:right" title="Sort by 1h Volume Spike ratio vs 24h hourly average; subline shows near-book wall depth in ₿ and clear time">
+              <th class="sortable ${this.sortField === 'vol_spike_x' ? 'sorted' : ''}" data-sort="vol_spike_x" style="width:30%;text-align:right" title="Sort by 1h Volume Spike ratio vs 24h hourly average; subline shows near-book wall depth in ₿ and clear time">
                 Flow &amp; Wall ${this.renderSortArrow('vol_spike_x')}
-              </th>
-              <th class="sortable desktop-only-col ${this.sortField === 'pp_chg_72h_pct' ? 'sorted' : ''}" data-sort="pp_chg_72h_pct" style="width:17%;text-align:right" title="3-day company production change (ΔPP/hr) and price distance vs 7d avg">
-                3d Supply ${this.renderSortArrow('pp_chg_72h_pct')}
               </th>
             </tr>
           </thead>
@@ -312,11 +297,10 @@ export class AnalyticsView {
     if (!tbody) return;
 
     const items = this.getFilteredSortedItems();
-    const colSpan = this.getColSpan();
     if (!items.length) {
       tbody.innerHTML = `
         <tr>
-          <td colspan="${colSpan}" class="text-center text-muted" style="padding:28px">
+          <td colspan="4" class="text-center text-muted" style="padding:28px">
             No items match the selected filter.
           </td>
         </tr>
@@ -350,26 +334,23 @@ export class AnalyticsView {
       const wallThinWarn = wallBtc > 0 && wallBtc < 25000;
       const wallTip = `Near-book walls (H=2%): Buy ${formatCompact(it.buy_w2_btc)} ₿ (${this.formatClearHrs(it.clear_buy_hrs)}) / Sell ${formatCompact(it.sell_w2_btc)} ₿ (${this.formatClearHrs(it.clear_sell_hrs)}) • 6h OFI: ${this.formatSigned(it.ofi_6h, 2)}`;
 
-      // 3d Supply (ΔPP/hr) + 7d Avg deviation
-      const pp3 = it.pp_chg_72h_pct;
-      let pp3Cls = 'text-muted';
-      if (pp3 !== null && pp3 !== undefined) {
-        if (pp3 >= 1.0) pp3Cls = 'text-sell'; // rising supply -> bearish pressure
-        else if (pp3 <= -1.0) pp3Cls = 'text-buy'; // falling supply -> bullish pressure
-      }
-      const d7 = it.dist_ma_7d_pct;
-      const d7Cls =
-        d7 !== null && d7 !== undefined
-          ? d7 <= -2.0
-            ? 'text-buy'
-            : d7 >= 2.0
-              ? 'text-sell'
-              : 'text-muted'
-          : 'text-muted';
-
       const hotTag = it.is_hot_anomaly
         ? `<span class="hot-vol-pill" title="1h volume spike: ${spikeX.toFixed(1)}× normal hourly volume">🔥 ${spikeX.toFixed(1)}×</span>`
         : '';
+
+      const tip6h = `6h Timing (${this.formatSigned(f6.score, 2)}) • BP H=1%: ${it.bp_h1 !== null && it.bp_h1 !== undefined ? `${Number(it.bp_h1).toFixed(1)}%` : '—'} • Slope: ${this.formatSigned(it.bp_slope, 1, 'pp')} • 72h Z: ${this.formatSigned(it.bp_h1_z72, 2)} • 6h OFI: ${this.formatSigned(it.ofi_6h, 2)}`;
+      const tip24hParts = [
+        `24h Forecast (${this.formatSigned(f24.score, 2)})`,
+        `72h Z: ${this.formatSigned(it.bp_h1_z72, 2)}`,
+        `24h OFI: ${this.formatSigned(it.ofi_24h, 2)}`,
+        `vs 7d Avg: ${this.formatSigned(it.dist_ma_7d_pct, 1, '%')}`,
+      ];
+      if (f24.model_type !== 'book+7d') {
+        tip24hParts.push(
+          `3d Supply: ${this.formatSigned(it.pp_chg_72h_pct, 1, '%')}`,
+          `Rel Margin: ${this.formatSigned(it.rel_max_pp_pct, 1, '%')}`
+        );
+      }
 
       rowsHtml.push(`
         <tr class="item-row ${isExpanded ? 'expanded' : ''}" data-an-row="${escapeHtml(code)}">
@@ -388,10 +369,10 @@ export class AnalyticsView {
               </div>
             </div>
           </td>
-          <td class="text-center">
+          <td class="text-center" title="${escapeHtml(tip6h)}">
             ${this.renderSignalCell(f6, false)}
           </td>
-          <td class="text-center">
+          <td class="text-center" title="${escapeHtml(tip24hParts.join(' • '))}">
             ${this.renderSignalCell(f24, true)}
           </td>
           <td class="text-right" title="${escapeHtml(wallTip)}">
@@ -400,14 +381,6 @@ export class AnalyticsView {
             </span>
             <span class="metric-sub mono">
               ${wallLabel} <span class="${wallThinWarn ? 'text-btc' : 'text-secondary'}">${formatCompact(wallBtc)} ₿</span> · ${escapeHtml(this.formatClearHrs(wallHrs))}
-            </span>
-          </td>
-          <td class="text-right desktop-only-col">
-            <span class="metric-primary mono ${pp3Cls}" style="font-size:0.84rem">
-              ${pp3 !== null && pp3 !== undefined ? this.formatSigned(pp3, 1, '%') : '—'}
-            </span>
-            <span class="metric-sub mono ${d7Cls}" title="Current mid price vs 7-day average">
-              7d: ${d7 !== null && d7 !== undefined ? this.formatSigned(d7, 1, '%') : '—'}
             </span>
           </td>
         </tr>
@@ -542,7 +515,7 @@ export class AnalyticsView {
 
     return `
       <tr class="drawer-row">
-        <td colspan="${this.getColSpan()}">
+        <td colspan="4">
           <div class="drawer-container">
             <div class="drawer-top-strip">
               <div class="drawer-meta-info">
