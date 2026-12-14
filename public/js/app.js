@@ -5,6 +5,7 @@ import { ProfitabilityView } from './views/profitabilityView.js';
 import { OrderBookView } from './views/orderbookView.js';
 import { TradesView } from './views/tradesView.js';
 import { LeaderboardsView } from './views/leaderboardsView.js';
+import { AnalyticsView } from './views/analyticsView.js';
 import { CompaniesView } from './views/companiesView.js';
 
 /**
@@ -23,6 +24,9 @@ class WealthrateApp {
     );
     this.leaderboardsView = new LeaderboardsView(
       document.getElementById('subview-leaderboards')
+    );
+    this.analyticsView = new AnalyticsView(
+      document.getElementById('subview-analytics')
     );
     this.companiesView = new CompaniesView(
       document.getElementById('companies-mount')
@@ -48,7 +52,7 @@ class WealthrateApp {
     const segments = pathPart.split('/').filter(Boolean);
 
     if (segments[0] === 'market') {
-      const sub = ['orderbook', 'trades', 'leaderboards'].includes(segments[1])
+      const sub = ['orderbook', 'trades', 'leaderboards', 'analytics'].includes(segments[1])
         ? segments[1]
         : store.state.marketSubtab || 'orderbook';
       return { section: 'market', subtab: sub };
@@ -107,6 +111,7 @@ class WealthrateApp {
         orderbook: document.getElementById('subview-orderbook'),
         trades: document.getElementById('subview-trades'),
         leaderboards: document.getElementById('subview-leaderboards'),
+        analytics: document.getElementById('subview-analytics'),
       };
       for (const [k, el] of Object.entries(subviews)) {
         if (el) el.hidden = k !== activeSub;
@@ -124,6 +129,12 @@ class WealthrateApp {
       ) {
         await this.leaderboardsView.init(forceRefresh);
         this.loadedViews.add('leaderboards');
+      } else if (
+        activeSub === 'analytics' &&
+        (forceRefresh || !this.loadedViews.has('analytics'))
+      ) {
+        await this.analyticsView.init(forceRefresh);
+        this.loadedViews.add('analytics');
       }
     }
 

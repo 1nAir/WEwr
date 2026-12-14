@@ -14,11 +14,11 @@ import { renderSparklineSvg } from '../components/sparkline.js';
 import { HistoryChartWidget } from '../components/historyChart.js';
 
 const COMPACT_TIER_LIMIT = 8;
-const BUY_PRESSURE_HALF_LIFE = 0.02;
+const BUY_PRESSURE_HALF_LIFE = 0.01;
 
 /**
  * View Module: Market Subtab 1 — Unified Order Book (Buy & Sell Depth Combined).
- * - Buy Pressure (%) measures exponentially distance-weighted Order Book Imbalance (H=2%).
+ * - Buy Pressure (%) measures exponentially distance-weighted Order Book Imbalance (H=1%).
  * - Buy Demand column is sorted & measured primarily by Money on market (₿).
  * - Sell Supply column is sorted & measured primarily by Production Points (PP) on market.
  * - Price ladders render cumulative market volume shading across each row and inline
@@ -55,7 +55,7 @@ export class OrderBookView {
         <table class="terminal-table">
           <thead>
             <tr>
-              <th class="sortable ${this.sortField === 'buy_pressure' ? 'sorted' : ''}" data-sort="buy_pressure" style="width:32%;text-align:left" title="Sort by Buy Pressure (%) — distance-weighted Order Book Imbalance (H=2%)">
+              <th class="sortable ${this.sortField === 'buy_pressure' ? 'sorted' : ''}" data-sort="buy_pressure" style="width:32%;text-align:left" title="Sort by Buy Pressure (%) — distance-weighted Order Book Imbalance (H=1%)">
                 <span class="desktop-only">Buy Pressure</span>
                 <span class="mobile-only">Pressure</span>
                 ${this.renderSortArrow('buy_pressure')}
@@ -182,8 +182,8 @@ export class OrderBookView {
    * w(d) = 0.5 ** (d / halfLife), where:
    * - Buy (Bids):  d = max(0, (best_bid - price) / best_bid)
    * - Sell (Asks): d = max(0, (price - best_ask) / best_ask)
-   * With halfLife = 0.02 (2%):
-   *   0% -> 100%, 1% -> 71%, 2% -> 50%, 4% -> 25%, 6% -> 12.5%, 10% -> 3.1%.
+   * With halfLife = 0.01 (1%):
+   *   0% -> 100%, 0.5% -> 71%, 1% -> 50%, 2% -> 25%, 3% -> 12.5%, 5% -> 3.1%.
    */
   computeWeightedDepthMoney(
     sideData,
@@ -271,11 +271,11 @@ export class OrderBookView {
                   ${renderItemName(meta)}
                 </div>
                 <div class="liquidity-group">
-                  <div class="liquidity-bar-track" title="Buy Pressure (Weighted Depth, H=2%): ${buyPressurePct}% Buy (${formatCompact(buyWeighted)} ₿ eff.) / ${100 - buyPressurePct}% Sell (${formatCompact(sellWeighted)} ₿ eff.)">
+                  <div class="liquidity-bar-track" title="Buy Pressure (Weighted Depth, H=1%): ${buyPressurePct}% Buy (${formatCompact(buyWeighted)} ₿ eff.) / ${100 - buyPressurePct}% Sell (${formatCompact(sellWeighted)} ₿ eff.)">
                     <div class="liquidity-bar-buy" style="width:${buyPressurePct}%"></div>
                     <div class="liquidity-bar-sell"></div>
                   </div>
-                  <span class="liquidity-pct ${buyPressurePct >= 50 ? 'text-buy' : 'text-sell'}" title="Buy Pressure (Weighted Order Book Imbalance, H=2%)">${buyPressurePct}%</span>
+                  <span class="liquidity-pct ${buyPressurePct >= 50 ? 'text-buy' : 'text-sell'}" title="Buy Pressure (Weighted Order Book Imbalance, H=1%)">${buyPressurePct}%</span>
                 </div>
               </div>
             </div>

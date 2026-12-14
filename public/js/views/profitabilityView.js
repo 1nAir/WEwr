@@ -11,7 +11,7 @@ export class ProfitabilityView {
   constructor(mountEl) {
     this.mountEl = mountEl;
     this.data = null;
-    this.sortField = 'min_pp'; // 'min_pp' | 'max_pp'
+    this.sortField = 'min_pp'; // 'min_pp' | 'max_pp' | 'forecast_24h'
     this.sortDesc = true;
     this.expandedItems = new Set();
     this.chartWidget = null;
@@ -31,8 +31,10 @@ export class ProfitabilityView {
         <table class="terminal-table">
           <thead>
             <tr>
-              <th style="width:30%;text-align:left">
-                Product
+              <th class="sortable ${this.sortField === 'forecast_24h' ? 'sorted' : ''}" data-sort="forecast_24h" style="width:30%;text-align:left" title="Sort by 24h Price Outlook score">
+                <span class="desktop-only">Product / 24h</span>
+                <span class="mobile-only">Product</span>
+                ${this.renderSortArrow('forecast_24h')}
               </th>
               <th style="width:28%;text-align:right">
                 <span class="desktop-only">Bid / Ask (₿)</span>
@@ -71,9 +73,147 @@ export class ProfitabilityView {
     return Object.keys(itemsMap).sort((a, b) => {
       const itemA = itemsMap[a];
       const itemB = itemsMap[b];
+      if (this.sortField === 'forecast_24h') {
+        const sA = itemA.forecast_24h?.score;
+        const sB = itemB.forecast_24h?.score;
+        const vA = Number.isFinite(Number(sA)) ? Number(sA) : -999;
+        const vB = Number.isFinite(Number(sB)) ? Number(sB) : -999;
+        const cmp = vA - vB;
+        if (cmp !== 0) return this.sortDesc ? -cmp : cmp;
+        const tie = (Number(itemA.min_pp) || 0) - (Number(itemB.min_pp) || 0);
+        return this.sortDesc ? -tie : tie;
+      }
       const cmp = (Number(itemA[this.sortField]) || 0) - (Number(itemB[this.sortField]) || 0);
       return this.sortDesc ? -cmp : cmp;
     });
+  }
+
+  getTierMeta(tier) {
+    switch (Number(tier)) {
+      case 2:
+        return { arrows: '↑↑', short: 'Strong', cls: 'tier-2' };
+      case 1:
+        return { arrows: '↑', short: 'Bull', cls: 'tier-1' };
+      case -1:
+        return { arrows: '↓', short: 'Bear', cls: 'tier--1' };
+      case -2:
+        return { arrows: '↓↓', short: 'Strong', cls: 'tier--2' };
+      default:
+        return { arrows: '•', short: 'Neutral', cls: 'tier-0' };
+    }
+  }
+
+  formatSigned(val, decimals = 1, suffix = '') {
+    if (val === null || val === undefined || !Number.isFinite(Number(val))) return '—';
+    const n = Number(val);
+    return `${n >= 0 ? '+' : ''}${n.toFixed(decimals)}${suffix}`;
+  }
+
+  renderForecast24hBadge(f24) {
+    if (!f24 || f24.score === null || f24.score === undefined) return '';
+    const t = this.getTierMeta(f24.tier);
+    const scoreStr = this.formatSigned(f24.score, 2);
+    const tipParts = [
+      `24h Price Outlook: ${f24.label || t.short} (score ${scoreStr})`,
+      `72h Pressure Z: ${this.formatSigned(f24.bp_h1_z72, 2)}`,
+      `24h OFI: ${this.formatSigned(f24.ofi_24h, 2)}`,
+      `vs 7d Avg: ${this.formatSigned(f24.dist_ma_7d_pct, 1, '%')}`,
+      `3d ΔPP/hr: ${this.formatSigned(f24.pp_chg_72h_pct, 1, '%')}`,
+      `Rel Margin: ${this.formatSigned(f24.rel_max_pp_pct, 1, '%')}`,
+    ];
+    const hotHtml = f24.is_hot_anomaly
+      ? `<span class="hot-vol-pill" title="Abnormal 1h volume spike: ${Number(f24.vol_spike_x || 0).toFixed(1)}× normal hourly rate">🔥 ${Number(f24.vol_spike_x || 0).toFixed(1)}×</span>`
+      : '';
+
+    return `
+      <div class="prof-forecast-line">
+        <span class="forecast-badge ${t.cls}" title="${escapeHtml(tipParts.join(' • '))}">
+          <span class="forecast-horizon">24h</span>
+          <span class="forecast-arrows">${t.arrows}</span>
+          <span class="forecast-word desktop-only">${t.short}</span>
+        </span>
+        ${hotHtml}
+      </div>
+    `;
+  }
+
+  renderForecast24hDrawerSection(f24) {
+    if (!f24 || f24.score === null || f24.score === undefined) return '';
+    const t = this.getTierMeta(f24.tier);
+    const comp = f24.components || {};
+    const factors = [
+      {
+        key: 'z72',
+        label: '72h Pressure Z',
+        raw: this.formatSigned(f24.bp_h1_z72, 2),
+        contrib: comp.z72,
+      },
+      {
+        key: 'ofi24',
+        label: '24h Order Flow',
+        raw: this.formatSigned(f24.ofi_24h, 2),
+        contrib: comp.ofi24,
+      },
+      {
+        key: 'neg_d7',
+        label: 'vs 7d Avg',
+        raw: this.formatSigned(f24.dist_ma_7d_pct, 1, '%'),
+        contrib: comp.neg_d7,
+      },
+      {
+        key: 'neg_pp3',
+        label: '3d Supply ΔPP',
+        raw: this.formatSigned(f24.pp_chg_72h_pct, 1, '%'),
+        contrib: comp.neg_pp3,
+      },
+      {
+        key: 'neg_rel',
+        label: 'Rel Margin',
+        raw: this.formatSigned(f24.rel_max_pp_pct, 1, '%'),
+        contrib: comp.neg_rel,
+      },
+    ];
+
+    const barsHtml = factors
+      .map((f) => {
+        const c = Number(f.contrib || 0);
+        const pct = Math.min(100, Math.round((Math.abs(c) / 0.65) * 100));
+        const dirClass = c > 0.005 ? 'pos' : c < -0.005 ? 'neg' : 'neu';
+        const valClass = c > 0.005 ? 'text-buy' : c < -0.005 ? 'text-sell' : 'text-muted';
+        return `
+          <div class="factor-bar-row">
+            <div class="factor-bar-label">
+              <span>${escapeHtml(f.label)}</span>
+              <span class="mono text-muted">${escapeHtml(f.raw)}</span>
+            </div>
+            <div class="factor-bar-track">
+              <div class="factor-bar-mid"></div>
+              <div class="factor-bar-fill ${dirClass}" style="width:${pct / 2}%"></div>
+            </div>
+            <div class="factor-bar-contrib mono ${valClass}">${this.formatSigned(c, 2)}</div>
+          </div>
+        `;
+      })
+      .join('');
+
+    return `
+      <div class="drawer-forecast-card">
+        <div class="drawer-forecast-header">
+          <div class="drawer-forecast-title">
+            <span>24h Price Outlook</span>
+            <span class="forecast-badge ${t.cls}">
+              <span class="forecast-arrows">${t.arrows}</span>
+              <span>${escapeHtml(f24.label || t.short)}</span>
+              <span class="mono" style="opacity:0.85">(${this.formatSigned(f24.score, 2)})</span>
+            </span>
+          </div>
+          <a href="#market/analytics" class="drawer-analytics-link" data-stop-prop="1">Full Market Analytics →</a>
+        </div>
+        <div class="factor-bars-list">
+          ${barsHtml}
+        </div>
+      </div>
+    `;
   }
 
   renderTableRows() {
@@ -113,6 +253,7 @@ export class ProfitabilityView {
                 <div class="item-name-line">
                   ${renderItemName(meta)}
                 </div>
+                ${this.renderForecast24hBadge(it.forecast_24h)}
               </div>
             </div>
           </td>
@@ -149,6 +290,10 @@ export class ProfitabilityView {
         }
         this.renderTableRows();
       });
+    });
+
+    tbody.querySelectorAll('[data-stop-prop]').forEach((el) => {
+      el.addEventListener('click', (e) => e.stopPropagation());
     });
   }
 
@@ -261,6 +406,8 @@ export class ProfitabilityView {
                 </div>
               </div>
             </div>
+
+            ${this.renderForecast24hDrawerSection(it.forecast_24h)}
           </div>
         </td>
       </tr>

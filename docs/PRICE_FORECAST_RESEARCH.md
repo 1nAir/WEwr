@@ -1,105 +1,107 @@
-# Price Direction Forecasting Research & Backtest Plan
+# Price Direction Forecasting Research & Production Audit Log
 
-> **Назначение файла:** памятка для повторного возврата к задаче через ~14 дней (ориентировочно после **14 декабря 2026**).
-> Чтобы продолжить работу, достаточно прикрепить этот файл (`@[docs/PRICE_FORECAST_RESEARCH.md]`) и написать:
-> *«Подтяни свежую ветку `origin/data` и прогони бэктест по плану из этого файла».*
-
----
-
-## 1. Контекст и цель
-
-Мы хотим добавить в таблицу **Profitability** (`public/js/views/profitabilityView.js`) индикатор прогноза краткосрочного направления цены товара (например, **Bullish / Neutral / Bearish**), но **только после честного бэктеста** на реальных данных WarEra.
-
-Почему мы отложили выкатку индикатора и запустили сбор чистого датасета **30 ноября 2026**:
-1. Старая метрика ликвидности (`75%` всего стакана) на проверке за 14 дней показала почти нулевую корреляцию с будущим движением цены (`r = +0.048` на 6ч, `+0.030` на 12ч, `0.000` на 24ч).
-2. Реальная волатильность цен в WarEra за 14 дней:
-   - `1h`: медиана `0.12%`, p90 `0.70%`
-   - `3h`: медиана `0.28%`, p90 `1.12%`
-   - `6h`: медиана `0.49%`, p90 `1.62%`
-   - `12h`: медиана `0.59%`, p90 `2.49%`
-   - `24h`: медиана `0.98%`, p75 `2.01%`, p90 `3.93%`
-3. **30 ноября 2026 в 15:20 UTC (`1796052000`)** мы перевели расчёт стакана на экспоненциально взвешенный **Buy Pressure (`H = 2%`)**, очистили старую историю `buy_pressure_pct` до `1796052000` (заменив её на `null`, не трогая историю `Buy (₿)` и `Sell (PP)`), и запустили тихий сбор расширенного датасета микроструктуры и потока сделок.
+> **Назначение файла:** живая исследовательская память проекта.
+> **Следующая контрольная точка:** после **15 января 2027** (~30 полных боевых дней в `forecast_log.json.gz` и ~45 дней в `signal_history.json.gz`).
+> Чтобы запустить январский аудит, достаточно прикрепить этот файл (`@[docs/PRICE_FORECAST_RESEARCH.md]`) и написать:
+> *«Подтяни свежую ветку `origin/data` и проведи 30-дневный январский аудит боевых сигналов и исследование 72h модели по чек-листу из раздела 5».*
 
 ---
 
-## 2. Где лежат данные для бэктеста (ветка `origin/data`)
+## 1. Итоги Фазы 1 (30 ноя — 14 дек 2026, 14.05 дней, 1 348 срезов)
 
-Перед началом анализа выполнить `git fetch origin data`. Все данные обновляются каждые ~15 минут (кроме `companies_history`, который обновляется реже):
-
-1. **`data_store/signal_history.json.gz`** *(главный исследовательский файл, НЕ публикуется на фронтенд)*
-   - Пишется в `main.py` → `run_signals(client)` → `Storage.append_signal_snapshot()` (всего **+1 API-запрос** `battle.getBattles({"limit": 100})` на прогон; при сбое батл-запроса остальные признаки всё равно сохраняются).
-   - Хранит **глобальный блок `battles`** (боевой спрос на `ammo`, еду, `pill`, `oil`):
-     - `active_battles` — число активных битв на карте в момент снимка.
-     - `hits_15m` — суммарное число ударов по всему миру за интервал `(prev_ts, snap_ts]` (прямой прокси расхода патронов и еды).
-     - `damage_15m` — суммарный нанесённый урон по всему миру за интервал (с корректным учётом активного vs завершённого раунда без двойного счёта).
-     - `active_bounty_pool` — суммарный `moneyPool` (в `₿`) в активных битвах.
-   - Хранит 15-минутные срезы **по всем 23 товарам** (`config.ALL_MARKET_ITEMS`, включая `scraps`, `case1`, `case2`):
-     - `best_bid`, `best_ask` — лучшие цены стакана в момент снимка (отсюда считаем `mid = (bid + ask) / 2`, спред и будущие доходности).
-     - `buy_w2`, `sell_w2` — абсолютная экспоненциально взвешенная глубина стакана в `₿` при `H = 2%`.
-     - `bp_top1`, `bp_h1`, `bp_h2`, `bp_h3`, `bp_h5` — `Buy Pressure (%)` на 5 масштабах глубины: самый край стакана (`top1`) и экспоненциальное затухание с `H = 1% / 2% / 3% / 5%`.
-     - `buy_top1_btc`, `sell_top1_btc` — объём в `₿` на самом лучшем ценовом уровне Bid / Ask (позволяет мерить концентрацию стенки `buy_top1_btc / buy_w2`).
-     - `taker_buy_pct_15m` — доля агрессивных покупок (`%` объёма в `₿`) среди всех реальных сделок в интервале `(prev_ts, snap_ts]` (метод Lee-Ready Quote Rule с линейной интерполяцией `mid` между `prev_ts` и `snap_ts` + Tick Rule для сделок ровно по `mid`; `null`, если сделок не было).
-     - `vol_15m_btc`, `tx_15m`, `vwap_15m` — оборот в `₿`, число сделок и VWAP за интервал.
-     - `unique_buyers_15m`, `unique_sellers_15m` — число уникальных покупателей и продавцов за интервал (фильтр «массовый рынок vs 1 кит»).
-     - `top1_buyer_share_15m`, `top1_seller_share_15m` — доля (`%`) крупнейшего покупателя / продавца в обороте за интервал.
-2. **`public/data/orderbook_history.json`** — `buy_pressure_pct` (чистые данные `H = 2%` начиная с `1796052130`, `2026-11-30 15:22:10 UTC`), `buy_money_btc`, `sell_supply`.
-3. **`public/data/profitability_history.json`** — `ask`, `bid`, `min_pp`, `max_pp` (более длинная история цен).
-4. **`public/data/trades_history.json`** — `hourly_money`, `hourly_units`, `hourly_vwap`, `hourly_tx`.
-5. **`public/data/companies_history.json`** — `pp_hr`, `traded_pct`, `companies`, `wages_hr` (фундаментальный баланс спроса и производства).
+### Что подтвердил первый бэктест и внешний квант-аудит
+1. **Технической утечки (look-ahead) нет:** двустороннее разбиение (`Forward W1→W2` и `Reverse W2→W1` с 24ч эмбарго), каузальный `as-of` для часовых данных компаний и проверка неперекрывающихся окон дали сопоставимый Spearman IC (бейзлайны по прошлой цене ≈ `0`). Положительный IC на 22 из 23 товаров, `trim5%` близок к среднему.
+2. **Отказ от Ridge в пользу фиксированных весов:** мультиколлинеарность `bp_h1..bp_h5` разворачивала знак `slope` и ухудшала `Reverse`-проверку; простые фиксированные веса оказались заметно устойчивее.
+3. **Ключевые выводы внешнего аудита (внедрены в прод перед запуском):**
+   - **Удаление `bp_top1` из модели `6h`:** при реальном лаге `t+15m` (cron 15м + GitHub Actions + реакция игрока) `bp_top1` терял 30–46% эффекта. Замена на `NoTop1_A` подняла боевой `t+15m` IC и доходность `↑↑ Strong` (`+0.34% → +0.48%`).
+   - **Раздельная калибровка `Raw (7)` / `Craft (13)`:** 1-тиковое сырьё (шаг тика `1.0–1.4%`) структурно перекошено. Раздельная калибровка `mean/std` и квантилей `q07/q18/q82/q93` дала на `24h @ t+15m`:
+     - **Raw (7):** `IC = +0.512`, `↑↑ Strong` против движения лишь **1.7%** (`med +1.03%`), `↓↓ Strong` против движения лишь **2.8%** (`med -1.25%`).
+     - **Craft (13):** `IC = +0.297`, `↓↓ Strong` вниз в **86.6%** случаев (`med -1.22%`), `↑↑ Strong` среднее **`+1.11%`**.
+   - **Фикс дисперсии для `Cases (3)` (`case1`, `case2`, `scraps`):** вместо L1-перенормировки (которая раздувала дисперсию на +27–35% и давала 13.7–26.9% ложных Strong) внедрены **$L_2$-нормированные веса** и явная привязка к статистике и квантилям группы **`Craft (13)`** на **обеих** моделях (`6h` и `24h`). Частота срабатываний Strong для кейсов выровнялась до консервативных `5.4% / 4.4%`.
+   - **Окно самокалибровки:** расширяющееся `14 → 30` дней, далее фиксированное скользящее **30 дней** строго по Unix timestamp (`bisect`) с защитой от нулевой дисперсии (`std <= 1e-9 → z = 0.0`) и клипом `[-3.5, +3.5]`.
+   - **Перевод `Order Book → Buy Pressure` на `H = 1%`:** `bp_h1` оказался точнее `bp_h2` на коротком горизонте; пост-катофная история с `2026-11-30 15:20 UTC` бесшовно пересчитана из `signal_history.json.gz`. При этом `AnalyticsAnalyzer` изолирован и **никогда** не читает `history_orderbook.json`.
 
 ---
 
-## 3. Что проверить на бэктесте через 14 дней
+## 2. Боевые формулы в проде (`src/analyzers/analytics.py`)
 
-### Целевая переменная
-Для каждого товара и каждого снимка $t$ посчитать будущую доходность по `mid-price`:
-$$\text{ret}_{H}(t) = \frac{\text{mid}(t + H) - \text{mid}(t)}{\text{mid}(t)}$$
-на горизонтах **$H \in \{+1\text{h}, +3\text{h}, +6\text{h}, +12\text{h}, +24\text{h}\}$** (а также проверить доходность *за вычетом спреда*, т.е. реально ли на этом заработать или только предсказать сдвиг mid).
+### Группы товаров и калибровка
+- **`RAW_ITEMS (7)`:** `coca`, `grain`, `iron`, `lead`, `limestone`, `petroleum`, `wood` → калибруются по `RAW_ITEMS`.
+- **`CRAFT_ITEMS (13)`:** `ammo`, `bread`, `cocain`, `concrete`, `cookedFish`, `fish`, `heavyAmmo`, `lightAmmo`, `livestock`, `oil`, `paper`, `steak`, `steel` → калибруются по `CRAFT_ITEMS`.
+- **`CASE_ITEMS (3)`:** `case1`, `case2`, `scraps` → **явно калибруются по `CRAFT_ITEMS`** (`mean/std` и пороги `q07, q18, q82, q93`) и для `6h`, и для `24h`.
 
-### Кандидаты в признаки (сравнить по одиночке и в комбинации)
-1. **Масштаб стакана (`Buy Pressure`):**
-   - Сравнить в лоб `bp_top1`, `bp_h1`, `bp_h2`, `bp_h3`, `bp_h5` (подтвердить или скорректировать выбор `H = 2%`).
-   - Проверить **наклон стакана**: `bp_h1 - bp_h5` и `bp_top1 - bp_h3`.
-2. **Нормализация под конкретный товар (убрать структурный перекос в сторону Sell):**
-   - `bp_zscore_24h` / `bp_zscore_72h` = `(bp_h2 - rolling_mean) / rolling_std`.
-   - `bp_delta_1h` / `bp_delta_3h` / `bp_delta_6h` = резкое изменение `Buy Pressure`.
-3. **Агрессивный поток сделок и ширина рынка (Order Flow + Breadth):**
-   - `taker_buy_pct_15m` и скользящий объёмно-взвешенный `taker_buy_pct` за `1h / 3h / 6h`.
-   - Фильтр **«толпа vs 1 кит»**: `unique_buyers_15m / (unique_buyers_15m + unique_sellers_15m)` и `top1_buyer_share_15m` / `top1_seller_share_15m` (проверить, дают ли покупки с низким `top1_buyer_share` более устойчивый рост, а разовые выкупы одного кита — откат).
-   - Связка **«стакан + сделки»** (например, высокий `bp_h2` + высокий `taker_buy_pct_3h`).
-4. **Боевая активность (`battles`) для военной линейки и еды:**
-   - Всплески `hits_15m`, `damage_15m`, `hits_1h` (скользящая сумма за 1ч/3ч), `active_battles` и `active_bounty_pool` против будущих доходностей `ammo`, `lightAmmo`, `heavyAmmo`, `bread`, `steak`, `cookedFish`, `cocain`, `oil` (и их сырья).
-5. **Изменение глубины и пробиваемость стены:**
-   - **Depth OFI**: `Δbuy_w2` vs `Δsell_w2`, нормированное на `buy_w2 + sell_w2`.
-   - **Time-to-Clear / Absorption**: `vol_1h_btc / sell_w2` против `vol_1h_btc / buy_w2` (тонкая стена при высоком обороте пробивается быстрее).
-   - **Концентрация стенки**: `buy_top1_btc / buy_w2` и `sell_top1_btc / sell_w2` (проверить, не являются ли одиночные «китовые» стенки на краю ложным сигналом / спуфингом).
-6. **Фундаментал и возврат к среднему:**
-   - `traded_pct` из `companies_history.json` (если рынок стабильно торгует >120–150% от производства vs <70%).
-   - Отклонение `mid` от `hourly_vwap` / 24h VWAP и арбитражные лаги по цепочкам крафта («сырьё → продукт»).
+### Модель `6h` — Тактический тайминг (`NoTop1_A`, все 23 товара)
+$$\text{Score}_{6h} = 0.25\cdot z(\text{bp\_h1}) + 0.20\cdot z(\text{bp\_h1} - \text{bp\_h5}) + 0.30\cdot z(\text{bp\_h1\_z72}) + 0.25\cdot z(\text{ofi\_6h})$$
 
----
+### Модель `24h` — Основной направленный прогноз (`FINAL_24h`)
+- **20 производственных товаров (`RAW + CRAFT`):**
+  $$\text{Score}_{24h} = 0.32\cdot z(\text{bp\_h1\_z72}) + 0.18\cdot z(\text{ofi\_24h}) + 0.20\cdot z(-\text{dist\_MA}_{7d}) + 0.18\cdot z(-\Delta\text{PP}_{3d}) + 0.12\cdot z(-\text{rel\_max\_pp})$$
+- **3 непроизводственных товара (`case1`, `case2`, `scraps`, `L2`-нормировка):**
+  $$\text{scale} = \sqrt{\frac{0.32^2 + 0.18^2 + 0.20^2 + 0.18^2 + 0.12^2}{0.32^2 + 0.18^2 + 0.20^2}} \approx 1.12595$$
+  $$\text{Score}_{24h}^{\text{cases}} = 0.3603\cdot z(\text{bp\_h1\_z72}) + 0.2027\cdot z(\text{ofi\_24h}) + 0.2252\cdot z(-\text{dist\_MA}_{7d})$$
 
-## 4. Правила честной оценки (чтобы не переобучиться)
+### 5 уровней (квантили внутри калибровочной группы)
+- `tier = +2` (`Strong Bullish`): `score >= q93`
+- `tier = +1` (`Bullish`): `score >= q82`
+- `tier = 0` (`Neutral`): `q18 < score < q82`
+- `tier = -1` (`Bearish`): `score <= q18`
+- `tier = -2` (`Strong Bearish`): `score <= q07`
 
-1. **Обязательный временной сплит (Walk-Forward / Out-of-Sample):**
-   - Первые 50–60% собранных дней → подбор лучшей комбинации признаков и порогов.
-   - Последние 40–50% дней → строгая проверка без подгонки параметров.
-2. **Метрики оценки:**
-   - Pearson `r` и Spearman rank `rho` (устойчив к выбросам).
-   - **Directional Hit Rate** на ненулевых движениях (`|ret| >= 0.3%`) отдельно для:
-     - верхнего квантиля сигнала (**Bullish**, например топ-15–20% значений);
-     - нижнего квантиля сигнала (**Bearish**, боттом-15–20%);
-     - средней зоны (**Neutral** — не рисуем стрелку, когда сигнала нет).
-   - Отдельная проверка по группам товаров: **дешёвое сырьё** (`grain`, `iron`, `petroleum`, `wood`, `coca`, `lead`, `limestone` с тиком `1.0–1.4%`) vs **переработка/продукты** (`ammo`, `bread`, `steel`, `concrete`, `steak`, `cocain` и т.д.).
-3. **Критерий выкатки в таблицу `Profitability`:**
-   - Out-of-sample hit rate на зоне Bullish/Bearish стабильно выше базового уровня (ориентир **`≥ 62–65%`**), положительная средняя доходность по знаку сигнала и отсутствие деградации на второй половине выборки.
-   - Если окажется, что чистый `Buy Pressure` слабый, а связка с `taker_buy_pct` или `traded_pct` работает хорошо — внедряем именно победившую связку (а если статистически значимого сигнала нет — честно фиксируем это и не добавляем шум в UI).
+### Отдельные диагностические сигналы (не входят в формулы `Score`)
+- **Радар аномалий (кейс `oil` Dec 10):** `vol_spike_x = vol_1h_btc / vol_24h_avg_hr`, флаг `is_hot_anomaly = (vol_spike_x >= 2.5 and vol_1h_btc >= 2000)` + `taker_buy_pct_1h`.
+- **Размер стенки и время пробоя:** `buy_w2_btc`, `sell_w2_btc` (в ₿ при `H=2%`), `clear_buy_hrs`, `clear_sell_hrs`.
+- **Battle Pulse:** `active_battles`, `hits_1h`, `hits_24h_avg_hr`, `battle_intensity_x`, `active_bounty_pool`.
 
 ---
 
-## 5. Ключевые файлы кода
+## 3. Где отображается в UI
 
-- Сбор и очистка данных: [src/storage.py](file:///d:/Programming/Python/WEwr/src/storage.py) (`BUY_PRESSURE_H2_START_TS`, `clean_orderbook_history`, `load_signal_history`, `append_signal_snapshot`, `save_signal_history`)
-- Конфигурация путей: [src/config.py](file:///d:/Programming/Python/WEwr/src/config.py) (`HISTORY_SIGNALS_FILE`)
-- Точка запуска: [main.py](file:///d:/Programming/Python/WEwr/main.py) (`run_signals()`)
-- Целевой экран для будущего индикатора: [public/js/views/profitabilityView.js](file:///d:/Programming/Python/WEwr/public/js/views/profitabilityView.js)
+1. **`Profitability`** ([public/js/views/profitabilityView.js](file:///d:/Programming/Python/WEwr/public/js/views/profitabilityView.js)):
+   - Показывается **только `24h` Outlook** (5-уровневый бейдж + значок `🔥` при `is_hot_anomaly`), сортируемый по силе `24h`, плюс 5-факторная раскладка внутри раскрывающейся строки.
+2. **`Market → Analytics`** (`#market/analytics`, [public/js/views/analyticsView.js](file:///d:/Programming/Python/WEwr/public/js/views/analyticsView.js)):
+   - Все **23 товара** (`6h`, `24h`, `Flow & Wall` с реальным размером стенки в ₿ и временем пробоя, `3d Supply`, `Spread`), верхняя полоса `Market Pulse` и полная декомпозиция вкладов по клику.
+3. **`Market → Order Book`** ([public/js/views/orderbookView.js](file:///d:/Programming/Python/WEwr/public/js/views/orderbookView.js)):
+   - `Buy Pressure` переведён на **`H = 1%`** (`BUY_PRESSURE_HALF_LIFE = 0.01`) с бесшовным бэкфиллом истории.
+
+---
+
+## 4. Хранилища данных для январского аудита (ветка `origin/data`)
+
+1. **`data_store/forecast_log.json.gz`** *(НОВЫЙ — боевой лог реально показанных пользователю прогнозов, НЕ публикуется в `public/data/`)*:
+   - Пишется при каждом новом `signal_history` снимке (дедупликация строго по `analytics["timestamp"]`, почасовой билд компаний дубли не создаёт).
+   - По каждому из 23 товаров сохраняет: `best_bid`, `best_ask`, `mid`, `spread_pct`, `vol_spike_x`, `score_6h`, `tier_6h`, `score_24h`, `tier_24h`.
+   - Позволяет 15 января считать **100% честную боевую точность и исполнимую доходность** напрямую из лога (и по лимиткам, и с переходом спреда, и отдельно в моменты новостных всплесков) без реконструкции задним числом!
+2. **`data_store/signal_history.json.gz`** — продолжает собирать все 19 микроструктурных метрик + глобальный блок `battles` каждые 15 минут без изменений (для поиска новых фичей и модели `72h`).
+3. **`public/data/profitability_history.json`** и **`public/data/companies_history.json`** — длинные истории цен и производства.
+
+---
+
+## 5. Чек-лист аудита через 30 дней (~15 января 2027)
+
+1. **Чистый боевой OOS-аудит (`Dec 15 – Jan 15`, 30 новых дней) напрямую по `forecast_log.json.gz`:**
+   - Проверить реальные `IC` (pooled, per-item, cross-sectional, non-overlapping) и доходности по 5 тирам при входе `t+15m` и `t+30m`.
+   - Ожидаемый здоровый диапазон после дисконта на selection bias: `6h @ t+15m` `IC ≈ +0.15…+0.20`, `24h @ t+15m` `IC ≈ +0.25…+0.32`.
+   - Посчитать **исполнимую доходность** прямо из `best_bid / best_ask` в `forecast_log.json.gz`:
+     - сценарий лимитных ордеров (`mid` / пассивный вход);
+     - сценарий перехода спреда (покупка по `ask`, продажа по `bid`);
+     - отдельный срез при `vol_spike_x >= 2.5` (новостные/патчевые импульсы).
+   - Проверить фактическую частоту срабатывания `Strong` (`↑↑ / ↓↓`) отдельно по `Raw (7)`, `Craft (13)`, `Cases (3)` после перехода окна калибровки к полным **30 дням**.
+2. **Асимметрия `Craft (13)` на `24h` (`↑↑` vs `↓↓`):**
+   - В декабрьском тесте у крафта `↓↓ Strong` бил вниз в `86.6%` (`med -1.22%`), а `↑↑ Strong` давал `57.4%` вверх / `35.6%` вниз при отличном среднем `+1.11%` (плюс тянула асимметрия размера хода, а не частота попаданий).
+   - На 30 свежих днях проверить, является ли это устойчивой игровой механикой (производители быстро заливают рост крафта предложением) или артефактом одной недели. Если механика устойчивая — подумать о дополнительном фильтре для `Craft ↑↑` (например, требовать неположительный `ΔPP_3d` или сдвинуть порог `q93` для крафта).
+3. **Исследование и внедрение горизонта `72h` (3 дня):**
+   - К 15 января накопится ~45 дней `signal_history` (~15 независимых 3-дневных окон) и ~80 дней `profitability_history` + `companies_history`.
+   - Прогнать строгий Walk-Forward бэктест гибрида `bp_h1_z72 + ofi_24h + -dist_MA_5d/7d + -ΔPP_7d/14d + -rel_max_pp` на `72h` с эмбарго 72ч.
+   - При подтверждённом OOS `IC ≥ +0.25` — добавить `72h` колонку в `Market → Analytics` (и при желании обсудить добавление в `Profitability`).
+4. **Проверка режимов и новых взаимодействий:**
+   - Работают ли сигналы по военной линейке (`ammo`, `lightAmmo`, `heavyAmmo`, еда, `oil`) иначе при высоком `battle_intensity_x ≥ 1.5` vs мирное время?
+   - Стоит ли учитывать `top1_buyer_share_15m` / `unique_buyers_15m` как фильтр на 45-дневной базе?
+
+---
+
+## 6. Ключевые файлы кода
+
+- Бэкенд-движок прогнозов: [src/analyzers/analytics.py](file:///d:/Programming/Python/WEwr/src/analyzers/analytics.py) (`AnalyticsAnalyzer.build_analytics`)
+- Хранилище, бэкфилл `H=1%` и боевой лог: [src/storage.py](file:///d:/Programming/Python/WEwr/src/storage.py) (`BUY_PRESSURE_HALF_LIFE = 0.01`, `backfill_orderbook_bp_h1`, `load_forecast_log`, `append_forecast_log`, `build_frontend_data`)
+- Пути конфигурации: [src/config.py](file:///d:/Programming/Python/WEwr/src/config.py) (`HISTORY_SIGNALS_FILE`, `HISTORY_FORECAST_LOG_FILE`, `FE_ANALYTICS_FILE`)
+- Фронтенд: [public/js/views/analyticsView.js](file:///d:/Programming/Python/WEwr/public/js/views/analyticsView.js), [public/js/views/profitabilityView.js](file:///d:/Programming/Python/WEwr/public/js/views/profitabilityView.js), [public/js/views/orderbookView.js](file:///d:/Programming/Python/WEwr/public/js/views/orderbookView.js), [public/js/config.js](file:///d:/Programming/Python/WEwr/public/js/config.js), [public/js/app.js](file:///d:/Programming/Python/WEwr/public/js/app.js), [public/index.html](file:///d:/Programming/Python/WEwr/public/index.html), [public/css/components.css](file:///d:/Programming/Python/WEwr/public/css/components.css)

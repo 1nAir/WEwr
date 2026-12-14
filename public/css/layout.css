@@ -247,6 +247,7 @@
 }
 .pill-indicator.btc { background: var(--color-btc); }
 .pill-indicator.pp { background: var(--color-pp); }
+.pill-indicator.analytics { background: var(--accent-primary-hover); }
 
 .pill-badge {
   font-family: var(--font-mono);

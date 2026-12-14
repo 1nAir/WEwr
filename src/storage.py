@@ -1,3 +1,4 @@
+import bisect
 from datetime import datetime, timezone
 import gzip
 import json
@@ -299,10 +300,11 @@ class Storage:
             return raw["data"], raw.get("timestamp")
         return None, None
 
-    BUY_PRESSURE_HALF_LIFE = 0.02
-    # 2026-11-30 15:20:00 UTC — cutoff right before the first H=2% Buy Pressure snapshot (1796052130).
+    BUY_PRESSURE_HALF_LIFE = 0.01
+    # 2026-11-30 15:20:00 UTC — cutoff right before the first Buy Pressure + signal_history snapshot (1796052130).
     # All pre-cutoff buy_pressure_pct points (legacy 75% / ±10% formulas) are nulled out while keeping
-    # Buy (₿) and Sell (PP) order book history intact.
+    # Buy (₿) and Sell (PP) order book history intact. Post-cutoff points use H=1% (backfilled seamlessly
+    # from signal_history.json.gz bp_h1).
     BUY_PRESSURE_H2_START_TS = 1796052000
 
     @staticmethod
@@ -317,8 +319,8 @@ class Storage:
         w(d) = 0.5 ** (d / half_life), where:
         - Buy (Bids):  d = max(0, (best_bid - price) / best_bid)
         - Sell (Asks): d = max(0, (price - best_ask) / best_ask)
-        With half_life = 0.02 (2%):
-          0% -> 100%, 1% -> 71%, 2% -> 50%, 4% -> 25%, 6% -> 12.5%, 10% -> 3.1%.
+        With half_life = 0.01 (1%):
+          0% -> 100%, 0.5% -> 71%, 1% -> 50%, 2% -> 25%, 3% -> 12.5%, 5% -> 3.1%.
         """
         if not ladder or best_price <= 0 or half_life <= 0:
             return 0.0
@@ -387,9 +389,76 @@ class Storage:
 
         if nulled_points > 0:
             logger.info(
-                f"OrderBookHistory cleaner: cleared {nulled_points} legacy pre-H=2% buy_pressure_pct points."
+                f"OrderBookHistory cleaner: cleared {nulled_points} legacy pre-cutoff buy_pressure_pct points."
             )
         return history
+
+    @staticmethod
+    def backfill_orderbook_bp_h1(
+        ob_hist: dict[str, Any],
+        sig_hist: dict[str, Any] | None,
+        max_dt_sec: int = 300,
+    ) -> bool:
+        """
+        One-time seamless upgrade of post-cutoff buy_pressure_pct history from H=2%
+        to exact H=1% using `bp_h1` already recorded in `signal_history.json.gz`.
+        Returns True if ob_hist was modified and should be persisted.
+        """
+        if not isinstance(ob_hist, dict) or ob_hist.get("bp_half_life") == Storage.BUY_PRESSURE_HALF_LIFE:
+            return False
+        if not isinstance(sig_hist, dict):
+            return False
+
+        ob_labels = ob_hist.get("labels") or []
+        sig_labels = sig_hist.get("labels") or []
+        ob_items = ob_hist.get("items") or {}
+        sig_items = sig_hist.get("items") or {}
+        if not ob_labels or not sig_labels:
+            return False
+
+        cutoff_ts = Storage.BUY_PRESSURE_H2_START_TS
+        # Map each post-cutoff ob_hist index -> nearest sig_hist index within ±max_dt_sec
+        idx_map: list[tuple[int, int]] = []
+        n_sig = len(sig_labels)
+        for oi, ots in enumerate(ob_labels):
+            if ots is None or ots < cutoff_ts:
+                continue
+            pos = bisect.bisect_left(sig_labels, ots)
+            best_si = -1
+            best_dt = max_dt_sec + 1
+            for cand in (pos - 1, pos):
+                if 0 <= cand < n_sig:
+                    dt = abs(sig_labels[cand] - ots)
+                    if dt < best_dt:
+                        best_dt = dt
+                        best_si = cand
+            if best_si >= 0:
+                idx_map.append((oi, best_si))
+
+        if not idx_map:
+            return False
+
+        updated_points = 0
+        for code, ob_it in ob_items.items():
+            if not isinstance(ob_it, dict):
+                continue
+            bp_series = ob_it.get("buy_pressure_pct")
+            sig_bp_h1 = (sig_items.get(code) or {}).get("bp_h1")
+            if not isinstance(bp_series, list) or not isinstance(sig_bp_h1, list):
+                continue
+            for oi, si in idx_map:
+                if oi < len(bp_series) and si < len(sig_bp_h1):
+                    new_v = sig_bp_h1[si]
+                    if new_v is not None and bp_series[oi] != new_v:
+                        bp_series[oi] = new_v
+                        updated_points += 1
+
+        ob_hist["bp_half_life"] = Storage.BUY_PRESSURE_HALF_LIFE
+        logger.info(
+            f"OrderBookHistory H=1% backfill: updated {updated_points} buy_pressure_pct points "
+            f"across {len(idx_map)} snapshots from signal_history.json.gz."
+        )
+        return True
 
     @staticmethod
     def load_orderbook_history() -> dict[str, Any]:
@@ -893,6 +962,106 @@ class Storage:
     @staticmethod
     def save_signal_history(history: dict[str, Any]) -> None:
         Storage._write_json_gz(config.HISTORY_SIGNALS_FILE, history)
+
+    # =========================================================================
+    # 2C. LIVE FORECAST AUDIT LOG (data_store/forecast_log.json.gz)
+    # =========================================================================
+
+    FORECAST_LOG_METRICS = (
+        "best_bid",
+        "best_ask",
+        "mid",
+        "spread_pct",
+        "vol_spike_x",
+        "score_6h",
+        "tier_6h",
+        "score_24h",
+        "tier_24h",
+    )
+
+    @staticmethod
+    def load_forecast_log() -> dict[str, Any]:
+        raw = Storage._read_json_gz(config.HISTORY_FORECAST_LOG_FILE)
+        if isinstance(raw, dict) and "labels" in raw and "items" in raw:
+            return raw
+        return {
+            "version": 1,
+            "model_spec": {
+                "h6": "NoTop1_A(0.25*bp_h1+0.20*slope+0.30*z72+0.25*ofi6)",
+                "h24": "FINAL_24h(0.32*z72+0.18*ofi24+0.20*-d7+0.18*-pp3+0.12*-rel; L2_cases)",
+                "cal_window_days": 30,
+                "cal_mode": "per_group(raw7,craft13;cases3->craft)",
+            },
+            "labels": [],
+            "items": {
+                item: {k: [] for k in Storage.FORECAST_LOG_METRICS}
+                for item in config.ALL_MARKET_ITEMS
+            },
+        }
+
+    @staticmethod
+    def append_forecast_log(
+        log_data: dict[str, Any], analytics_payload: dict[str, Any]
+    ) -> tuple[dict[str, Any], bool]:
+        """
+        Appends live emitted 6h/24h forecasts + bid/ask/mid/spread/vol_spike_x
+        to data_store/forecast_log.json.gz for clean out-of-time auditing.
+        Deduped strictly by analytics_payload['timestamp'] so hourly companies
+        rebuilds never log duplicate entries.
+        """
+        if not isinstance(analytics_payload, dict):
+            return log_data, False
+        snap_ts = int(analytics_payload.get("timestamp") or 0)
+        items_src = analytics_payload.get("items") or {}
+        if snap_ts <= 0 or not items_src:
+            return log_data, False
+
+        labels = log_data.setdefault("labels", [])
+        if labels and labels[-1] == snap_ts:
+            return log_data, False
+        # Also guard against out-of-order / already-recorded timestamps
+        if labels and snap_ts < labels[-1]:
+            return log_data, False
+
+        prev_len = len(labels)
+        labels.append(snap_ts)
+        items_map = log_data.setdefault("items", {})
+
+        for code in config.ALL_MARKET_ITEMS:
+            if code not in items_map:
+                items_map[code] = {k: [None] * prev_len for k in Storage.FORECAST_LOG_METRICS}
+            ih = items_map[code]
+            for k in Storage.FORECAST_LOG_METRICS:
+                if k not in ih:
+                    ih[k] = [None] * prev_len
+                while len(ih[k]) < prev_len:
+                    ih[k].insert(0, None)
+
+            it = items_src.get(code) or {}
+            f6 = it.get("forecast_6h") or {}
+            f24 = it.get("forecast_24h") or {}
+            ih["best_bid"].append(it.get("best_bid"))
+            ih["best_ask"].append(it.get("best_ask"))
+            ih["mid"].append(it.get("mid"))
+            ih["spread_pct"].append(it.get("spread_pct"))
+            ih["vol_spike_x"].append(it.get("vol_spike_x"))
+            ih["score_6h"].append(f6.get("score"))
+            ih["tier_6h"].append(f6.get("tier") if f6.get("score") is not None else None)
+            ih["score_24h"].append(f24.get("score"))
+            ih["tier_24h"].append(f24.get("tier") if f24.get("score") is not None else None)
+
+        if len(labels) > config.MAX_HISTORY_POINTS:
+            log_data["labels"] = labels[-config.MAX_HISTORY_POINTS :]
+            for ih in items_map.values():
+                for k in ih:
+                    if isinstance(ih[k], list):
+                        ih[k] = ih[k][-config.MAX_HISTORY_POINTS :]
+
+        return log_data, True
+
+    @staticmethod
+    def save_forecast_log(log_data: dict[str, Any]) -> None:
+        Storage._write_json_gz(config.HISTORY_FORECAST_LOG_FILE, log_data)
 
     # =========================================================================
     # 3. TRADES, DAILY STATS, LEADERBOARDS & PLAYERS CACHE
@@ -1536,6 +1705,30 @@ class Storage:
 
         comp_snap, comp_ts = Storage.load_latest_companies()
         comp_hist = Storage.load_companies_history()
+        sig_hist = Storage.load_signal_history()
+
+        # Seamlessly upgrade post-cutoff orderbook_history Buy Pressure from H=2% -> H=1%
+        # using exact bp_h1 already recorded in signal_history.json.gz.
+        if Storage.backfill_orderbook_bp_h1(ob_hist, sig_hist):
+            Storage.save_orderbook_history(ob_hist)
+
+        # Build causal 6h / 24h price forecasts & Market Analytics (strictly isolated from ob_hist)
+        from src.analyzers.analytics import AnalyticsAnalyzer
+
+        analytics_payload = AnalyticsAnalyzer.build_analytics(
+            signal_history=sig_hist,
+            prof_history=prof_hist,
+            comp_history=comp_hist,
+            latest_orderbook=ob_snap,
+        )
+        analytics_ts = int(analytics_payload.get("timestamp") or 0)
+        if analytics_ts > 0:
+            forecast_log = Storage.load_forecast_log()
+            forecast_log, log_changed = Storage.append_forecast_log(
+                forecast_log, analytics_payload
+            )
+            if log_changed:
+                Storage.save_forecast_log(forecast_log)
 
         allowed_market_items = set(config.ALL_MARKET_ITEMS.keys())
         if isinstance(ob_hist.get("items"), dict) and any(
@@ -1610,16 +1803,19 @@ class Storage:
                 "trades": trades_ts or now_ts,
                 "leaderboards": leaderboards.get("timestamp", now_ts),
                 "companies": comp_ts or now_ts,
+                "analytics": analytics_ts or now_ts,
             },
             "items": items_meta,
             "production_lines": config.PRODUCTION_LINES,
         }
         Storage._write_json(config.FE_META_FILE, meta_payload, compact=True)
+        Storage._write_json(config.FE_ANALYTICS_FILE, analytics_payload, compact=True)
 
         # 2. Build profitability.json & profitability_history.json
         prof_items_out = {}
         prof_labels = prof_hist.get("labels", [])
         spark_labels_prof = prof_labels[-config.SPARKLINE_POINTS :]
+        analytics_items = analytics_payload.get("items") or {}
 
         for code in config.ITEM_PRETTY_NAMES:
             it_data = (prof_snap or {}).get(code, {})
@@ -1634,7 +1830,28 @@ class Storage:
                 min_series = [cur_min, cur_min]
                 max_series = [cur_max, cur_max]
 
-            prof_items_out[code] = {
+            an_it = analytics_items.get(code)
+            forecast_24h_compact = None
+            if isinstance(an_it, dict) and isinstance(an_it.get("forecast_24h"), dict):
+                f24 = an_it["forecast_24h"]
+                if f24.get("score") is not None:
+                    forecast_24h_compact = {
+                        "tier": f24.get("tier", 0),
+                        "label": f24.get("label", "Neutral"),
+                        "score": f24.get("score"),
+                        "model_type": f24.get("model_type", "book+macro"),
+                        "components": f24.get("components") or {},
+                        "vol_spike_x": an_it.get("vol_spike_x", 0.0),
+                        "is_hot_anomaly": bool(an_it.get("is_hot_anomaly", False)),
+                        "bp_h1": an_it.get("bp_h1"),
+                        "bp_h1_z72": an_it.get("bp_h1_z72"),
+                        "ofi_24h": an_it.get("ofi_24h"),
+                        "dist_ma_7d_pct": an_it.get("dist_ma_7d_pct"),
+                        "pp_chg_72h_pct": an_it.get("pp_chg_72h_pct"),
+                        "rel_max_pp_pct": an_it.get("rel_max_pp_pct"),
+                    }
+
+            prof_entry = {
                 **it_data,
                 "sparkline_7d": {
                     "labels": spark_labels_prof if len(spark_labels_prof) >= 2 else [now_ts - 86400, now_ts],
@@ -1642,6 +1859,9 @@ class Storage:
                     "max_pp": max_series,
                 },
             }
+            if forecast_24h_compact is not None:
+                prof_entry["forecast_24h"] = forecast_24h_compact
+            prof_items_out[code] = prof_entry
 
         Storage._write_json(
             config.FE_PROFITABILITY_FILE,
@@ -2031,5 +2251,5 @@ class Storage:
         Storage._write_json(config.FE_COMPANIES_HISTORY_FILE, comp_hist, compact=True)
         Storage.save_companies_history(comp_hist)
 
-        logger.info(f"Exported 10 static frontend JSON slices to {config.PUBLIC_DATA_DIR}")
+        logger.info(f"Exported 11 static frontend JSON slices to {config.PUBLIC_DATA_DIR}")
 

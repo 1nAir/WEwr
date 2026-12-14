@@ -14,6 +14,7 @@ HISTORY_PROFITABILITY_FILE = os.path.join(DATA_STORE_DIR, "history_profitability
 LATEST_ORDERBOOK_FILE = os.path.join(DATA_STORE_DIR, "latest_orderbook.json")
 HISTORY_ORDERBOOK_FILE = os.path.join(DATA_STORE_DIR, "history_orderbook.json")
 HISTORY_SIGNALS_FILE = os.path.join(DATA_STORE_DIR, "signal_history.json.gz")
+HISTORY_FORECAST_LOG_FILE = os.path.join(DATA_STORE_DIR, "forecast_log.json.gz")
 
 LATEST_TRADES_FILE = os.path.join(DATA_STORE_DIR, "latest_trades.json.gz")
 LEGACY_LATEST_TRADES_FILE = os.path.join(DATA_STORE_DIR, "latest_trades.json")
@@ -39,6 +40,7 @@ FE_TRADES_HISTORY_FILE = os.path.join(PUBLIC_DATA_DIR, "trades_history.json")
 FE_LEADERBOARDS_FILE = os.path.join(PUBLIC_DATA_DIR, "leaderboards.json")
 FE_COMPANIES_FILE = os.path.join(PUBLIC_DATA_DIR, "companies.json")
 FE_COMPANIES_HISTORY_FILE = os.path.join(PUBLIC_DATA_DIR, "companies_history.json")
+FE_ANALYTICS_FILE = os.path.join(PUBLIC_DATA_DIR, "analytics.json")
 
 # --- Company Analyzer Configuration ---
 COMPANY_MIN_USER_XP = 6300  # Level 15+ threshold (14 * 15 * 30 = 6300 XP)
