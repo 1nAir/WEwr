@@ -23,6 +23,16 @@ export class ProfitabilityView {
     this.render();
   }
 
+  focusItem(code) {
+    if (!code || !this.data?.items?.[code]) return;
+    this.expandedItems.add(code);
+    this.renderTableRows();
+    const row = this.mountEl?.querySelector(`[data-item-row="${CSS.escape(code)}"]`);
+    if (row) {
+      row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }
+
   render() {
     if (!this.mountEl || !this.data) return;
 
@@ -137,7 +147,7 @@ export class ProfitabilityView {
     `;
   }
 
-  renderForecast24hDrawerSection(f24) {
+  renderForecast24hDrawerSection(code, f24) {
     if (!f24 || f24.score === null || f24.score === undefined) return '';
     const t = this.getTierMeta(f24.tier);
     const comp = f24.components || {};
@@ -218,7 +228,7 @@ export class ProfitabilityView {
               <span class="mono" style="opacity:0.85">(${this.formatSigned(f24.score, 2)})</span>
             </span>
           </div>
-          <a href="#market/analytics" class="drawer-analytics-link" data-stop-prop="1">Full Market Analytics →</a>
+          <a href="#market/analytics?item=${encodeURIComponent(code)}" class="drawer-analytics-link" data-stop-prop="1">Full Analytics ↗</a>
         </div>
         <div class="factor-bars-list">
           ${barsHtml}
@@ -343,6 +353,15 @@ export class ProfitabilityView {
             .join('')
         : `<div class="formula-line sub-ingredient"><span class="text-muted">No raw ingredients required (Base Resource)</span><span class="mono">0.000 ₿</span></div>`;
 
+    const encCode = encodeURIComponent(code);
+    const crossLinksHtml = `
+      <div class="drawer-cross-links">
+        <a href="#market/orderbook?item=${encCode}" class="drawer-quick-link" data-stop-prop="1">Order Book ↗</a>
+        <a href="#market/trades?item=${encCode}" class="drawer-quick-link" data-stop-prop="1">Trades ↗</a>
+        <a href="#companies/items?item=${encCode}" class="drawer-quick-link" data-stop-prop="1">Companies ↗</a>
+      </div>
+    `;
+
     return `
       <tr class="drawer-row">
         <td colspan="4">
@@ -357,6 +376,7 @@ export class ProfitabilityView {
                   Sell Orders (Ask): <span class="text-sell">${formatPrice(it.ask)} ₿</span> •
                   Avg: ${formatPrice(it.avg)} ₿
                 </div>
+                ${crossLinksHtml}
               </div>
 
               <div class="sparkline-box" title="7-Day Profitability Trend (Solid: Min ₿/PP, Dashed: Max ₿/PP)">
@@ -418,7 +438,7 @@ export class ProfitabilityView {
               </div>
             </div>
 
-            ${this.renderForecast24hDrawerSection(it.forecast_24h)}
+            ${this.renderForecast24hDrawerSection(code, it.forecast_24h)}
           </div>
         </td>
       </tr>

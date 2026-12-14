@@ -21,10 +21,22 @@ export function formatInt(val) {
 
 export function formatMoney(val, decimals = 2) {
   const n = Number(val) || 0;
+  // Drop noisy fractional decimals on large ₿ amounts (>= 1,000 ₿)
+  const effectiveDecimals = Math.abs(n) >= 1000 ? 0 : decimals;
   return n.toLocaleString('en-US', {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
+    minimumFractionDigits: effectiveDecimals,
+    maximumFractionDigits: effectiveDecimals,
   });
+}
+
+export function formatBtcShort(val) {
+  const n = Number(val) || 0;
+  const abs = Math.abs(n);
+  if (abs >= 1e9) return `${(n / 1e9).toFixed(1)}B`;
+  if (abs >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
+  if (abs >= 1e5) return `${Math.round(n / 1e3)}K`;
+  if (abs >= 1e3) return `${(n / 1e3).toFixed(1)}K`;
+  return Math.round(n).toLocaleString('en-US');
 }
 
 export function formatCompact(val, decimals = 1) {
@@ -63,7 +75,12 @@ export function formatIsoShort(isoStr) {
   try {
     const d = new Date(isoStr);
     if (Number.isNaN(d.getTime())) return '';
-    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    return d.toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    });
   } catch {
     return '';
   }

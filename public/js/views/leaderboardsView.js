@@ -29,12 +29,31 @@ export class LeaderboardsView {
     this.metric = 'live_sell'; // 'live_sell' | 'live_buy' | 'trade_buyers' | 'trade_sellers'
     this.window = '24h'; // '24h' | '7d' | '30d' | 'all'
     this.expandedRows = new Set();
+    this.mobileItemsOpen = false;
   }
 
   async init(forceRefresh = false) {
     await store.ensureMeta(forceRefresh);
     this.data = await store.fetchSlice('leaderboards.json', forceRefresh);
     this.render();
+  }
+
+  applyDeepLink({ item = null, mode = null, window: winKey = null } = {}) {
+    if (mode && ['live_sell', 'live_buy', 'trade_buyers', 'trade_sellers'].includes(mode)) {
+      this.metric = mode;
+    }
+    if (winKey && ['24h', '7d', '30d', 'all'].includes(winKey)) {
+      this.window = winKey;
+    }
+    if (item === 'all') {
+      this.scope = 'all';
+    } else if (item && store.meta?.items?.[item]) {
+      this.scope = 'item';
+      this.selectedItem = item;
+    }
+    this.mobileItemsOpen = false;
+    this.expandedRows.clear();
+    if (this.data) this.render();
   }
 
   renderPeriodBadge(windowKey) {
@@ -65,8 +84,8 @@ export class LeaderboardsView {
     }
 
     return `
-      <span class="period-badge" title="${escapeHtml(tooltip)}">
-        ${target}d<span class="desktop-only">${rangeText ? ` (${rangeText})` : ''}</span>
+      <span class="period-badge desktop-only" title="${escapeHtml(tooltip)}">
+        ${rangeText ? escapeHtml(rangeText) : `${target}d`}
       </span>
     `;
   }
@@ -160,7 +179,11 @@ export class LeaderboardsView {
   render() {
     if (!this.mountEl || !this.data) return;
 
-    const allItemCodes = Object.keys((store.meta && store.meta.items) || {});
+    const allItemCodes = Object.keys((store.meta && store.meta.items) || {}).sort((a, b) => {
+      const nA = store.getItemMeta(a)?.name || a;
+      const nB = store.getItemMeta(b)?.name || b;
+      return nA.localeCompare(nB);
+    });
     const itemPillsHtml = allItemCodes
       .map((code) => {
         const m = store.getItemMeta(code);
@@ -184,12 +207,18 @@ export class LeaderboardsView {
         ? `<span class="count-tag">(excl. Cases &amp; Scraps)</span>`
         : '';
 
+    const selectedMeta = this.scope === 'item' ? store.getItemMeta(this.selectedItem) : null;
+    const mobileToggleLabel =
+      this.scope === 'item' && selectedMeta
+        ? `<img src="assets/${escapeHtml(this.selectedItem)}.webp" alt="" class="lb-chip-icon" /><span>Item: <strong>${escapeHtml(selectedMeta.name)}</strong></span>`
+        : `<span>🌐 Item: <strong>All Items</strong></span>`;
+
     this.mountEl.innerHTML = `
-      <!-- Clean Multi-Row Filter Bar (No horizontal scroll required) -->
-      <div class="table-card" style="padding:10px 12px;display:flex;flex-direction:column;gap:10px">
+      <!-- Clean Multi-Row Filter Bar (2x2 metrics + collapsible item picker on mobile) -->
+      <div class="table-card lb-filter-card">
         <!-- Row 1: 4 Ranking Metrics + Time Window (for Trades) -->
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-          <div class="filter-pills" style="flex-wrap:wrap">
+        <div class="lb-filter-top-row">
+          <div class="lb-metrics-grid">
             <button type="button" class="filter-pill ${this.metric === 'live_sell' ? 'active' : ''}" data-lb-metric="live_sell">
               🏷️ Live Sell
             </button>
@@ -207,7 +236,7 @@ export class LeaderboardsView {
           ${
             this.isTradesMetric()
               ? `
-              <div class="filter-pills" style="align-items:center;gap:6px">
+              <div class="lb-window-pills">
                 <button type="button" class="filter-pill ${this.window === '24h' ? 'active' : ''}" data-lb-window="24h">24H</button>
                 <button type="button" class="filter-pill ${this.window === '7d' ? 'active' : ''}" data-lb-window="7d">7D</button>
                 <button type="button" class="filter-pill ${this.window === '30d' ? 'active' : ''}" data-lb-window="30d">30D</button>
@@ -218,8 +247,14 @@ export class LeaderboardsView {
           }
         </div>
 
-        <!-- Row 2+: Wrapped Multi-Row Commodity Pills -->
-        <div class="lb-items-grid">
+        <!-- Mobile Collapsible Item Picker Toggle -->
+        <button type="button" class="lb-mobile-item-toggle ${this.mobileItemsOpen ? 'open' : ''}" data-toggle-lb-items="1">
+          <span class="lb-mobile-toggle-left">${mobileToggleLabel}</span>
+          <span class="lb-mobile-toggle-caret">${this.mobileItemsOpen ? '▲ Hide' : '▼ Filter'}</span>
+        </button>
+
+        <!-- Row 2+: Alphabetical Commodity Pills (always visible on desktop, collapsible on mobile) -->
+        <div class="lb-items-grid ${this.mobileItemsOpen ? 'mobile-open' : ''}">
           <button
             type="button"
             class="lb-item-chip ${this.scope === 'all' ? 'active' : ''}"
@@ -333,10 +368,12 @@ export class LeaderboardsView {
               </div>
               ${b.avg_price > 0 ? `<span class="text-muted mono" style="font-size:0.7rem">~${formatPrice(b.avg_price)} ₿</span>` : ''}
             </div>
-            <div class="mono" style="font-size:0.74rem;display:flex;gap:8px;flex-wrap:wrap">
-              ${itemPp > 0 ? `<span class="text-pp">${formatInt(itemPp)} PP</span>` : ''}
-              ${showPcs ? `<span>${formatInt(b.units)} pcs</span>` : ''}
-              ${b.money > 0 ? `<span class="text-btc">${formatMoney(b.money)} ₿</span>` : ''}
+            <div class="mono lb-commodity-stats">
+              <span class="lb-commodity-vol">
+                ${itemPp > 0 ? `<span class="text-pp">${formatInt(itemPp)} PP</span>` : ''}
+                ${showPcs ? `<span class="text-secondary">${formatInt(b.units)} pcs</span>` : ''}
+              </span>
+              ${b.money > 0 ? `<span class="text-btc nowrap">${formatMoney(b.money)} ₿</span>` : ''}
             </div>
             ${ordersHtml ? `<div class="order-pills-row">${ordersHtml}</div>` : ''}
           </div>
@@ -361,9 +398,17 @@ export class LeaderboardsView {
   }
 
   bindEvents() {
+    this.mountEl.querySelectorAll('[data-toggle-lb-items]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.mobileItemsOpen = !this.mobileItemsOpen;
+        this.render();
+      });
+    });
+
     this.mountEl.querySelectorAll('[data-scope]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.scope = btn.dataset.scope;
+        this.mobileItemsOpen = false;
         this.expandedRows.clear();
         this.render();
       });
@@ -373,6 +418,7 @@ export class LeaderboardsView {
       btn.addEventListener('click', () => {
         this.scope = 'item';
         this.selectedItem = btn.dataset.selectItem;
+        this.mobileItemsOpen = false;
         this.expandedRows.clear();
         this.render();
       });

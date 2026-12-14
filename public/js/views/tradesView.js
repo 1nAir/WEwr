@@ -9,10 +9,8 @@ import {
   escapeHtml,
   renderItemName,
   formatDateRange,
-  formatDateShort,
 } from '../utils/format.js';
 import { observeOnce } from '../utils/dom.js';
-import { renderEntityInline, renderTierPills } from '../components/entityBadge.js';
 import { renderSparklineSvg } from '../components/sparkline.js';
 import { HistoryChartWidget } from '../components/historyChart.js';
 
@@ -35,6 +33,28 @@ export class TradesView {
     await store.ensureMeta(forceRefresh);
     this.data = await store.fetchSlice('trades.json', forceRefresh);
     this.render();
+  }
+
+  focusItem(code, windowKey = null) {
+    let needsFullRender = false;
+    if (windowKey && ['24h', '7d', '30d', 'all'].includes(windowKey) && this.activeWindow !== windowKey) {
+      this.activeWindow = windowKey;
+      needsFullRender = true;
+    }
+    if (code) {
+      this.expandedItems.add(code);
+    }
+    if (needsFullRender) {
+      this.render();
+    } else if (code) {
+      this.renderTableRows();
+    }
+    if (code) {
+      const row = this.mountEl?.querySelector(`[data-trade-row="${CSS.escape(code)}"]`);
+      if (row) {
+        row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }
   }
 
   getActivePeriodBlock() {
@@ -63,17 +83,18 @@ export class TradesView {
     const { summary } = this.getActivePeriodBlock();
 
     const windows = [
-      { key: '24h', label: '24 Hours' },
-      { key: '7d', label: '7 Days' },
-      { key: '30d', label: '30 Days' },
-      { key: 'all', label: 'All Time' },
+      { key: '24h', label: '24 Hours', short: '24H' },
+      { key: '7d', label: '7 Days', short: '7D' },
+      { key: '30d', label: '30 Days', short: '30D' },
+      { key: 'all', label: 'All Time', short: 'All' },
     ];
 
     const windowBtnsHtml = windows
       .map(
         (w) => `
         <button type="button" class="filter-pill ${w.key === this.activeWindow ? 'active' : ''}" data-window="${w.key}">
-          ${escapeHtml(w.label)}
+          <span class="desktop-only">${escapeHtml(w.label)}</span>
+          <span class="mobile-only">${escapeHtml(w.short)}</span>
         </button>`
       )
       .join('');
@@ -98,13 +119,10 @@ export class TradesView {
         </div>
       </div>
 
-      <!-- Time Window Toolbar -->
-      <div class="section-toolbar">
-        <div class="filter-pills" style="align-items:center;flex-wrap:wrap">
-          <span class="text-muted mono" style="font-size:0.72rem;padding:0 6px">WINDOW:</span>
-          ${windowBtnsHtml}
-          ${this.renderPeriodBadge(this.activeWindow)}
-        </div>
+      <!-- Compact Time Window Pills -->
+      <div class="analytics-filter-bar" role="tablist">
+        ${windowBtnsHtml}
+        ${this.renderPeriodBadge(this.activeWindow)}
       </div>
 
       <!-- Trades Commodity Table (4 lock-aligned columns on all screens) -->
@@ -112,15 +130,15 @@ export class TradesView {
         <table class="terminal-table">
           <thead>
             <tr>
-              <th class="sortable ${this.sortField === 'name' ? 'sorted' : ''}" data-sort="name" style="width:28%;text-align:left">
+              <th class="sortable ${this.sortField === 'name' ? 'sorted' : ''}" data-sort="name" style="width:30%;text-align:left">
                 Product ${this.renderSortArrow('name')}
               </th>
-              <th class="sortable ${this.sortField === 'total_pp' ? 'sorted' : ''}" data-sort="total_pp" style="width:24%;text-align:right">
+              <th class="sortable ${this.sortField === 'total_pp' ? 'sorted' : ''}" data-sort="total_pp" style="width:23%;text-align:right">
                 <span class="desktop-only">Traded Volume</span>
                 <span class="mobile-only">Volume</span>
                 ${this.renderSortArrow('total_pp')}
               </th>
-              <th class="sortable ${this.sortField === 'total_money' ? 'sorted' : ''}" data-sort="total_money" style="width:25%;text-align:right">
+              <th class="sortable ${this.sortField === 'total_money' ? 'sorted' : ''}" data-sort="total_money" style="width:24%;text-align:right">
                 Turnover (₿) ${this.renderSortArrow('total_money')}
               </th>
               <th class="sortable ${this.sortField === 'vwap' ? 'sorted' : ''}" data-sort="vwap" style="width:23%;text-align:right">
@@ -174,8 +192,8 @@ export class TradesView {
     }
 
     return `
-      <span class="period-badge" title="${escapeHtml(tooltip)}">
-        ${target}d<span class="desktop-only">${rangeText ? ` (${rangeText})` : ''}</span>
+      <span class="period-badge desktop-only" title="${escapeHtml(tooltip)}">
+        ${rangeText ? escapeHtml(rangeText) : `${target}d`}
       </span>
     `;
   }
@@ -287,6 +305,10 @@ export class TradesView {
         this.renderTableRows();
       });
     });
+
+    tbody.querySelectorAll('[data-stop-prop]').forEach((el) => {
+      el.addEventListener('click', (e) => e.stopPropagation());
+    });
   }
 
   renderExpandedTradeDrawer(code, it, meta) {
@@ -301,49 +323,11 @@ export class TradesView {
       colorA: '#38bdf8',
     });
 
-    const topBuyers = it.top_buyers || [];
-    const topSellers = it.top_sellers || [];
     const profile = it.price_profile || [];
     const recentTrades =
       it.recent_trades ||
       (this.data.items && this.data.items[code] && this.data.items[code].recent_trades) ||
       [];
-
-    const renderParticipantList = (list, isBuyer) => {
-      if (!list.length) {
-        return `<div class="text-muted" style="font-size:0.75rem">No trades recorded.</div>`;
-      }
-      return list
-        .map((p, idx) => {
-          const tiers = renderTierPills(p.orders, 6);
-          const participantVol =
-            meta.pp > 1
-              ? `${formatInt(p.units * meta.pp)} PP (${formatInt(p.units)} pcs)`
-              : meta.pp === 1
-              ? `${formatInt(p.units)} PP`
-              : `${formatInt(p.units)} pcs`;
-          return `
-            <div class="top3-mini-card">
-              <div class="top3-mini-main">
-                <div style="display:flex;align-items:center;gap:6px;min-width:0">
-                  <span class="pp-badge">#${idx + 1}</span>
-                  ${renderEntityInline(p, true)}
-                </div>
-                <div class="mono" style="font-size:0.75rem;flex-shrink:0">
-                  <span class="${isBuyer ? 'text-buy' : 'text-btc'}">${formatMoney(p.money)} ₿</span>
-                  <span class="text-muted">(${formatPct(p.share_pct, 1)})</span>
-                </div>
-              </div>
-              <div class="text-muted mono" style="font-size:0.7rem">
-                ${participantVol}
-                ${tiers ? '• Executed tiers:' : ''}
-              </div>
-              ${tiers ? `<div class="order-pills-row">${tiers}</div>` : ''}
-            </div>
-          `;
-        })
-        .join('');
-    };
 
     const PROFILE_COMPACT_LIMIT = 12;
     const isFullProf = this.showFullProfile.has(code);
@@ -397,10 +381,10 @@ export class TradesView {
 
     const recentHtml = recentTrades.length
       ? `
-        <div class="orderbook-column" style="margin-top:4px">
+        <div class="orderbook-column">
           <div class="ob-col-header">
-            <span class="ob-col-title text-secondary">Recent Executed Transactions</span>
-            <span class="ob-col-summary">Latest ${recentTrades.length} fills</span>
+            <span class="ob-col-title text-secondary">Recent Transactions</span>
+            <span class="ob-col-summary nowrap">Latest ${recentTrades.length} fills</span>
           </div>
           <table class="ladder-table">
             <thead>
@@ -413,7 +397,7 @@ export class TradesView {
             </thead>
             <tbody>
               ${recentTrades
-                .slice(0, 10)
+                .slice(0, 12)
                 .map(
                   (tx) => `
                   <tr class="ladder-row">
@@ -430,6 +414,17 @@ export class TradesView {
       `
       : '';
 
+    const encCode = encodeURIComponent(code);
+    const encWin = encodeURIComponent(this.activeWindow);
+    const crossLinksHtml = `
+      <div class="drawer-cross-links">
+        <a href="#market/leaderboards?mode=trade_buyers&item=${encCode}&window=${encWin}" class="drawer-quick-link" data-stop-prop="1">Top Buyers ↗</a>
+        <a href="#market/leaderboards?mode=trade_sellers&item=${encCode}&window=${encWin}" class="drawer-quick-link" data-stop-prop="1">Top Sellers ↗</a>
+        <a href="#market/orderbook?item=${encCode}" class="drawer-quick-link" data-stop-prop="1">Order Book ↗</a>
+        <a href="#market/analytics?item=${encCode}" class="drawer-quick-link" data-stop-prop="1">Analytics ↗</a>
+      </div>
+    `;
+
     return `
       <tr class="drawer-row">
         <td colspan="4">
@@ -437,7 +432,7 @@ export class TradesView {
             <div class="drawer-top-strip">
               <div class="drawer-meta-info">
                 <div class="drawer-meta-title">
-                  <span>${escapeHtml(meta.name)} — ${escapeHtml(this.activeWindow.toUpperCase())} Trade Breakdown</span>
+                  <span>${escapeHtml(meta.name)} — ${escapeHtml(this.activeWindow.toUpperCase())} Trades</span>
                   <span class="pp-badge">VWAP: ${formatPrice(it.vwap)} ₿</span>
                   <span class="pp-badge">POC: ${formatPrice(it.poc_price)} ₿</span>
                 </div>
@@ -452,6 +447,7 @@ export class TradesView {
                   } •
                   Turnover: ${formatMoney(it.total_money)} ₿ across ${formatInt(it.tx_count)} trades
                 </div>
+                ${crossLinksHtml}
               </div>
 
               <div class="sparkline-box" title="${escapeHtml(this.activeWindow.toUpperCase())} VWAP Price Trend">
@@ -465,53 +461,34 @@ export class TradesView {
               </div>
             </div>
 
-            <!-- Top 3 Buyers & Top 3 Sellers -->
-            <div class="orderbook-dual-grid">
-              <div class="orderbook-column buy-col">
+            <!-- Side-by-side Volume Profile + Recent Transactions on Desktop -->
+            <div class="${recentHtml ? 'trades-detail-grid' : ''}">
+              <div class="orderbook-column">
                 <div class="ob-col-header">
-                  <span class="ob-col-title text-buy">🟢 Top 3 Buyers</span>
+                  <span class="ob-col-title text-secondary">Volume Profile</span>
+                  <span class="ob-col-summary nowrap">POC: <strong class="text-btc">${formatPrice(it.poc_price)} ₿</strong></span>
                 </div>
-                <div class="top3-strip">
-                  ${renderParticipantList(topBuyers, true)}
-                </div>
+                <table class="ladder-table">
+                  <thead>
+                    <tr>
+                      <th style="text-align:left">Price (₿)</th>
+                      <th style="text-align:right">Volume</th>
+                      <th style="text-align:right">Turnover (₿)</th>
+                      <th style="text-align:right">Share %</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${
+                      profileRowsHtml ||
+                      `<tr><td colspan="4" class="text-center text-muted" style="padding:14px">No volume profile data</td></tr>`
+                    }
+                  </tbody>
+                </table>
+                ${profileExpandBtnHtml}
               </div>
 
-              <div class="orderbook-column sell-col">
-                <div class="ob-col-header">
-                  <span class="ob-col-title text-sell">🔴 Top 3 Sellers</span>
-                </div>
-                <div class="top3-strip">
-                  ${renderParticipantList(topSellers, false)}
-                </div>
-              </div>
+              ${recentHtml}
             </div>
-
-            <!-- Volume Profile (Price Distribution & POC) -->
-            <div class="orderbook-column">
-              <div class="ob-col-header">
-                <span class="ob-col-title text-secondary">Volume Profile</span>
-                <span class="ob-col-summary">POC: <strong class="text-btc">${formatPrice(it.poc_price)} ₿</strong></span>
-              </div>
-              <table class="ladder-table">
-                <thead>
-                  <tr>
-                    <th style="text-align:left">Price (₿)</th>
-                    <th style="text-align:right">Volume</th>
-                    <th style="text-align:right">Turnover (₿)</th>
-                    <th style="text-align:right">Share %</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${
-                    profileRowsHtml ||
-                    `<tr><td colspan="4" class="text-center text-muted" style="padding:14px">No volume profile data</td></tr>`
-                  }
-                </tbody>
-              </table>
-              ${profileExpandBtnHtml}
-            </div>
-
-            ${recentHtml}
           </div>
         </td>
       </tr>

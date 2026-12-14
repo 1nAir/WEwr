@@ -48,26 +48,27 @@ class WealthrateApp {
 
   parseHash() {
     const raw = (window.location.hash || '#profitability').slice(1);
-    const [pathPart] = raw.split('?');
+    const [pathPart, queryPart] = raw.split('?');
     const segments = pathPart.split('/').filter(Boolean);
+    const params = new URLSearchParams(queryPart || '');
 
     if (segments[0] === 'market') {
       const sub = ['orderbook', 'trades', 'leaderboards', 'analytics'].includes(segments[1])
         ? segments[1]
         : store.state.marketSubtab || 'orderbook';
-      return { section: 'market', subtab: sub };
+      return { section: 'market', subtab: sub, params };
     }
     if (segments[0] === 'companies') {
       const sub = ['items', 'countries'].includes(segments[1])
         ? segments[1]
         : store.state.companiesSubtab || 'items';
-      return { section: 'companies', subtab: sub };
+      return { section: 'companies', subtab: sub, params };
     }
-    return { section: 'profitability', subtab: null };
+    return { section: 'profitability', subtab: null, params };
   }
 
   async handleRouteChange(forceRefresh = false) {
-    const { section, subtab } = this.parseHash();
+    const { section, subtab, params } = this.parseHash();
     store.state.section = section;
     if (section === 'market' && subtab) {
       store.state.marketSubtab = subtab;
@@ -87,10 +88,15 @@ class WealthrateApp {
     if (mktSection) mktSection.hidden = section !== 'market';
     if (compSection) compSection.hidden = section !== 'companies';
 
+    const targetItem = params.get('item');
+
     if (section === 'profitability') {
       if (forceRefresh || !this.loadedViews.has('profitability')) {
         await this.profitabilityView.init(forceRefresh);
         this.loadedViews.add('profitability');
+      }
+      if (targetItem) {
+        this.profitabilityView.focusItem(targetItem);
       }
     } else if (section === 'companies') {
       const activeCompSub = store.state.companiesSubtab || 'items';
@@ -99,6 +105,9 @@ class WealthrateApp {
         this.loadedViews.add('companies');
       } else {
         this.companiesView.setSubtab(activeCompSub);
+      }
+      if (targetItem && activeCompSub === 'items') {
+        this.companiesView.focusItem(targetItem);
       }
     } else if (section === 'market') {
       const activeSub = store.state.marketSubtab || 'orderbook';
@@ -117,24 +126,38 @@ class WealthrateApp {
         if (el) el.hidden = k !== activeSub;
       }
 
-      if (activeSub === 'orderbook' && (forceRefresh || !this.loadedViews.has('orderbook'))) {
-        await this.orderbookView.init(forceRefresh);
-        this.loadedViews.add('orderbook');
-      } else if (activeSub === 'trades' && (forceRefresh || !this.loadedViews.has('trades'))) {
-        await this.tradesView.init(forceRefresh);
-        this.loadedViews.add('trades');
-      } else if (
-        activeSub === 'leaderboards' &&
-        (forceRefresh || !this.loadedViews.has('leaderboards'))
-      ) {
-        await this.leaderboardsView.init(forceRefresh);
-        this.loadedViews.add('leaderboards');
-      } else if (
-        activeSub === 'analytics' &&
-        (forceRefresh || !this.loadedViews.has('analytics'))
-      ) {
-        await this.analyticsView.init(forceRefresh);
-        this.loadedViews.add('analytics');
+      if (activeSub === 'orderbook') {
+        if (forceRefresh || !this.loadedViews.has('orderbook')) {
+          await this.orderbookView.init(forceRefresh);
+          this.loadedViews.add('orderbook');
+        }
+        if (targetItem) this.orderbookView.focusItem(targetItem);
+      } else if (activeSub === 'trades') {
+        if (forceRefresh || !this.loadedViews.has('trades')) {
+          await this.tradesView.init(forceRefresh);
+          this.loadedViews.add('trades');
+        }
+        if (targetItem || params.get('window')) {
+          this.tradesView.focusItem(targetItem, params.get('window'));
+        }
+      } else if (activeSub === 'leaderboards') {
+        if (forceRefresh || !this.loadedViews.has('leaderboards')) {
+          await this.leaderboardsView.init(forceRefresh);
+          this.loadedViews.add('leaderboards');
+        }
+        if (targetItem || params.get('mode') || params.get('window')) {
+          this.leaderboardsView.applyDeepLink({
+            item: targetItem,
+            mode: params.get('mode'),
+            window: params.get('window'),
+          });
+        }
+      } else if (activeSub === 'analytics') {
+        if (forceRefresh || !this.loadedViews.has('analytics')) {
+          await this.analyticsView.init(forceRefresh);
+          this.loadedViews.add('analytics');
+        }
+        if (targetItem) this.analyticsView.focusItem(targetItem);
       }
     }
 

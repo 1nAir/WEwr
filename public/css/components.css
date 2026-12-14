@@ -259,6 +259,11 @@
   background: rgba(255, 255, 255, 0.05);
   color: var(--text-secondary);
   border: 1px solid var(--border-subtle);
+  white-space: nowrap;
+}
+
+.nowrap {
+  white-space: nowrap;
 }
 
 .metric-primary {
@@ -425,7 +430,42 @@
   color: var(--text-primary);
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+.drawer-cross-links {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.drawer-top-actions {
+  margin-left: auto;
+  margin-top: 0;
+}
+
+.drawer-quick-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: var(--radius-xs);
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--accent-primary-hover);
+  background: rgba(99, 102, 241, 0.1);
+  border: 1px solid rgba(99, 102, 241, 0.24);
+  white-space: nowrap;
+  transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.drawer-quick-link:hover {
+  background: rgba(99, 102, 241, 0.22);
+  border-color: var(--border-focus);
+  color: var(--text-primary);
 }
 
 .drawer-meta-subtitle {
@@ -629,7 +669,26 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.ob-concentration-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 8px;
+  padding: 6px 12px;
+  font-size: 0.72rem;
+  background: rgba(0, 0, 0, 0.16);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.trades-detail-grid {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  gap: 12px;
+  align-items: start;
 }
 
 .ob-col-title {
@@ -1109,6 +1168,66 @@
 }
 
 /* Leaderboard Breakdown Grid & Multi-Row Item Filter */
+.lb-filter-card {
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.lb-filter-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.lb-metrics-grid {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.lb-window-pills {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.lb-mobile-item-toggle {
+  display: none;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-default);
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.lb-mobile-item-toggle.open {
+  border-color: var(--border-focus);
+  color: var(--text-primary);
+}
+
+.lb-mobile-toggle-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lb-mobile-toggle-caret {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: var(--accent-primary-hover);
+}
+
 .lb-items-grid {
   display: flex;
   flex-wrap: wrap;
@@ -1153,7 +1272,7 @@
 
 .lb-breakdown-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
   gap: 8px;
 }
 
@@ -1165,6 +1284,22 @@
   display: flex;
   flex-direction: column;
   gap: 5px;
+}
+
+.lb-commodity-stats {
+  font-size: 0.74rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.lb-commodity-vol {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
 /* ============================================================================
@@ -1995,7 +2130,7 @@
   }
 
   .terminal-table td {
-    padding: 8px 6px;
+    padding: 8px 5px;
   }
 
   .sort-arrow {
@@ -2029,8 +2164,8 @@
   }
 
   .item-icon {
-    width: 24px;
-    height: 24px;
+    width: 22px;
+    height: 22px;
   }
 
   .item-name-line {
@@ -2080,8 +2215,39 @@
     gap: 10px;
   }
 
+  .recipe-card-header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+  }
+
+  .recipe-card-title {
+    white-space: nowrap;
+  }
+
+  .recipe-card-badge {
+    text-align: left;
+    white-space: normal;
+    font-size: 0.68rem;
+  }
+
   .mobile-book-switcher {
     display: flex;
+  }
+
+  .book-switch-btn {
+    padding: 6px 4px;
+    font-size: 0.72rem;
+    white-space: nowrap;
+  }
+
+  .trades-detail-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .drawer-top-actions {
+    margin-left: 0;
+    width: 100%;
   }
 
   .orderbook-dual-grid {
@@ -2126,6 +2292,10 @@
   .comp-country-cards-grid {
     grid-template-columns: repeat(2, 1fr);
     gap: 6px;
+  }
+
+  .comp-country-cards-grid .comp-stat-box:first-child {
+    grid-column: 1 / -1;
   }
 
   .comp-stat-box {
@@ -2219,19 +2389,70 @@
     height: 13px;
   }
 
+  .lb-metrics-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    gap: 5px;
+  }
+
+  .lb-metrics-grid .filter-pill {
+    justify-content: center;
+    padding: 6px 6px;
+    font-size: 0.74rem;
+  }
+
+  .lb-window-pills {
+    width: 100%;
+    gap: 4px;
+  }
+
+  .lb-window-pills .filter-pill {
+    flex: 1;
+    justify-content: center;
+    padding: 5px 6px;
+    font-size: 0.73rem;
+  }
+
+  .lb-mobile-item-toggle {
+    display: flex;
+  }
+
+  .lb-items-grid {
+    display: none;
+    border-top: none;
+    padding-top: 2px;
+  }
+
+  .lb-items-grid.mobile-open {
+    display: flex;
+  }
+
   .desktop-only-col {
     display: none;
   }
 
   .analytics-pulse-grid {
-    grid-template-columns: 1fr;
-    gap: 8px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
   }
 
-  .analytics-table thead th:nth-child(1) { width: 35% !important; }
-  .analytics-table thead th:nth-child(2) { width: 16% !important; }
-  .analytics-table thead th:nth-child(3) { width: 16% !important; }
-  .analytics-table thead th:nth-child(4) { width: 33% !important; }
+  .pulse-card {
+    padding: 8px 10px;
+  }
+
+  .pulse-card-main {
+    font-size: 0.92rem;
+  }
+
+  .pulse-card-hot {
+    grid-column: 1 / -1;
+  }
+
+  .analytics-table thead th:nth-child(1) { width: 31% !important; }
+  .analytics-table thead th:nth-child(2) { width: 15% !important; }
+  .analytics-table thead th:nth-child(3) { width: 15% !important; }
+  .analytics-table thead th:nth-child(4) { width: 39% !important; }
 
   .analytics-diag-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2251,8 +2472,24 @@
 
   .forecast-badge {
     padding: 1px 4px;
-    font-size: 0.63rem;
+    font-size: 0.62rem;
     gap: 2px;
+  }
+
+  .drawer-forecast-title .forecast-badge {
+    gap: 4px;
+    padding: 2px 6px;
+    font-size: 0.68rem;
+  }
+
+  .prof-forecast-line {
+    gap: 3px;
+    flex-wrap: nowrap;
+  }
+
+  .hot-vol-pill {
+    padding: 1px 4px;
+    font-size: 0.6rem;
   }
 }
 

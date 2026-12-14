@@ -103,6 +103,22 @@ export class CompaniesView {
     }
   }
 
+  focusItem(code) {
+    if (!code || !this.data?.by_items?.[code]) return;
+    if (this.subtab !== 'items') {
+      this.subtab = 'items';
+      this.expandedItems.add(code);
+      this.render();
+    } else {
+      this.expandedItems.add(code);
+      this.renderItemsRows();
+    }
+    const row = this.mountEl?.querySelector(`[data-comp-item-row="${CSS.escape(code)}"]`);
+    if (row) {
+      row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }
+
   renderSortArrow(currentField, targetField, isDesc) {
     if (currentField !== targetField) return '';
     return `<span class="sort-arrow">${isDesc ? '↓' : '↑'}</span>`;
@@ -425,6 +441,10 @@ export class CompaniesView {
         this.renderItemsRows();
       });
     });
+
+    tbody.querySelectorAll('[data-stop-prop]').forEach((el) => {
+      el.addEventListener('click', (e) => e.stopPropagation());
+    });
   }
 
   renderItemDrawer(code, it) {
@@ -475,6 +495,13 @@ export class CompaniesView {
                   <strong class="text-btc">${formatMetric(it.wages_24h)} ₿ / 24h</strong>
                 </div>
               </div>
+            </div>
+
+            <div class="drawer-cross-links">
+              <a href="#profitability?item=${encodeURIComponent(code)}" class="drawer-quick-link" data-stop-prop="1">Profitability ↗</a>
+              <a href="#market/orderbook?item=${encodeURIComponent(code)}" class="drawer-quick-link" data-stop-prop="1">Order Book ↗</a>
+              <a href="#market/trades?item=${encodeURIComponent(code)}" class="drawer-quick-link" data-stop-prop="1">Trades ↗</a>
+              <a href="#market/analytics?item=${encodeURIComponent(code)}" class="drawer-quick-link" data-stop-prop="1">Analytics ↗</a>
             </div>
           </div>
         </td>
@@ -574,7 +601,7 @@ export class CompaniesView {
                 </div>
                 <div class="item-sub-line">
                   <span class="desktop-only">Inc Tax: <strong class="text-secondary">${formatPct(taxes.income, 0)}</strong> • Mgr Tax: <strong class="text-secondary">${formatPct(taxes.manager, 0)}</strong></span>
-                  <span class="mobile-only">Tax: ${formatPct(taxes.income, 0)} / ${formatPct(taxes.manager, 0)}</span>
+                  <span class="mobile-only nowrap">${formatPct(taxes.income, 0)} / ${formatPct(taxes.manager, 0)}</span>
                 </div>
               </div>
             </div>
