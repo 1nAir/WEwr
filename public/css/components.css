@@ -1729,7 +1729,7 @@
 
 .factor-bar-row {
   display: grid;
-  grid-template-columns: minmax(145px, 1.35fr) minmax(90px, 1fr) 44px;
+  grid-template-columns: minmax(150px, 220px) 1fr 48px;
   align-items: center;
   gap: 10px;
   font-size: 0.74rem;
@@ -1803,8 +1803,20 @@
 /* Market Pulse Header Grid (Market -> Analytics) */
 .analytics-pulse-grid {
   display: grid;
-  grid-template-columns: 1.1fr 0.85fr 1.45fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
+}
+
+.analytics-filter-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  align-self: flex-start;
+  background: var(--bg-surface);
+  padding: 4px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
 }
 
 .pulse-card {
@@ -1941,7 +1953,6 @@
 .analytics-diag-val {
   font-size: 0.86rem;
   font-weight: 700;
-  color: var(--text-primary);
 }
 
 .analytics-diag-sub {

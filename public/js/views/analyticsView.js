@@ -230,13 +230,11 @@ export class AnalyticsView {
         </div>
       </div>
 
-      <!-- Filter Toolbar -->
-      <div class="section-toolbar">
-        <div class="filter-pills" role="tablist">
-          ${this.renderFilterPill('all', 'All', counts.all)}
-          ${this.renderFilterPill('strong', 'Strong', counts.strong)}
-          ${this.renderFilterPill('hot', '🔥 Hot Vol', counts.hot)}
-        </div>
+      <!-- Compact Filter Pills -->
+      <div class="analytics-filter-bar" role="tablist">
+        ${this.renderFilterPill('all', 'All', counts.all)}
+        ${this.renderFilterPill('strong', 'Strong', counts.strong)}
+        ${this.renderFilterPill('hot', '🔥 Hot Vol', counts.hot)}
       </div>
 
       <!-- Main Analytics Screener Table (4 lock-aligned columns on all screens) -->
@@ -244,8 +242,8 @@ export class AnalyticsView {
         <table class="terminal-table analytics-table">
           <thead>
             <tr>
-              <th class="sortable ${this.sortField === 'abs_24h' ? 'sorted' : ''}" data-sort="abs_24h" style="width:32%;text-align:left" title="Sort by strongest 24h forecast magnitude |score|">
-                Item ${this.renderSortArrow('abs_24h')}
+              <th style="width:32%;text-align:left">
+                Item
               </th>
               <th class="sortable ${this.sortField === 'score_6h' ? 'sorted' : ''}" data-sort="score_6h" style="width:18%;text-align:center" title="6h Tactical Timing score (Buy Pressure H=1%, Slope, 72h Z, 6h OFI)">
                 6h ${this.renderSortArrow('score_6h')}
@@ -366,15 +364,12 @@ export class AnalyticsView {
                 <div class="item-name-line">
                   ${renderItemName(meta)}
                 </div>
-                <div class="item-sub-line">
-                  <span>BP ${it.bp_h1 !== null && it.bp_h1 !== undefined ? `${Math.round(it.bp_h1)}%` : '—'}</span>
-                  ${hotTag}
-                </div>
+                ${hotTag ? `<div class="item-sub-line">${hotTag}</div>` : ''}
               </div>
             </div>
           </td>
           <td class="text-center" title="${escapeHtml(tip6h)}">
-            ${this.renderSignalCell(f6, false)}
+            ${this.renderSignalCell(f6, true)}
           </td>
           <td class="text-center" title="${escapeHtml(tip24hParts.join(' • '))}">
             ${this.renderSignalCell(f24, true)}
