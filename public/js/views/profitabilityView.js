@@ -31,9 +31,9 @@ export class ProfitabilityView {
         <table class="terminal-table">
           <thead>
             <tr>
-              <th class="sortable ${this.sortField === 'forecast_24h' ? 'sorted' : ''}" data-sort="forecast_24h" style="width:30%;text-align:left" title="Sort by 24h Price Outlook score">
-                <span class="desktop-only">Product / 24h</span>
-                <span class="mobile-only">Product</span>
+              <th class="sortable ${this.sortField === 'forecast_24h' ? 'sorted' : ''}" data-sort="forecast_24h" style="width:30%;text-align:left" title="Sort by 24h Price Forecast score">
+                <span class="desktop-only">24h Forecast</span>
+                <span class="mobile-only">Forecast</span>
                 ${this.renderSortArrow('forecast_24h')}
               </th>
               <th style="width:28%;text-align:right">
@@ -114,7 +114,7 @@ export class ProfitabilityView {
     const t = this.getTierMeta(f24.tier);
     const scoreStr = this.formatSigned(f24.score, 2);
     const tipParts = [
-      `24h Price Outlook: ${f24.label || t.short} (score ${scoreStr})`,
+      `24h Price Forecast: ${f24.label || t.short} (score ${scoreStr})`,
       `72h Pressure Z: ${this.formatSigned(f24.bp_h1_z72, 2)}`,
       `24h OFI: ${this.formatSigned(f24.ofi_24h, 2)}`,
       `vs 7d Avg: ${this.formatSigned(f24.dist_ma_7d_pct, 1, '%')}`,
@@ -141,36 +141,47 @@ export class ProfitabilityView {
     if (!f24 || f24.score === null || f24.score === undefined) return '';
     const t = this.getTierMeta(f24.tier);
     const comp = f24.components || {};
+    const fmtDir = (v, posText, negText, unit = '%') => {
+      if (v === null || v === undefined || !Number.isFinite(Number(v))) return '';
+      const n = Number(v);
+      return n >= 0 ? `${Math.abs(n).toFixed(1)}${unit} ${posText}` : `${Math.abs(n).toFixed(1)}${unit} ${negText}`;
+    };
+
     const factors = [
       {
         key: 'z72',
         label: '72h Pressure Z',
         raw: this.formatSigned(f24.bp_h1_z72, 2),
         contrib: comp.z72,
+        tip: 'Current Buy Pressure (H=1%) vs its own 72h average. Positive Z = stronger buying demand than usual (bullish); negative = heavier sell pressure (bearish).',
       },
       {
         key: 'ofi24',
         label: '24h Order Flow',
         raw: this.formatSigned(f24.ofi_24h, 2),
         contrib: comp.ofi24,
+        tip: 'Net 24h change in near-book Buy vs Sell depth. Positive = bids grew faster than asks (bullish); negative = sell walls built up (bearish).',
       },
       {
         key: 'neg_d7',
         label: 'vs 7d Avg',
         raw: this.formatSigned(f24.dist_ma_7d_pct, 1, '%'),
         contrib: comp.neg_d7,
+        tip: `Mean reversion: price is ${fmtDir(f24.dist_ma_7d_pct, 'above 7d avg → pullback pressure (bearish)', 'below 7d avg → rebound potential (bullish)') || 'compared to 7d average'}.`,
       },
       {
         key: 'neg_pp3',
         label: '3d Supply ΔPP',
         raw: this.formatSigned(f24.pp_chg_72h_pct, 1, '%'),
         contrib: comp.neg_pp3,
+        tip: `Global company production ${f24.pp_chg_72h_pct !== null && f24.pp_chg_72h_pct !== undefined ? (Number(f24.pp_chg_72h_pct) < 0 ? `fell ${Math.abs(Number(f24.pp_chg_72h_pct)).toFixed(1)}% over 3d → tighter supply (bullish)` : `rose ${Number(f24.pp_chg_72h_pct).toFixed(1)}% over 3d → extra supply (bearish)`) : 'change over 3 days'}.`,
       },
       {
         key: 'neg_rel',
         label: 'Rel Margin',
         raw: this.formatSigned(f24.rel_max_pp_pct, 1, '%'),
         contrib: comp.neg_rel,
+        tip: `Profitability is ${fmtDir(f24.rel_max_pp_pct, 'above market median → attracts more producers (bearish)', 'below market median → producers leave, tightening supply (bullish)') || 'compared to market median'}.`,
       },
     ];
 
@@ -181,7 +192,7 @@ export class ProfitabilityView {
         const dirClass = c > 0.005 ? 'pos' : c < -0.005 ? 'neg' : 'neu';
         const valClass = c > 0.005 ? 'text-buy' : c < -0.005 ? 'text-sell' : 'text-muted';
         return `
-          <div class="factor-bar-row">
+          <div class="factor-bar-row" title="${escapeHtml(f.tip || '')}">
             <div class="factor-bar-label">
               <span>${escapeHtml(f.label)}</span>
               <span class="mono text-muted">${escapeHtml(f.raw)}</span>
@@ -200,7 +211,7 @@ export class ProfitabilityView {
       <div class="drawer-forecast-card">
         <div class="drawer-forecast-header">
           <div class="drawer-forecast-title">
-            <span>24h Price Outlook</span>
+            <span>24h Price Forecast</span>
             <span class="forecast-badge ${t.cls}">
               <span class="forecast-arrows">${t.arrows}</span>
               <span>${escapeHtml(f24.label || t.short)}</span>

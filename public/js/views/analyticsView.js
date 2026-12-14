@@ -18,8 +18,8 @@ export class AnalyticsView {
     this.mountEl = mountEl;
     this.data = null;
     this.loadError = null;
-    this.filter = 'all'; // 'all' | 'strong' | 'hot' | 'raw' | 'craft' | 'cases'
-    this.sortField = 'abs_24h'; // 'abs_24h' | 'score_24h' | 'score_6h' | 'vol_spike_x' | 'pp_chg_72h_pct' | 'spread_pct'
+    this.filter = 'all'; // 'all' | 'strong' | 'hot'
+    this.sortField = 'abs_24h'; // 'abs_24h' | 'score_24h' | 'score_6h' | 'vol_spike_x' | 'pp_chg_72h_pct'
     this.sortDesc = true;
     this.expandedItems = new Set();
     this._mobileMq = window.matchMedia ? window.matchMedia('(max-width: 768px)') : null;
@@ -31,7 +31,7 @@ export class AnalyticsView {
   }
 
   getColSpan() {
-    return this._mobileMq && this._mobileMq.matches ? 4 : 6;
+    return this._mobileMq && this._mobileMq.matches ? 4 : 5;
   }
 
   async init(forceRefresh = false) {
@@ -88,19 +88,13 @@ export class AnalyticsView {
     const all = this.getAllItemsList();
     let strong = 0;
     let hot = 0;
-    let raw = 0;
-    let craft = 0;
-    let cases = 0;
     for (const it of all) {
       const t24 = Math.abs(Number(it.forecast_24h?.tier || 0));
       const t6 = Math.abs(Number(it.forecast_6h?.tier || 0));
       if (t24 === 2 || t6 === 2) strong += 1;
       if (it.is_hot_anomaly) hot += 1;
-      if (it.group === 'raw') raw += 1;
-      else if (it.group === 'cases') cases += 1;
-      else craft += 1;
     }
-    return { all: all.length, strong, hot, raw, craft, cases };
+    return { all: all.length, strong, hot };
   }
 
   getFilteredSortedItems() {
@@ -113,9 +107,6 @@ export class AnalyticsView {
         );
       }
       if (this.filter === 'hot') return Boolean(it.is_hot_anomaly);
-      if (this.filter === 'raw') return it.group === 'raw';
-      if (this.filter === 'craft') return it.group === 'craft';
-      if (this.filter === 'cases') return it.group === 'cases';
       return true;
     });
 
@@ -143,8 +134,6 @@ export class AnalyticsView {
         cmp = numOr(a.vol_spike_x, -1) - numOr(b.vol_spike_x, -1);
       } else if (this.sortField === 'pp_chg_72h_pct') {
         cmp = numOr(a.pp_chg_72h_pct, -999) - numOr(b.pp_chg_72h_pct, -999);
-      } else if (this.sortField === 'spread_pct') {
-        cmp = numOr(a.spread_pct, 999) - numOr(b.spread_pct, 999);
       }
 
       if (cmp === 0) {
@@ -254,12 +243,9 @@ export class AnalyticsView {
           ${this.renderFilterPill('all', 'All', counts.all)}
           ${this.renderFilterPill('strong', 'Strong', counts.strong)}
           ${this.renderFilterPill('hot', '🔥 Hot Vol', counts.hot)}
-          ${this.renderFilterPill('raw', 'Raw', counts.raw)}
-          ${this.renderFilterPill('craft', 'Crafted', counts.craft)}
-          ${this.renderFilterPill('cases', 'Cases', counts.cases)}
         </div>
         <div class="toolbar-right">
-          <span class="period-badge" title="Per-group calibration (Raw 7 / Craft 13; Cases use Craft thresholds)">${escapeHtml(calLabel)}</span>
+          <span class="period-badge" title="Rolling calibration window">${escapeHtml(calLabel)}</span>
         </div>
       </div>
 
@@ -268,23 +254,20 @@ export class AnalyticsView {
         <table class="terminal-table analytics-table">
           <thead>
             <tr>
-              <th class="sortable ${this.sortField === 'abs_24h' ? 'sorted' : ''}" data-sort="abs_24h" style="width:24%;text-align:left" title="Sort by strongest 24h signal magnitude |score|">
+              <th class="sortable ${this.sortField === 'abs_24h' ? 'sorted' : ''}" data-sort="abs_24h" style="width:26%;text-align:left" title="Sort by strongest 24h forecast magnitude |score|">
                 Item ${this.renderSortArrow('abs_24h')}
               </th>
-              <th class="sortable ${this.sortField === 'score_6h' ? 'sorted' : ''}" data-sort="score_6h" style="width:13%;text-align:center" title="6h Tactical Timing score (Buy Pressure H=1%, Slope, 72h Z, 6h OFI)">
+              <th class="sortable ${this.sortField === 'score_6h' ? 'sorted' : ''}" data-sort="score_6h" style="width:15%;text-align:center" title="6h Tactical Timing score (Buy Pressure H=1%, Slope, 72h Z, 6h OFI)">
                 6h ${this.renderSortArrow('score_6h')}
               </th>
-              <th class="sortable ${this.sortField === 'score_24h' ? 'sorted' : ''}" data-sort="score_24h" style="width:15%;text-align:center" title="24h Primary Directional Outlook (Book + Macro Production)">
+              <th class="sortable ${this.sortField === 'score_24h' ? 'sorted' : ''}" data-sort="score_24h" style="width:16%;text-align:center" title="24h Primary Price Forecast (Order Book + Production Fundamentals)">
                 24h ${this.renderSortArrow('score_24h')}
               </th>
-              <th class="sortable ${this.sortField === 'vol_spike_x' ? 'sorted' : ''}" data-sort="vol_spike_x" style="width:22%;text-align:right" title="Sort by 1h Volume Spike ratio vs 24h hourly average; subline shows near-book wall depth in ₿ and clear time">
+              <th class="sortable ${this.sortField === 'vol_spike_x' ? 'sorted' : ''}" data-sort="vol_spike_x" style="width:26%;text-align:right" title="Sort by 1h Volume Spike ratio vs 24h hourly average; subline shows near-book wall depth in ₿ and clear time">
                 Flow &amp; Wall ${this.renderSortArrow('vol_spike_x')}
               </th>
-              <th class="sortable desktop-only-col ${this.sortField === 'pp_chg_72h_pct' ? 'sorted' : ''}" data-sort="pp_chg_72h_pct" style="width:14%;text-align:right" title="3-day company production change (ΔPP/hr) and price distance vs 7d avg">
+              <th class="sortable desktop-only-col ${this.sortField === 'pp_chg_72h_pct' ? 'sorted' : ''}" data-sort="pp_chg_72h_pct" style="width:17%;text-align:right" title="3-day company production change (ΔPP/hr) and price distance vs 7d avg">
                 3d Supply ${this.renderSortArrow('pp_chg_72h_pct')}
-              </th>
-              <th class="sortable desktop-only-col ${this.sortField === 'spread_pct' ? 'sorted' : ''}" data-sort="spread_pct" style="width:12%;text-align:right" title="Current Bid-Ask spread %">
-                Spread ${this.renderSortArrow('spread_pct')}
               </th>
             </tr>
           </thead>
@@ -384,16 +367,9 @@ export class AnalyticsView {
               : 'text-muted'
           : 'text-muted';
 
-      const hasSpread = it.best_bid > 0 && it.best_ask > 0;
-      const spreadCls = (it.spread_pct || 0) > 5.0 ? 'spread-wide' : 'spread-normal';
-
       const hotTag = it.is_hot_anomaly
         ? `<span class="hot-vol-pill" title="1h volume spike: ${spikeX.toFixed(1)}× normal hourly volume">🔥 ${spikeX.toFixed(1)}×</span>`
         : '';
-      const modelTag =
-        f24.model_type === 'book+7d'
-          ? `<span class="model-tag-pill" title="No company production — uses L2-scaled 3-factor Book+7d model calibrated on Crafted thresholds">Book+7d</span>`
-          : '';
 
       rowsHtml.push(`
         <tr class="item-row ${isExpanded ? 'expanded' : ''}" data-an-row="${escapeHtml(code)}">
@@ -405,11 +381,10 @@ export class AnalyticsView {
                 <div class="item-name-line">
                   ${renderItemName(meta)}
                 </div>
-                ${
-                  hotTag || modelTag
-                    ? `<div class="item-sub-line">${hotTag}${modelTag}</div>`
-                    : `<div class="item-sub-line">BP ${it.bp_h1 !== null && it.bp_h1 !== undefined ? `${Math.round(it.bp_h1)}%` : '—'}</div>`
-                }
+                <div class="item-sub-line">
+                  <span>BP ${it.bp_h1 !== null && it.bp_h1 !== undefined ? `${Math.round(it.bp_h1)}%` : '—'}</span>
+                  ${hotTag}
+                </div>
               </div>
             </div>
           </td>
@@ -434,18 +409,6 @@ export class AnalyticsView {
             <span class="metric-sub mono ${d7Cls}" title="Current mid price vs 7-day average">
               7d: ${d7 !== null && d7 !== undefined ? this.formatSigned(d7, 1, '%') : '—'}
             </span>
-          </td>
-          <td class="text-right desktop-only-col">
-            ${
-              hasSpread
-                ? `
-                  <span class="metric-primary ${spreadCls}" style="font-size:0.84rem">${formatPct(it.spread_pct, 1)}</span>
-                  <span class="metric-sub mono">
-                    <span class="text-buy">${formatPrice(it.best_bid)}</span><span class="text-muted">↔</span><span class="text-sell">${formatPrice(it.best_ask)}</span>
-                  </span>
-                `
-                : `<span class="metric-primary text-muted">—</span>`
-            }
           </td>
         </tr>
       `);
@@ -477,7 +440,7 @@ export class AnalyticsView {
         const dirCls = c > 0.005 ? 'pos' : c < -0.005 ? 'neg' : 'neu';
         const valCls = c > 0.005 ? 'text-buy' : c < -0.005 ? 'text-sell' : 'text-muted';
         return `
-          <div class="factor-bar-row">
+          <div class="factor-bar-row" title="${escapeHtml(f.tip || '')}">
             <div class="factor-bar-label">
               <span>${escapeHtml(f.label)}</span>
               <span class="mono text-muted">${escapeHtml(f.raw)}</span>
@@ -501,26 +464,36 @@ export class AnalyticsView {
     const c6 = f6.components || {};
     const c24 = f24.components || {};
 
+    const fmtDir = (v, posText, negText, unit = '%') => {
+      if (v === null || v === undefined || !Number.isFinite(Number(v))) return '';
+      const n = Number(v);
+      return n >= 0 ? `${Math.abs(n).toFixed(1)}${unit} ${posText}` : `${Math.abs(n).toFixed(1)}${unit} ${negText}`;
+    };
+
     const factors6h = [
       {
         label: 'Buy Pressure (H=1%)',
         raw: it.bp_h1 !== null && it.bp_h1 !== undefined ? `${Number(it.bp_h1).toFixed(1)}%` : '—',
         contrib: c6.bp_h1,
+        tip: 'Distance-weighted buy share near the spread (H=1%). Above 50% = bids outweigh asks (bullish); below 50% = asks dominate (bearish).',
       },
       {
         label: 'Book Slope (H1−H5)',
         raw: this.formatSigned(it.bp_slope, 1, 'pp'),
         contrib: c6.slope,
+        tip: 'Difference between immediate (H=1%) and deeper (H=5%) Buy Pressure. Positive = demand concentrated right at the spread (bullish).',
       },
       {
         label: '72h Pressure Z',
         raw: this.formatSigned(it.bp_h1_z72, 2),
         contrib: c6.z72,
+        tip: 'Current Buy Pressure (H=1%) vs its own 72h average. Positive Z = stronger demand than usual (bullish); negative = heavier sell pressure (bearish).',
       },
       {
         label: '6h Order Flow (OFI)',
         raw: this.formatSigned(it.ofi_6h, 2),
         contrib: c6.ofi6,
+        tip: 'Net 6h shift in near-book Buy vs Sell depth. Positive = bids grew faster than asks (bullish); negative = sell walls built up (bearish).',
       },
     ];
 
@@ -529,16 +502,19 @@ export class AnalyticsView {
         label: '72h Pressure Z',
         raw: this.formatSigned(it.bp_h1_z72, 2),
         contrib: c24.z72,
+        tip: 'Current Buy Pressure (H=1%) vs its own 72h average. Positive Z = stronger buying demand than usual (bullish); negative = heavier sell pressure (bearish).',
       },
       {
         label: '24h Order Flow (OFI)',
         raw: this.formatSigned(it.ofi_24h, 2),
         contrib: c24.ofi24,
+        tip: 'Net 24h change in near-book Buy vs Sell depth. Positive = bids grew faster than asks (bullish); negative = sell walls built up (bearish).',
       },
       {
         label: 'vs 7d Avg (Reversion)',
         raw: this.formatSigned(it.dist_ma_7d_pct, 1, '%'),
         contrib: c24.neg_d7,
+        tip: `Mean reversion: price is ${fmtDir(it.dist_ma_7d_pct, 'above 7d avg → pullback pressure (bearish)', 'below 7d avg → rebound potential (bullish)') || 'compared to 7d average'}.`,
       },
     ];
 
@@ -548,17 +524,21 @@ export class AnalyticsView {
           label: '3d Supply ΔPP/hr',
           raw: this.formatSigned(it.pp_chg_72h_pct, 1, '%'),
           contrib: c24.neg_pp3,
+          tip: `Global company production ${it.pp_chg_72h_pct !== null && it.pp_chg_72h_pct !== undefined ? (Number(it.pp_chg_72h_pct) < 0 ? `fell ${Math.abs(Number(it.pp_chg_72h_pct)).toFixed(1)}% over 3d → tighter supply (bullish)` : `rose ${Number(it.pp_chg_72h_pct).toFixed(1)}% over 3d → extra supply (bearish)`) : 'change over 3 days'}.`,
         },
         {
           label: 'Relative Margin',
           raw: this.formatSigned(it.rel_max_pp_pct, 1, '%'),
           contrib: c24.neg_rel,
+          tip: `Profitability is ${fmtDir(it.rel_max_pp_pct, 'above market median → attracts more producers (bearish)', 'below market median → producers leave, tightening supply (bullish)') || 'compared to market median'}.`,
         }
       );
     }
 
-    const calGroupLabel = it.cal_group === 'raw' ? 'Raw (7)' : 'Craft (13)';
-    const modelLabel = f24.model_type === 'book+7d' ? 'Book+7d (L2)' : 'Book + Macro';
+    const noProdNote =
+      f24.model_type === 'book+7d'
+        ? ' • <span class="text-muted" title="No company production data — 24h forecast uses order book + 7d average only">Book + 7d Avg (no production data)</span>'
+        : '';
 
     return `
       <tr class="drawer-row">
@@ -573,9 +553,7 @@ export class AnalyticsView {
                   <span class="pp-badge">Spread: ${it.spread_pct !== null && it.spread_pct !== undefined ? formatPct(it.spread_pct, 1) : '—'}</span>
                 </div>
                 <div class="drawer-meta-subtitle">
-                  Calibration: <span class="text-primary">${calGroupLabel}</span> •
-                  24h Model: <span class="text-primary">${modelLabel}</span> •
-                  Buy Pressure (H=1%): <span class="${(it.bp_h1 || 50) >= 50 ? 'text-buy' : 'text-sell'} mono">${it.bp_h1 !== null && it.bp_h1 !== undefined ? `${Number(it.bp_h1).toFixed(1)}%` : '—'}</span>
+                  Buy Pressure (H=1%): <span class="${(it.bp_h1 || 50) >= 50 ? 'text-buy' : 'text-sell'} mono">${it.bp_h1 !== null && it.bp_h1 !== undefined ? `${Number(it.bp_h1).toFixed(1)}%` : '—'}</span>${noProdNote}
                 </div>
               </div>
             </div>
@@ -629,7 +607,7 @@ export class AnalyticsView {
               <div class="drawer-forecast-card">
                 <div class="drawer-forecast-header">
                   <div class="drawer-forecast-title">
-                    <span>24h Outlook</span>
+                    <span>24h Forecast</span>
                     <span class="forecast-badge ${t24.cls}">
                       <span class="forecast-arrows">${t24.arrows}</span>
                       <span>${escapeHtml(f24.label || t24.short)}</span>
@@ -684,7 +662,7 @@ export class AnalyticsView {
           this.sortDesc = !this.sortDesc;
         } else {
           this.sortField = field;
-          this.sortDesc = field !== 'spread_pct';
+          this.sortDesc = true;
         }
         this.render();
       });
