@@ -17,6 +17,8 @@ class CompanyAnalyzer:
     """
 
     MAX_STEP_FAILURE_RATIO = 0.10
+    XP_RECHECK_BUFFER = 100 + 50 + 200 + 1000 + 1000  # 2,350 XP; heuristic, not a hard cap
+    RANKING_MAX_AGE_SECONDS = 86400
 
     def __init__(self, client: TRPCClient):
         self.client = client
@@ -33,23 +35,28 @@ class CompanyAnalyzer:
                     f"{cls.MAX_STEP_FAILURE_RATIO * 100:.0f}% limit); aborting incomplete companies snapshot."
                 )
 
-    def _fetch_ranked_xp_users(self, country_ids: list[str]) -> set[str]:
-        """Find users with at least the required XP across independent country ranks.
+    def _fetch_ranked_xp_users(self, country_ids: list[str]) -> tuple[set[str], set[str]]:
+        """Return confirmed eligible and estimated safely below-threshold IDs.
 
-        The server's userLevel score is total XP, not the displayed level. A
-        qualifying score is positive eligibility evidence, even if the ranking
-        refresh lags. Never use an absent or low rank as evidence of ineligibility.
+        The userLevel score is total XP. Walk every country leaderboard to
+        distinguish low-ranked users from users absent from the ranking.
+        Only apply the XP buffer to fresh, successfully fetched rankings.
+        A player earning more than the buffer before refresh may be missed;
+        the buffer is an estimate, not a guaranteed XP cap.
         """
         threshold = config.COMPANY_MIN_USER_XP
+        cutoff = threshold - self.XP_RECHECK_BUFFER
         pending = [
             ("ranking.getRankingPage", {
                 "rankingType": "userLevel", "countryId": cid, "limit": 50,
             })
             for cid in dict.fromkeys(country_ids)
         ]
-        qualified: dict[str, set[str]] = {cid: set() for cid in country_ids}
+        scores: dict[str, dict[str, float]] = {cid: {} for cid in country_ids}
         seen_cursors: dict[str, set[str]] = {cid: set() for cid in country_ids}
         last_scores: dict[str, float] = {}
+        now = datetime.now(timezone.utc)
+        fresh = True
         pages = 0
         failed = 0
 
@@ -73,8 +80,18 @@ class CompanyAnalyzer:
                     if cursor and (not items or cursor in seen_cursors[cid]):
                         raise ValueError("empty or repeated ranking cursor")
 
-                    page_users: set[str] = set()
-                    below_threshold = False
+                    if "cursor" not in params and items:
+                        # Metadata is supplied only on the first page.
+                        try:
+                            updated = datetime.fromisoformat(
+                                data["ranking"]["updatedAt"].replace("Z", "+00:00")
+                            )
+                            age = (now - updated).total_seconds()
+                            if not 0 <= age <= self.RANKING_MAX_AGE_SECONDS:
+                                fresh = False
+                        except (KeyError, TypeError, AttributeError, ValueError, OverflowError):
+                            fresh = False
+
                     previous = last_scores.get(cid, math.inf)
                     for entry in items:
                         uid = entry["user"]
@@ -89,38 +106,43 @@ class CompanyAnalyzer:
                         ):
                             raise ValueError("invalid or unsorted ranking entry")
                         previous = score
-                        if score < threshold:
-                            below_threshold = True
-                        else:
-                            page_users.add(uid)
+                        scores[cid][uid] = max(score, scores[cid].get(uid, 0))
                     last_scores[cid] = previous
-                    qualified[cid].update(page_users)
 
-                    if cursor and not below_threshold:
+                    if cursor:
                         seen_cursors[cid].add(cursor)
                         follow_up.append((
                             "ranking.getRankingPage", {**params, "cursor": cursor},
                         ))
                 except (KeyError, TypeError, AttributeError, ValueError, OverflowError):
-                    # An invalid ranking partition cannot establish eligibility.
-                    # Direct profile checks cover every active user not confirmed
-                    # by a valid rank.
-                    qualified[cid].clear()
+                    # Invalid country rankings cannot establish eligibility.
+                    scores[cid].clear()
                     failed += 1
             pending = follow_up
 
-        confirmed = set().union(*qualified.values()) if qualified else set()
-        logger.info(
-            "Level ranking: %d pages, %d failed partitions, %d qualifying IDs",
-            pages, failed, len(confirmed),
+        # If a user occurs in more than one country, trust the highest score.
+        combined: dict[str, float] = {}
+        for country_scores in scores.values():
+            for uid, score in country_scores.items():
+                combined[uid] = max(score, combined.get(uid, 0))
+        confirmed = {uid for uid, score in combined.items() if score >= threshold}
+        excluded = (
+            {uid for uid, score in combined.items() if score < cutoff}
+            if fresh and not failed else set()
         )
-        return confirmed
+        logger.info(
+            "Level ranking: %d pages, %d failed partitions, %d qualifying IDs, "
+            "%d below XP buffer (fresh=%s)",
+            pages, failed, len(confirmed), len(excluded), fresh,
+        )
+        return confirmed, excluded
 
     def _fetch_eligible_level15_users(self, country_ids: list[str]) -> list[str]:
         """
         Fetches all active citizens across countries via `user.getUsersByCountry`
         and uses the userLevel XP rankings to avoid rechecking qualifying players.
-        Directly checks every remaining active user with `user.getUserLite`.
+        Directly checks active users within the XP buffer or missing from rankings.
+        Falls back to checking all unconfirmed active users if ranks are stale or incomplete.
         """
         logger.info(
             f"Step 2/5: Fetching active players across {len(country_ids)} countries "
@@ -190,12 +212,18 @@ class CompanyAnalyzer:
                 "user.getUsersByCountry returned 0 users; aborting companies snapshot."
             )
 
-        ranked_eligible = self._fetch_ranked_xp_users(country_ids) & seen_users
-        unresolved = [uid for uid in all_user_ids if uid not in ranked_eligible]
+        ranked_eligible, ranked_below_buffer = self._fetch_ranked_xp_users(country_ids)
+        ranked_eligible &= seen_users
+        ranked_below_buffer &= seen_users
+        unresolved = [
+            uid for uid in all_user_ids
+            if uid not in ranked_eligible and uid not in ranked_below_buffer
+        ]
         seen_eligible = set(ranked_eligible)
         logger.info(
-            "Level ranking confirmed %d active users; directly verifying %d remaining users.",
-            len(ranked_eligible), len(unresolved),
+            "Level ranking confirmed %d active users; skipping %d below XP buffer; "
+            "directly verifying %d remaining users.",
+            len(ranked_eligible), len(ranked_below_buffer), len(unresolved),
         )
         failed_user_lites = 0
         chunk_size = 5000
