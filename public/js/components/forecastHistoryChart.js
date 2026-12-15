@@ -154,6 +154,16 @@ export class ForecastHistoryChart {
     return `${n >= 0 ? '+' : ''}${n.toFixed(decimals)}${suffix}`;
   }
 
+  formatMidDisplay(val) {
+    if (val === null || val === undefined || !Number.isFinite(Number(val))) return '—';
+    const n = Number(val);
+    // Preserve 4th decimal (e.g. 0.1025 ₿) for sub-0.5 ₿ items whose mid falls on a half-tick
+    if (n > 0 && n < 0.5 && Math.abs(n * 1000 - Math.round(n * 1000)) > 0.05) {
+      return n.toFixed(4);
+    }
+    return formatPrice(n);
+  }
+
   formatLogSpan(labels) {
     if (!labels || labels.length < 2) return 'Live Log';
     const hrs = (labels[labels.length - 1] - labels[0]) / 3600;
@@ -242,8 +252,8 @@ export class ForecastHistoryChart {
       .join('');
 
     const horizonBtns = [
-      { key: '24h', label: '24h' },
-      { key: '6h', label: '6h' },
+      { key: '24h', label: '24h Sig' },
+      { key: '6h', label: '6h Sig' },
     ]
       .map(
         (h) => `
@@ -305,6 +315,7 @@ export class ForecastHistoryChart {
         </div>
 
         <div class="fhc-legend-bar" data-role="legend-bar"></div>
+        <div class="fhc-mobile-readout" data-role="mobile-readout" hidden></div>
 
         <div class="chart-canvas-container" data-role="canvas-wrap">
           <canvas data-role="canvas"></canvas>
@@ -436,16 +447,22 @@ export class ForecastHistoryChart {
   hideExternalTooltip() {
     const tt = this.mountEl.querySelector('[data-role="html-tooltip"]');
     if (tt) tt.hidden = true;
+    const mob = this.mountEl.querySelector('[data-role="mobile-readout"]');
+    const leg = this.mountEl.querySelector('[data-role="legend-bar"]');
+    if (mob) mob.hidden = true;
+    if (leg) leg.hidden = false;
   }
 
   renderExternalTooltip(context) {
     const { chart, tooltip } = context;
     const tooltipEl = this.mountEl.querySelector('[data-role="html-tooltip"]');
+    const mobileEl = this.mountEl.querySelector('[data-role="mobile-readout"]');
+    const legendEl = this.mountEl.querySelector('[data-role="legend-bar"]');
     const scrubEl = this.mountEl.querySelector('[data-role="scrub-time"]');
     if (!tooltipEl) return;
 
     if (tooltip.opacity === 0 || !tooltip.dataPoints || !tooltip.dataPoints.length) {
-      tooltipEl.hidden = true;
+      this.hideExternalTooltip();
       this.resetScrubBadge();
       return;
     }
@@ -453,7 +470,7 @@ export class ForecastHistoryChart {
     const idx = tooltip.dataPoints[0].dataIndex;
     const info = this.currentViewMeta[idx];
     if (!info) {
-      tooltipEl.hidden = true;
+      this.hideExternalTooltip();
       return;
     }
 
@@ -464,7 +481,9 @@ export class ForecastHistoryChart {
 
     const hLabel = this.activeHorizon;
     const meta = store.getItemMeta(this.selectedItem);
+    const isMobile = window.innerWidth <= 768;
     let rowsHtml = '';
+    let mobileHtml = '';
 
     if (this.activeMode === 'price') {
       const tb = this.getTierBadge(info.tier);
@@ -480,7 +499,7 @@ export class ForecastHistoryChart {
         } else if (info.tier < 0) {
           verdict = mv < -0.001 ? ' <span class="text-buy">✓</span>' : mv > 0.001 ? ' <span class="text-sell">✗</span>' : '';
         }
-        outcomeHtml = `<span class="${mvCls}">${this.formatSigned(mv, 2, '%')}</span> <span class="text-muted">(${formatPrice(info.fwdMid)} ₿)</span>${verdict}`;
+        outcomeHtml = `<span class="${mvCls}">${this.formatSigned(mv, 2, '%')}</span> <span class="text-muted">(${this.formatMidDisplay(info.fwdMid)} ₿)</span>${verdict}`;
       } else if (info.soFarPct !== null && info.soFarHrs >= 0.2) {
         const mv = info.soFarPct;
         const mvCls = mv > 0.001 ? 'text-buy' : mv < -0.001 ? 'text-sell' : 'text-muted';
@@ -490,7 +509,7 @@ export class ForecastHistoryChart {
       rowsHtml = `
         <div class="chart-tt-item">
           <span class="chart-tt-name">Mid Price</span>
-          <span class="chart-tt-val mono">${info.mid !== null ? `${formatPrice(info.mid)} ₿` : '—'}</span>
+          <span class="chart-tt-val mono">${info.mid !== null ? `${this.formatMidDisplay(info.mid)} ₿` : '—'}</span>
         </div>
         <div class="chart-tt-item">
           <span class="chart-tt-name">${hLabel} Forecast</span>
@@ -499,6 +518,17 @@ export class ForecastHistoryChart {
         <div class="chart-tt-item chart-tt-outcome">
           <span class="chart-tt-name">Outcome +${hLabel}</span>
           <span class="chart-tt-val mono">${outcomeHtml}</span>
+        </div>
+      `;
+
+      mobileHtml = `
+        <div class="fhc-mob-row mono">
+          <span>Mid: <strong>${info.mid !== null ? `${this.formatMidDisplay(info.mid)} ₿` : '—'}</strong></span>
+          <span class="${tb.cls}">${hLabel}: ${tb.arrows} ${tb.text}${scoreStr}</span>
+        </div>
+        <div class="fhc-mob-row mono">
+          <span class="text-muted">Outcome +${hLabel}:</span>
+          <span>${outcomeHtml}</span>
         </div>
       `;
     } else {
@@ -527,10 +557,32 @@ export class ForecastHistoryChart {
         </div>
         <div class="chart-tt-item chart-tt-outcome">
           <span class="chart-tt-name">Price Path</span>
-          <span class="chart-tt-val mono text-muted">${formatPrice(info.pastMid)} → ${formatPrice(info.mid)} ₿</span>
+          <span class="chart-tt-val mono text-muted">${this.formatMidDisplay(info.pastMid)} → ${this.formatMidDisplay(info.mid)} ₿</span>
+        </div>
+      `;
+
+      mobileHtml = `
+        <div class="fhc-mob-row mono">
+          <span class="${tb.cls}">Sig (${hLabel} ago): ${tb.arrows} ${this.formatSigned(info.pastScore, 2)}</span>
+          <span class="${mvCls}">Move: ${this.formatSigned(mv, 2, '%')}${matchHtml}</span>
+        </div>
+        <div class="fhc-mob-row mono text-muted">
+          <span>Path: ${this.formatMidDisplay(info.pastMid)} → ${this.formatMidDisplay(info.mid)} ₿</span>
         </div>
       `;
     }
+
+    // On mobile, dock readout cleanly above the canvas so nothing obstructs the chart or Y-axis
+    if (isMobile && mobileEl) {
+      tooltipEl.hidden = true;
+      mobileEl.innerHTML = mobileHtml;
+      mobileEl.hidden = false;
+      if (legendEl) legendEl.hidden = true;
+      return;
+    }
+
+    if (mobileEl) mobileEl.hidden = true;
+    if (legendEl) legendEl.hidden = false;
 
     tooltipEl.innerHTML = `
       <div class="chart-tt-header mono">${escapeHtml(meta.name)} • ${escapeHtml(this.currentSlicedLabels[idx] || '')}</div>
@@ -538,14 +590,9 @@ export class ForecastHistoryChart {
     `;
     tooltipEl.hidden = false;
 
-    const isMobile = window.innerWidth <= 768;
     const canvasWidth = chart.width || 600;
     const caretX = tooltip.caretX || 0;
-    if (isMobile) {
-      tooltipEl.style.left = '8px';
-      tooltipEl.style.right = 'auto';
-      tooltipEl.style.top = '8px';
-    } else if (caretX > canvasWidth * 0.52) {
+    if (caretX > canvasWidth * 0.52) {
       tooltipEl.style.left = '14px';
       tooltipEl.style.right = 'auto';
       tooltipEl.style.top = '10px';
@@ -691,6 +738,27 @@ export class ForecastHistoryChart {
         ...validScores.map((v) => Math.abs(v) * 1.15)
       );
 
+      // Prevent tiny half-tick moves (e.g. Lead 0.1015-0.1025) from stretching 100% vertically
+      // and pick adaptive decimals so adjacent Y-axis ticks are never duplicated.
+      const validPrices = priceVals.filter((v) => v !== null && v > 0);
+      let yPriceMin;
+      let yPriceMax;
+      let priceDecimals = 3;
+      if (validPrices.length) {
+        const minP = Math.min(...validPrices);
+        const maxP = Math.max(...validPrices);
+        const midP = 0.5 * (minP + maxP);
+        const rawSpan = maxP - minP;
+        const minVisualSpan = Math.max(midP * 0.016, 0.003);
+        const effectiveSpan = Math.max(rawSpan, minVisualSpan);
+        if (rawSpan < minVisualSpan) {
+          const half = minVisualSpan / 2;
+          yPriceMin = Math.max(0, midP - half);
+          yPriceMax = midP + half;
+        }
+        priceDecimals = effectiveSpan < 0.012 ? 4 : effectiveSpan < 5.0 ? 3 : 2;
+      }
+
       const signalZonesPlugin = {
         id: 'fhcSignalZones',
         beforeDatasetsDraw: (chart) => {
@@ -747,7 +815,12 @@ export class ForecastHistoryChart {
         },
       };
 
-      const pointRadii = tiersSlice.map((t) => (Math.abs(t) === 2 && slicedTs.length <= 180 ? 3 : 0));
+      // Entry-only dots when a Strong ↑↑ / ↓↓ zone begins (avoids beaded-necklace clutter)
+      const pointRadii = tiersSlice.map((t, k) => {
+        if (Math.abs(t) !== 2) return 0;
+        const prevT = k > 0 ? tiersSlice[k - 1] : 0;
+        return prevT !== t ? 3.8 : 0;
+      });
       const pointColors = tiersSlice.map((t) =>
         t === 2 ? '#10b981' : t === -2 ? '#f43f5e' : '#f8fafc'
       );
@@ -766,7 +839,8 @@ export class ForecastHistoryChart {
               borderWidth: 2.1,
               pointRadius: pointRadii,
               pointBackgroundColor: pointColors,
-              pointBorderColor: pointColors,
+              pointBorderColor: '#0b0f17',
+              pointBorderWidth: 1.5,
               pointHoverRadius: 4.5,
               tension: 0.2,
               spanGaps: true,
@@ -816,11 +890,15 @@ export class ForecastHistoryChart {
             yPrice: {
               type: 'linear',
               position: 'left',
+              min: yPriceMin,
+              max: yPriceMax,
+              grace: yPriceMin === undefined ? '6%' : 0,
               grid: { color: 'rgba(255, 255, 255, 0.05)' },
               ticks: {
                 color: '#e2e8f0',
+                maxTicksLimit: 6,
                 font: { family: 'JetBrains Mono', size: 10.5 },
-                callback: (v) => `${formatPrice(v)} ₿`,
+                callback: (v) => `${Number(v).toFixed(priceDecimals)} ₿`,
               },
             },
             yScore: {
@@ -973,20 +1051,14 @@ export class ForecastHistoryChart {
         },
       };
 
-      const fcPointRadii = pastTiersSlice.map((t) => {
-        if (slicedTs.length > 160 || t === 0) return 0;
-        return Math.abs(t) === 2 ? 3.2 : 2.0;
+      // Entry-only dots when shifted past forecast enters Strong ↑↑ / ↓↓
+      const fcPointRadii = pastTiersSlice.map((t, k) => {
+        if (Math.abs(t) !== 2) return 0;
+        const prevT = k > 0 ? pastTiersSlice[k - 1] : 0;
+        return prevT !== t ? 3.5 : 0;
       });
       const fcPointColors = pastTiersSlice.map((t) =>
-        t === 2
-          ? '#10b981'
-          : t === 1
-            ? 'rgba(52, 211, 153, 0.85)'
-            : t === -2
-              ? '#f43f5e'
-              : t === -1
-                ? 'rgba(251, 113, 133, 0.85)'
-                : '#fbbf24'
+        t === 2 ? '#10b981' : t === -2 ? '#f43f5e' : '#fbbf24'
       );
 
       this.chartInstance = new window.Chart(canvas.getContext('2d'), {

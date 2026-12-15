@@ -68,6 +68,7 @@ export class HistoryChartWidget {
     historyKey = 'items',
     customEntities = null,
     defaultVisibleCount = 0,
+    defaultVisibleSort = 'order', // 'order' | 'extreme50'
     yFormatter = (v) => v,
   }) {
     this.mountEl = mountEl;
@@ -80,6 +81,7 @@ export class HistoryChartWidget {
     this.historyKey = historyKey;
     this.customEntities = customEntities;
     this.defaultVisibleCount = defaultVisibleCount;
+    this.defaultVisibleSort = defaultVisibleSort;
     this.yFormatter = yFormatter;
 
     this.historyData = null;
@@ -106,7 +108,14 @@ export class HistoryChartWidget {
     }
     this.historyData = historyData;
     if (this.defaultVisibleCount > 0) {
-      const codes = this.getAvailableItemCodes();
+      let codes = this.getAvailableItemCodes();
+      if (this.defaultVisibleSort === 'extreme50') {
+        codes = [...codes].sort((a, b) => {
+          const da = Math.abs(this.getLatestValueForCode(a) - 50);
+          const db = Math.abs(this.getLatestValueForCode(b) - 50);
+          return db - da;
+        });
+      }
       this.hiddenItems.clear();
       codes.slice(this.defaultVisibleCount).forEach((c) => this.hiddenItems.add(c));
     }
@@ -572,15 +581,46 @@ export class HistoryChartWidget {
     const canvas = this.mountEl.querySelector('[data-role="canvas"]');
     if (!canvas) return;
 
+    const mDef = this.getActiveMetricDef();
+    const yMin = mDef && mDef.yMin !== undefined ? mDef.yMin : undefined;
+    const yMax = mDef && mDef.yMax !== undefined ? mDef.yMax : undefined;
+    const yStepSize = mDef && mDef.yStepSize !== undefined ? mDef.yStepSize : undefined;
+
     if (this.chartInstance) {
       this.chartInstance.data.labels = slicedLabels;
       this.chartInstance.data.datasets = datasets;
       this.chartInstance.options.scales.x.ticks.maxTicksLimit = isMobile ? 4 : 7;
       this.chartInstance.options.scales.x.ticks.callback = (val) => formatTick(val);
+      this.chartInstance.options.scales.y.min = yMin;
+      this.chartInstance.options.scales.y.max = yMax;
+      this.chartInstance.options.scales.y.ticks.stepSize = yStepSize;
       this.chartInstance.options.scales.y.ticks.callback = (v) => this.formatAxisVal(v);
       this.chartInstance.update('none');
       return;
     }
+
+    const refLinePlugin = {
+      id: 'metricRefLine',
+      beforeDatasetsDraw: (chart) => {
+        const activeDef = this.getActiveMetricDef();
+        if (!activeDef || activeDef.refLine === undefined) return;
+        const yScale = chart.scales.y;
+        const area = chart.chartArea;
+        if (!yScale || !area) return;
+        const y = yScale.getPixelForValue(activeDef.refLine);
+        if (y < area.top || y > area.bottom) return;
+        const ctx = chart.ctx;
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(area.left, y);
+        ctx.lineTo(area.right, y);
+        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+        ctx.setLineDash([5, 4]);
+        ctx.stroke();
+        ctx.restore();
+      },
+    };
 
     const crosshairPlugin = {
       id: 'verticalCrosshair',
@@ -611,7 +651,7 @@ export class HistoryChartWidget {
         labels: slicedLabels,
         datasets,
       },
-      plugins: [crosshairPlugin],
+      plugins: [refLinePlugin, crosshairPlugin],
       options: {
         responsive: true,
         maintainAspectRatio: false,
@@ -640,9 +680,12 @@ export class HistoryChartWidget {
             },
           },
           y: {
+            min: yMin,
+            max: yMax,
             grid: { color: 'rgba(255, 255, 255, 0.05)' },
             ticks: {
               color: '#94a3b8',
+              stepSize: yStepSize,
               font: { family: 'JetBrains Mono', size: 11 },
               callback: (v) => this.formatAxisVal(v),
             },

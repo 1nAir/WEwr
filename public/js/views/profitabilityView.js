@@ -471,8 +471,18 @@ export class ProfitabilityView {
           mountEl: chartMount,
           title: 'Profitability History',
           metrics: [
-            { key: 'min_pp', label: 'Min ₿/PP' },
-            { key: 'max_pp', label: 'Max ₿/PP' },
+            {
+              key: 'min_pp',
+              label: 'Min ₿/PP',
+              yFormatter: (v) => `${Number(v).toFixed(3)} ₿`,
+              itemFormatter: (v) => Number(v).toFixed(3),
+            },
+            {
+              key: 'max_pp',
+              label: 'Max ₿/PP',
+              yFormatter: (v) => `${Number(v).toFixed(3)} ₿`,
+              itemFormatter: (v) => Number(v).toFixed(3),
+            },
           ],
           defaultMetric: 'min_pp',
           includeCases: false,
