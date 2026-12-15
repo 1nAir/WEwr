@@ -18,6 +18,7 @@ class TRPCClient:
     """
 
     BATCH_SIZE = 100
+    POST_BATCH_SIZE = 50
     RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
     MAX_RETRIES = 3
 
@@ -107,12 +108,22 @@ class TRPCClient:
         raise_on_error: bool = True,
         batch_size: int | None = None,
         max_retries: int | None = None,
+        *,
+        use_post: bool = False,
     ) -> list[Any]:
-        """Executes multiple tRPC calls in a single HTTP request with transient retries."""
+        """Execute tRPC batches with transient retries.
+
+        POST uses the server's 50-operation cap and sends inputs in the body.
+        Existing callers retain the legacy GET transport unless they opt in.
+        """
         if not calls:
             return []
 
-        actual_batch_size = batch_size or self.BATCH_SIZE
+        actual_batch_size = batch_size if batch_size is not None else self.BATCH_SIZE
+        if actual_batch_size < 1:
+            raise ValueError("batch_size must be positive")
+        if use_post:
+            actual_batch_size = min(actual_batch_size, self.POST_BATCH_SIZE)
         retries = self.MAX_RETRIES if max_retries is None else max_retries
         results = []
 
@@ -121,9 +132,10 @@ class TRPCClient:
             methods = [c[0] for c in chunk]
             inputs = {str(idx): c[1] for idx, c in enumerate(chunk)}
 
-            encoded_input = quote(json.dumps(inputs))
             method_string = ",".join(methods)
-            url = f"{self.base_url}/{method_string}?batch=1&input={encoded_input}"
+            url = f"{self.base_url}/{method_string}?batch=1"
+            if not use_post:
+                url += f"&input={quote(json.dumps(inputs))}"
 
             chunk_result: list[Any] | None = None
             last_exc: Exception | None = None
@@ -131,7 +143,12 @@ class TRPCClient:
             for attempt in range(retries + 1):
                 key = self._get_valid_key()
                 try:
-                    resp = self.session.get(url, headers={"X-API-Key": key}, timeout=25)
+                    if use_post:
+                        resp = self.session.post(
+                            url, json=inputs, headers={"X-API-Key": key}, timeout=25
+                        )
+                    else:
+                        resp = self.session.get(url, headers={"X-API-Key": key}, timeout=25)
                     if resp.status_code in self.RETRYABLE_STATUS_CODES:
                         last_exc = requests.HTTPError(
                             f"HTTP {resp.status_code} on batch ({methods[0]} x{len(chunk)})",

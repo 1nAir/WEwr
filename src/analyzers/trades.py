@@ -7,6 +7,7 @@ from src import config
 from src.api_client import TRPCClient
 from src.entity_resolver import EntityResolver
 from src.storage import Storage
+from src.transaction_collector import build_checkpoints, collect_trades, trade_time
 
 logger = logging.getLogger(__name__)
 
@@ -14,7 +15,7 @@ logger = logging.getLogger(__name__)
 class MarketTradesAnalyzer:
     """
     Analyzes global completed trading transactions (transactionType="trading").
-    Uses incremental delta polling via `last_tx_id`, maintains sharded `daily_trader_stats`
+    Uses batched per-item cursor scans and durable timestamp/ID checkpoints, maintains sharded `daily_trader_stats`
     (with rolling 31-day daily shards + cumulative All-Time archive),
     24h/7d/30d/all multi-window summaries, POC Volume Profiles, and hourly history.
     """
@@ -188,85 +189,31 @@ class MarketTradesAnalyzer:
             f"lookback window: {max_lookback_hours}h)..."
         )
 
+        checkpoints = build_checkpoints(cache, cutoff)
+        fetched, next_checkpoints = collect_trades(self.client, checkpoints)
+
+        # Deduplicate before updating daily aggregates, not just the rolling raw
+        # cache. The collector includes previously unseen IDs at timestamp ties.
+        seen_tx_ids = {tx["_id"] for tx in existing_raw_trades if tx.get("_id")}
         new_trades: list[dict[str, Any]] = []
-        cursor = None
-        reached_end = False
-        page_count = 0
-
-        while not reached_end:
-            payload: dict[str, Any] = {"limit": 100, "transactionType": "trading"}
-            if cursor:
-                payload["cursor"] = cursor
-
-            res = self.client.call(
-                "transaction.getPaginatedTransactions", payload, raise_on_error=False
-            )
-            page_count += 1
-            if not isinstance(res, dict) or "result" not in res:
-                break
-
-            data = res.get("result", {}).get("data", {})
-            items = data.get("items", [])
-            if not items:
-                break
-
-            for tx in items:
-                tx_id = tx.get("_id")
-                if tx_id and tx_id == last_tx_id:
-                    logger.info(
-                        f"Encountered known last_tx_id '{last_tx_id}' at page {page_count}. Stopping sync."
-                    )
-                    reached_end = True
-                    break
-
-                created_str = tx.get("createdAt")
-                if created_str:
-                    try:
-                        tx_time = datetime.fromisoformat(
-                            created_str.replace("Z", "+00:00")
-                        )
-                        if not last_tx_id and tx_time < cutoff:
-                            logger.info(
-                                f"Reached {max_lookback_hours}h cutoff at page {page_count}. Stopping sync."
-                            )
-                            reached_end = True
-                            break
-                    except Exception:
-                        pass
-
+        for tx in fetched:
+            if tx["_id"] not in seen_tx_ids:
+                seen_tx_ids.add(tx["_id"])
                 new_trades.append(tx)
 
-            cursor = data.get("nextCursor")
-            if not cursor or reached_end:
-                break
-
-        logger.info(
-            f"Fetched {len(new_trades)} new trading transactions across {page_count} pages."
+        # Reconstruct the rolling window even when no new trades arrived.
+        merged_by_id = {}
+        for tx in new_trades + existing_raw_trades:
+            tid = tx.get("_id")
+            if tid and tid not in merged_by_id and trade_time(tx["createdAt"]) >= cutoff:
+                merged_by_id[tid] = tx
+        merged_raw_trades = sorted(
+            merged_by_id.values(),
+            key=lambda tx: (trade_time(tx["createdAt"]), tx["_id"]),
+            reverse=True,
         )
-
-        new_last_tx_id = new_trades[0].get("_id") if new_trades else last_tx_id
-
-        seen_tx_ids: set[str] = set()
-        merged_raw_trades: list[dict[str, Any]] = []
-        if not new_trades and existing_raw_trades:
-            merged_raw_trades = list(existing_raw_trades)
-        else:
-            for tx in new_trades + existing_raw_trades:
-                tid = tx.get("_id")
-                if tid and tid not in seen_tx_ids:
-                    seen_tx_ids.add(tid)
-                    created_str = tx.get("createdAt")
-                    if created_str:
-                        try:
-                            tx_time = datetime.fromisoformat(
-                                created_str.replace("Z", "+00:00")
-                            )
-                            if tx_time >= cutoff:
-                                merged_raw_trades.append(tx)
-                        except Exception:
-                            merged_raw_trades.append(tx)
-                    else:
-                        merged_raw_trades.append(tx)
+        # Retain the old field for readers of historical snapshots.
+        new_last_tx_id = merged_raw_trades[0]["_id"] if merged_raw_trades else last_tx_id
 
         # Update daily_trader_stats
         daily_stats = existing_daily_stats or {
@@ -907,6 +854,8 @@ class MarketTradesAnalyzer:
         latest_market_trades = {
             "timestamp": int(now.timestamp()),
             "last_tx_id": new_last_tx_id,
+            "trade_checkpoints": next_checkpoints,
+            "trade_scan_started_at": now.isoformat(),
             "window_seconds": max_lookback_hours * 3600,
             "summary": {
                 "total_market_money": round(total_market_money, 2),

@@ -2200,7 +2200,8 @@ class Storage:
         t_labels = trades_hist.get("labels", [])
         spark_labels_tr = t_labels[-config.SPARKLINE_POINTS :]
         frontend_trades = {
-            k: v for k, v in (trades_snap or {}).items() if k != "raw_trades"
+            k: v for k, v in (trades_snap or {}).items()
+            if k not in {"raw_trades", "trade_checkpoints", "trade_scan_started_at"}
         }
         if isinstance(frontend_trades.get("items"), dict):
             frontend_trades["items"] = {
