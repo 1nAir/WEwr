@@ -5,7 +5,6 @@ import {
   formatMoney,
   formatCompact,
   formatPct,
-  formatIsoShort,
   escapeHtml,
   renderItemName,
   formatDateRange,
@@ -324,10 +323,6 @@ export class TradesView {
     });
 
     const profile = it.price_profile || [];
-    const recentTrades =
-      it.recent_trades ||
-      (this.data.items && this.data.items[code] && this.data.items[code].recent_trades) ||
-      [];
 
     const PROFILE_COMPACT_LIMIT = 12;
     const isFullProf = this.showFullProfile.has(code);
@@ -378,41 +373,6 @@ export class TradesView {
           </button>
         `
         : '';
-
-    const recentHtml = recentTrades.length
-      ? `
-        <div class="orderbook-column">
-          <div class="ob-col-header">
-            <span class="ob-col-title text-secondary">Recent Transactions</span>
-            <span class="ob-col-summary nowrap">Latest ${recentTrades.length} fills</span>
-          </div>
-          <table class="ladder-table">
-            <thead>
-              <tr>
-                <th style="text-align:left">Time</th>
-                <th style="text-align:right">Price</th>
-                <th style="text-align:right">Qty</th>
-                <th style="text-align:right">Total (₿)</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${recentTrades
-                .slice(0, 12)
-                .map(
-                  (tx) => `
-                  <tr class="ladder-row">
-                    <td class="text-muted">${escapeHtml(formatIsoShort(tx.time))}</td>
-                    <td class="text-right text-pp">${formatPrice(tx.price)} ₿</td>
-                    <td class="text-right">${formatInt(tx.quantity)}</td>
-                    <td class="text-right text-btc">${formatMoney(tx.money)} ₿</td>
-                  </tr>`
-                )
-                .join('')}
-            </tbody>
-          </table>
-        </div>
-      `
-      : '';
 
     const encCode = encodeURIComponent(code);
     const encWin = encodeURIComponent(this.activeWindow);
@@ -472,33 +432,29 @@ export class TradesView {
 
             ${lbLinksBarHtml}
 
-            <!-- Side-by-side Volume Profile + Recent Transactions on Desktop -->
-            <div class="${recentHtml ? 'trades-detail-grid' : ''}">
-              <div class="orderbook-column">
-                <div class="ob-col-header">
-                  <span class="ob-col-title text-secondary">Volume Profile</span>
-                  <span class="ob-col-summary nowrap">POC: <strong class="text-btc">${formatPrice(it.poc_price)} ₿</strong></span>
-                </div>
-                <table class="ladder-table">
-                  <thead>
-                    <tr>
-                      <th style="text-align:left">Price (₿)</th>
-                      <th style="text-align:right">Volume</th>
-                      <th style="text-align:right">Turnover (₿)</th>
-                      <th style="text-align:right">Share %</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    ${
-                      profileRowsHtml ||
-                      `<tr><td colspan="4" class="text-center text-muted" style="padding:14px">No volume profile data</td></tr>`
-                    }
-                  </tbody>
-                </table>
-                ${profileExpandBtnHtml}
+            <!-- Full-Width Volume Profile -->
+            <div class="orderbook-column">
+              <div class="ob-col-header">
+                <span class="ob-col-title text-secondary">Volume Profile</span>
+                <span class="ob-col-summary nowrap">POC: <strong class="text-btc">${formatPrice(it.poc_price)} ₿</strong></span>
               </div>
-
-              ${recentHtml}
+              <table class="ladder-table">
+                <thead>
+                  <tr>
+                    <th style="text-align:left">Price (₿)</th>
+                    <th style="text-align:right">Volume</th>
+                    <th style="text-align:right">Turnover (₿)</th>
+                    <th style="text-align:right">Share %</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${
+                    profileRowsHtml ||
+                    `<tr><td colspan="4" class="text-center text-muted" style="padding:14px">No volume profile data</td></tr>`
+                  }
+                </tbody>
+              </table>
+              ${profileExpandBtnHtml}
             </div>
           </div>
         </td>

@@ -529,23 +529,6 @@ class MarketTradesAnalyzer:
                     }
                 )
 
-            recent_trades = []
-            for t in trades[:15]:
-                qty = int(t.get("quantity", 0))
-                mny = round(float(t.get("money", 0.0)), 2)
-                unit_p = round(mny / qty, 3) if qty > 0 else 0.0
-                recent_trades.append(
-                    {
-                        "id": t.get("_id", ""),
-                        "time": t.get("createdAt", ""),
-                        "price": unit_p,
-                        "quantity": qty,
-                        "money": mny,
-                        "buyer": resolver.get_info(self.get_trade_buyer_id(t) or ""),
-                        "seller": resolver.get_info(self.get_trade_seller_id(t) or ""),
-                    }
-                )
-
             # Build 24h intraday sparkline (up to 20 chronological buckets)
             spark_24h = []
             if trades:
@@ -574,7 +557,6 @@ class MarketTradesAnalyzer:
                 "price_profile": price_profile,
                 "poc_price": round(poc_price, 3),
                 "sparkline_vwap": spark_24h,
-                "recent_trades": recent_trades,
             }
 
         day_tx_map = daily_stats.setdefault("day_tx_counts", {})
@@ -889,7 +871,6 @@ class MarketTradesAnalyzer:
                         "price_profile": p_profile,
                         "poc_price": round(p_poc_price, 3),
                         "sparkline_vwap": p_spark,
-                        "recent_trades": base_item.get("recent_trades", []),
                     }
 
                 actual_cnt = len(matching_days) + (archive_days_count if include_archive else 0)

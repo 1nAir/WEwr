@@ -684,13 +684,6 @@
   border-bottom: 1px solid var(--border-subtle);
 }
 
-.trades-detail-grid {
-  display: grid;
-  grid-template-columns: 1.35fr 1fr;
-  gap: 12px;
-  align-items: start;
-}
-
 .ob-col-title {
   font-size: 0.78rem;
   font-weight: 700;
@@ -2395,10 +2388,6 @@
     padding: 6px 4px;
     font-size: 0.72rem;
     white-space: nowrap;
-  }
-
-  .trades-detail-grid {
-    grid-template-columns: 1fr;
   }
 
   .drawer-top-actions {
