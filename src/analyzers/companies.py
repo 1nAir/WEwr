@@ -17,6 +17,7 @@ class CompanyAnalyzer:
     """
 
     MAX_STEP_FAILURE_RATIO = 0.10
+    STEP2_MAX_FAILURE_RATIO = 0.01  # 1% tolerance for deleted/transient single-profile errors
     XP_RECHECK_BUFFER = 100 + 50 + 200 + 1000 + 1000  # 2,350 XP; heuristic, not a hard cap
     RANKING_MAX_AGE_SECONDS = 86400
 
@@ -200,9 +201,19 @@ class CompanyAnalyzer:
             pending_cids = next_cids
 
         if country_pages_failed:
-            raise RuntimeError(
-                f"Step 2a (user.getUsersByCountry): {country_pages_failed}/{country_pages_total} "
-                "active user pages failed; aborting incomplete companies snapshot."
+            ratio = country_pages_failed / max(1, country_pages_total)
+            if ratio > self.STEP2_MAX_FAILURE_RATIO:
+                raise RuntimeError(
+                    f"Step 2a (user.getUsersByCountry): {country_pages_failed}/{country_pages_total} "
+                    f"active user pages failed ({ratio * 100:.2f}% > {self.STEP2_MAX_FAILURE_RATIO * 100:.0f}% limit); "
+                    "aborting incomplete companies snapshot."
+                )
+            logger.warning(
+                "Step 2a (user.getUsersByCountry): %d/%d active user pages failed (%.2f%% <= %.0f%% tolerance); continuing.",
+                country_pages_failed,
+                country_pages_total,
+                ratio * 100,
+                self.STEP2_MAX_FAILURE_RATIO * 100,
             )
         logger.info(
             f"Collected {len(all_user_ids)} active players from user.getUsersByCountry; checking level rankings..."
@@ -255,11 +266,21 @@ class CompanyAnalyzer:
                 f"(Level 15+ eligible: {len(seen_eligible)})..."
             )
 
-        # An absent or erroneous profile must never become a below-threshold user.
+        # Allow up to 1% transient/deleted profile errors without aborting the entire hourly run.
         if failed_user_lites:
-            raise RuntimeError(
-                f"Step 2b (user.getUserLite): {failed_user_lites}/{len(unresolved)} "
-                "unresolved profiles failed; aborting incomplete companies snapshot."
+            ratio = failed_user_lites / max(1, len(unresolved))
+            if ratio > self.STEP2_MAX_FAILURE_RATIO:
+                raise RuntimeError(
+                    f"Step 2b (user.getUserLite): {failed_user_lites}/{len(unresolved)} "
+                    f"unresolved profiles failed ({ratio * 100:.2f}% > {self.STEP2_MAX_FAILURE_RATIO * 100:.0f}% limit); "
+                    "aborting incomplete companies snapshot."
+                )
+            logger.warning(
+                "Step 2b (user.getUserLite): %d/%d unresolved profiles failed (%.2f%% <= %.0f%% tolerance); continuing.",
+                failed_user_lites,
+                len(unresolved),
+                ratio * 100,
+                self.STEP2_MAX_FAILURE_RATIO * 100,
             )
         eligible_users = [uid for uid in all_user_ids if uid in seen_eligible]
         if not eligible_users:

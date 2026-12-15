@@ -166,6 +166,33 @@ class CompanyRankingTests(unittest.TestCase):
         self.assertEqual(CompanyAnalyzer(client)._fetch_eligible_level15_users(["a"]), ["u"])
         self.assertNotIn("user.getUserLite", Counter(m for m, _ in client.calls))
 
+    def test_profile_failures_within_1pct_tolerance_warn_and_continue(self):
+        users = [f"u{i}" for i in range(200)]
+        answers = {
+            ("user.getUsersByCountry", "a", None): page([{"_id": uid} for uid in users]),
+            ("ranking.getRankingPage", "a", None): page([]),
+        }
+        # 199 valid profiles + 1 missing (0.5% <= 1% tolerance)
+        for uid in users[:-1]:
+            answers[("user.getUserLite", uid, None)] = profile(uid, 6500)
+        client = Client(answers)
+        with self.assertLogs("src.analyzers.companies", level="WARNING"):
+            eligible = CompanyAnalyzer(client)._fetch_eligible_level15_users(["a"])
+        self.assertEqual(len(eligible), 199)
+
+    def test_profile_failures_above_1pct_tolerance_abort(self):
+        users = [f"u{i}" for i in range(200)]
+        answers = {
+            ("user.getUsersByCountry", "a", None): page([{"_id": uid} for uid in users]),
+            ("ranking.getRankingPage", "a", None): page([]),
+        }
+        # 197 valid profiles + 3 missing (1.5% > 1% tolerance)
+        for uid in users[:-3]:
+            answers[("user.getUserLite", uid, None)] = profile(uid, 6500)
+        client = Client(answers)
+        with self.assertRaisesRegex(RuntimeError, "unresolved profiles failed"):
+            CompanyAnalyzer(client)._fetch_eligible_level15_users(["a"])
+
 
 if __name__ == "__main__":
     unittest.main()
