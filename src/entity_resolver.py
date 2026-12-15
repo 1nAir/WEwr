@@ -42,12 +42,13 @@ class EntityResolver:
                 cid = c.get("_id")
                 if cid:
                     code = c.get("code", "")
+                    flag_code = "gb" if code.lower() == "uk" else code.lower()
                     self.cache[cid] = {
                         "id": cid,
                         "name": c.get("name", "Country"),
                         "type": "country",
                         "code": code,
-                        "avatar_url": f"https://flagcdn.com/w40/{code.lower()}.png" if code else None,
+                        "avatar_url": f"https://flagcdn.com/w40/{flag_code}.png" if flag_code else None,
                         "profile_url": f"https://app.warera.io/country/{cid}",
                         "updated_at": now_ts,
                     }

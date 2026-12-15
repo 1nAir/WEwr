@@ -2,6 +2,7 @@ import { store } from '../store.js';
 import {
   formatInt,
   formatMoney,
+  formatBtcShort,
   formatCompact,
   formatPct,
   escapeHtml,
@@ -131,8 +132,9 @@ export class CompaniesView {
       .split('_')[0]
       .trim()
       .toLowerCase();
-    return rawCode
-      ? `https://flagcdn.com/w40/${encodeURIComponent(rawCode)}.png`
+    const flagCode = rawCode === 'uk' ? 'gb' : rawCode;
+    return flagCode
+      ? `https://flagcdn.com/w40/${encodeURIComponent(flagCode)}.png`
       : 'assets/guide.webp';
   }
 
@@ -959,8 +961,8 @@ export class CompaniesView {
             {
               key: 'wages_hr',
               label: 'Wages (₿/hr)',
-              yFormatter: (v) => `${formatCompact(v)} ₿`,
-              itemFormatter: (v) => formatCompact(v),
+              yFormatter: (v) => `${formatBtcShort(v)} ₿`,
+              itemFormatter: (v) => formatBtcShort(v),
             },
           ],
           defaultMetric: 'traded_pct',
