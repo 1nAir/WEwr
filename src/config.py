@@ -41,6 +41,7 @@ FE_LEADERBOARDS_FILE = os.path.join(PUBLIC_DATA_DIR, "leaderboards.json")
 FE_COMPANIES_FILE = os.path.join(PUBLIC_DATA_DIR, "companies.json")
 FE_COMPANIES_HISTORY_FILE = os.path.join(PUBLIC_DATA_DIR, "companies_history.json")
 FE_ANALYTICS_FILE = os.path.join(PUBLIC_DATA_DIR, "analytics.json")
+FE_ANALYTICS_HISTORY_FILE = os.path.join(PUBLIC_DATA_DIR, "analytics_history.json")
 
 # --- Company Analyzer Configuration ---
 COMPANY_MIN_USER_XP = 6300  # Level 15+ threshold (14 * 15 * 30 = 6300 XP)

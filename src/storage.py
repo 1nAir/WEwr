@@ -1233,6 +1233,80 @@ class Storage:
         return log_data, True
 
     @staticmethod
+    def build_analytics_history_slice(
+        forecast_log: dict[str, Any] | None,
+        analytics_payload: dict[str, Any] | None = None,
+        max_days: int = 30,
+    ) -> dict[str, Any]:
+        """
+        Exports a compact frontend slice (`public/data/analytics_history.json`)
+        strictly from live emitted records in `data_store/forecast_log.json.gz`
+        (no retroactive recalculation). Keeps up to `max_days` rolling days.
+        """
+        fl = forecast_log if isinstance(forecast_log, dict) else {}
+        raw_labels = [int(x) for x in (fl.get("labels") or []) if x is not None]
+        n = len(raw_labels)
+        an = analytics_payload if isinstance(analytics_payload, dict) else {}
+        thresholds = (an.get("calibration") or {}).get("thresholds") or {}
+        cal_groups = {
+            code: (it.get("cal_group") or "craft")
+            for code, it in (an.get("items") or {}).items()
+            if isinstance(it, dict)
+        }
+
+        if n == 0:
+            return {
+                "timestamp": int(an.get("timestamp") or 0),
+                "labels": [],
+                "thresholds": thresholds,
+                "cal_groups": cal_groups,
+                "items": {},
+            }
+
+        cutoff_ts = raw_labels[-1] - max_days * 86400
+        start_idx = bisect.bisect_left(raw_labels, cutoff_ts)
+        sliced_labels = raw_labels[start_idx:]
+        m = len(sliced_labels)
+
+        def _slice_round(arr: Any, decimals: int | None) -> list[Any]:
+            if not isinstance(arr, list):
+                return [None] * m
+            seg = arr[start_idx : start_idx + m]
+            out: list[Any] = []
+            for v in seg:
+                if v is None:
+                    out.append(None)
+                elif decimals is None:
+                    out.append(int(v))
+                else:
+                    out.append(round(float(v), decimals))
+            while len(out) < m:
+                out.append(None)
+            return out
+
+        fl_items = fl.get("items") or {}
+        items_out: dict[str, dict[str, list[Any]]] = {}
+        for code in config.ALL_MARKET_ITEMS:
+            ih = fl_items.get(code)
+            if not isinstance(ih, dict):
+                continue
+            items_out[code] = {
+                "mid": _slice_round(ih.get("mid"), 4),
+                "s6": _slice_round(ih.get("score_6h"), 2),
+                "t6": _slice_round(ih.get("tier_6h"), None),
+                "s24": _slice_round(ih.get("score_24h"), 2),
+                "t24": _slice_round(ih.get("tier_24h"), None),
+            }
+
+        return {
+            "timestamp": sliced_labels[-1],
+            "labels": sliced_labels,
+            "thresholds": thresholds,
+            "cal_groups": cal_groups,
+            "items": items_out,
+        }
+
+    @staticmethod
     def save_forecast_log(log_data: dict[str, Any]) -> None:
         Storage._write_json_gz(config.HISTORY_FORECAST_LOG_FILE, log_data)
 
@@ -1895,13 +1969,16 @@ class Storage:
             latest_orderbook=ob_snap,
         )
         analytics_ts = int(analytics_payload.get("timestamp") or 0)
+        forecast_log = Storage.load_forecast_log()
         if analytics_ts > 0:
-            forecast_log = Storage.load_forecast_log()
             forecast_log, log_changed = Storage.append_forecast_log(
                 forecast_log, analytics_payload
             )
             if log_changed:
                 Storage.save_forecast_log(forecast_log)
+        analytics_history_payload = Storage.build_analytics_history_slice(
+            forecast_log, analytics_payload, max_days=30
+        )
 
         allowed_market_items = set(config.ALL_MARKET_ITEMS.keys())
         if isinstance(ob_hist.get("items"), dict) and any(
@@ -1983,6 +2060,9 @@ class Storage:
         }
         Storage._write_json(config.FE_META_FILE, meta_payload, compact=True)
         Storage._write_json(config.FE_ANALYTICS_FILE, analytics_payload, compact=True)
+        Storage._write_json(
+            config.FE_ANALYTICS_HISTORY_FILE, analytics_history_payload, compact=True
+        )
 
         # 2. Build profitability.json & profitability_history.json
         prof_items_out = {}

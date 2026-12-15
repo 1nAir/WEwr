@@ -59,6 +59,7 @@ export const GUIDE_CONTENT = {
       <div><strong class="text-btc">🔥 Hot Vol &amp; Taker 1h%</strong> — Flags abnormal volume surges (<code>Vol 1h ≥ 3.0×</code> normal hourly rate and <code>≥ 5,000 ₿</code>) alongside aggressive buyer share to catch news/patch moves early.</div>
       <div><strong>Wall Depth (₿) &amp; Clear Time</strong> — Distance-weighted near-book wall size (<code>H=2%</code>, in ₿) and estimated hours for normal 24h hourly volume to absorb it. Check wall depth before sizing large orders on thin markets.</div>
       <div><strong>3d Supply (ΔPP/hr)</strong> — 72-hour change in active global company production. Falling production tightens supply (bullish); rising production adds future sell pressure (bearish).</div>
+      <div><strong>Live Forecast History</strong> — Plots recorded live forecasts from the audit log (no retroactive recalculation): switch between <code>Price &amp; Signals</code> (Mid Price + shaded Strong zones + forward outcome check) and <code>Forecast vs Actual %</code> (shifted past forecast vs realized % move).</div>
       <div class="text-muted" style="font-size:0.78rem">Note: <strong>Cases &amp; Scraps</strong> have no company production, so their 24h forecast relies solely on order-book pressure and 7d price reversion — treat their 24h signals as lower-confidence than manufactured items.</div>
     </div>
   `,

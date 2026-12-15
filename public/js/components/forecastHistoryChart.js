@@ -1,0 +1,1008 @@
+import { store } from '../store.js';
+import { escapeHtml, formatPrice, renderItemName } from '../utils/format.js';
+
+const CANONICAL_LINE_ORDER = [
+  'fish', 'cookedFish',
+  'livestock', 'steak',
+  'grain', 'bread',
+  'coca', 'cocain',
+  'petroleum', 'oil',
+  'lead', 'lightAmmo', 'ammo', 'heavyAmmo',
+  'iron', 'steel',
+  'limestone', 'concrete',
+  'wood', 'paper',
+  'case1', 'case2', 'scraps',
+];
+
+const liveForecastCharts = new Set();
+
+function resizeForecastCharts() {
+  for (const w of liveForecastCharts) {
+    if (!w.mountEl || !w.mountEl.isConnected) {
+      liveForecastCharts.delete(w);
+      continue;
+    }
+    if (w.chartInstance) w.chartInstance.resize();
+  }
+}
+
+if (typeof document !== 'undefined') {
+  const sched = () => {
+    requestAnimationFrame(resizeForecastCharts);
+    setTimeout(resizeForecastCharts, 300);
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') sched();
+  });
+  window.addEventListener('pageshow', sched);
+  window.addEventListener('orientationchange', sched);
+}
+
+/**
+ * Single-Item Live Forecast History Chart for Market -> Analytics.
+ * Strictly plots recorded live entries from `analytics_history.json` (forecast_log.json.gz):
+ * - Mode 1 (`price`): Mid Price (₿) + live Forecast Score + shaded Strong ↑↑/↓↓ zones
+ *   + forward outcome verification in tooltip (+6h / +24h).
+ * - Mode 2 (`compare`): Forecast emitted H hours ago vs Actual realized H-hour price move (%),
+ *   with both Y-axes symmetrically locked to y = 0 for honest visual accuracy inspection.
+ */
+export class ForecastHistoryChart {
+  constructor({
+    mountEl,
+    initialItem = null,
+    initialPeriod = '7d',
+    initialHorizon = '24h',
+    initialMode = 'price',
+    onStateChange = null,
+  }) {
+    this.mountEl = mountEl;
+    this.selectedItem = initialItem;
+    this.activePeriod = initialPeriod;
+    this.activeHorizon = initialHorizon; // '24h' | '6h'
+    this.activeMode = initialMode; // 'price' | 'compare'
+    this.onStateChange = onStateChange;
+
+    this.periods = [
+      { key: '24h', label: '24H', hours: 24 },
+      { key: '3d', label: '3D', hours: 72 },
+      { key: '7d', label: '7D', hours: 168 },
+      { key: 'all', label: 'All Time', hours: 0 },
+    ];
+
+    this.historyData = null;
+    this.chartInstance = null;
+    this.currentViewMeta = []; // per-point rich tooltip payload
+    this.currentSlicedLabels = [];
+    liveForecastCharts.add(this);
+  }
+
+  destroy() {
+    if (this.chartInstance) {
+      this.chartInstance.destroy();
+      this.chartInstance = null;
+    }
+    liveForecastCharts.delete(this);
+  }
+
+  emitState() {
+    if (typeof this.onStateChange === 'function') {
+      this.onStateChange({
+        item: this.selectedItem,
+        period: this.activePeriod,
+        horizon: this.activeHorizon,
+        mode: this.activeMode,
+      });
+    }
+  }
+
+  setData(historyData, fallbackItem = null) {
+    if (this.chartInstance) {
+      this.chartInstance.destroy();
+      this.chartInstance = null;
+    }
+    this.historyData = historyData;
+
+    const codes = this.getAvailableItemCodes();
+    if (!this.selectedItem || !codes.includes(this.selectedItem)) {
+      this.selectedItem =
+        fallbackItem && codes.includes(fallbackItem) ? fallbackItem : codes[0] || null;
+    }
+    this.renderShell();
+    this.updateChart();
+  }
+
+  selectItem(code) {
+    const codes = this.getAvailableItemCodes();
+    if (!code || !codes.includes(code) || code === this.selectedItem) return;
+    this.selectedItem = code;
+    this.emitState();
+    this.syncTitleAndChips();
+    this.updateChart();
+  }
+
+  getAvailableItemCodes() {
+    const itemsMap = (this.historyData && this.historyData.items) || {};
+    const prodLines = store.meta && store.meta.production_lines;
+    const orderedRef = prodLines ? Object.values(prodLines).flat() : CANONICAL_LINE_ORDER;
+    const orderIdx = new Map(orderedRef.map((c, idx) => [c, idx]));
+
+    return Object.keys(itemsMap).sort((a, b) => {
+      const idxA = orderIdx.has(a) ? orderIdx.get(a) : 999;
+      const idxB = orderIdx.has(b) ? orderIdx.get(b) : 999;
+      return idxA - idxB;
+    });
+  }
+
+  getTierBadge(tier) {
+    switch (Number(tier)) {
+      case 2:
+        return { arrows: '↑↑', text: 'Strong Bull', cls: 'text-buy' };
+      case 1:
+        return { arrows: '↑', text: 'Bullish', cls: 'text-buy' };
+      case -1:
+        return { arrows: '↓', text: 'Bearish', cls: 'text-sell' };
+      case -2:
+        return { arrows: '↓↓', text: 'Strong Bear', cls: 'text-sell' };
+      default:
+        return { arrows: '•', text: 'Neutral', cls: 'text-muted' };
+    }
+  }
+
+  formatSigned(val, decimals = 2, suffix = '') {
+    if (val === null || val === undefined || !Number.isFinite(Number(val))) return '—';
+    const n = Number(val);
+    return `${n >= 0 ? '+' : ''}${n.toFixed(decimals)}${suffix}`;
+  }
+
+  formatLogSpan(labels) {
+    if (!labels || labels.length < 2) return 'Live Log';
+    const hrs = (labels[labels.length - 1] - labels[0]) / 3600;
+    if (hrs < 48) return `Live Log • ${hrs.toFixed(1)}h`;
+    return `Live Log • ${(hrs / 24).toFixed(1)}d`;
+  }
+
+  /**
+   * Binary search for nearest timestamp in sorted `labels` within `maxTolSec`.
+   */
+  findNearestByTime(labels, targetTs, maxTolSec = 2400) {
+    const n = labels.length;
+    if (!n) return -1;
+    let lo = 0;
+    let hi = n - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (labels[mid] < targetTs) lo = mid + 1;
+      else hi = mid;
+    }
+    let bestIdx = -1;
+    let bestErr = Infinity;
+    for (const cand of [lo - 1, lo]) {
+      if (cand >= 0 && cand < n) {
+        const err = Math.abs(labels[cand] - targetTs);
+        if (err <= maxTolSec && err < bestErr) {
+          bestErr = err;
+          bestIdx = cand;
+        }
+      }
+    }
+    return bestIdx;
+  }
+
+  getLatestScoreAndTier(code) {
+    const it = this.historyData?.items?.[code];
+    if (!it) return { score: null, tier: 0 };
+    const sArr = this.activeHorizon === '6h' ? it.s6 : it.s24;
+    const tArr = this.activeHorizon === '6h' ? it.t6 : it.t24;
+    if (!Array.isArray(sArr)) return { score: null, tier: 0 };
+    for (let i = sArr.length - 1; i >= 0; i--) {
+      if (sArr[i] !== null && sArr[i] !== undefined) {
+        return { score: Number(sArr[i]), tier: Number(tArr?.[i] ?? 0) };
+      }
+    }
+    return { score: null, tier: 0 };
+  }
+
+  getThresholdsForItem(code) {
+    const calGroup = this.historyData?.cal_groups?.[code] || 'craft';
+    const hKey = this.activeHorizon === '6h' ? 'h6' : 'h24';
+    const th = this.historyData?.thresholds?.[calGroup]?.[hKey];
+    if (Array.isArray(th) && th.length === 4) {
+      return { q07: Number(th[0]), q18: Number(th[1]), q82: Number(th[2]), q93: Number(th[3]) };
+    }
+    return null;
+  }
+
+  renderShell() {
+    if (!this.mountEl) return;
+
+    const labels = this.historyData?.labels || [];
+    const codes = this.getAvailableItemCodes();
+
+    if (!this.historyData || !labels.length || !codes.length) {
+      this.mountEl.innerHTML = `
+        <div class="chart-panel" style="padding:20px;text-align:center">
+          <div style="font-size:0.88rem;font-weight:600;color:var(--text-primary);margin-bottom:4px">
+            Live Forecast History
+          </div>
+          <div class="text-muted" style="font-size:0.78rem">
+            Live history chart will appear automatically once the next 15-minute data update publishes <code>analytics_history.json</code>.
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    const periodBtns = this.periods
+      .map(
+        (p) => `
+        <button type="button" class="filter-pill ${p.key === this.activePeriod ? 'active' : ''}" data-fhc-period="${p.key}">
+          ${escapeHtml(p.label)}
+        </button>`
+      )
+      .join('');
+
+    const horizonBtns = [
+      { key: '24h', label: '24h' },
+      { key: '6h', label: '6h' },
+    ]
+      .map(
+        (h) => `
+        <button type="button" class="filter-pill ${h.key === this.activeHorizon ? 'active' : ''}" data-fhc-horizon="${h.key}">
+          ${escapeHtml(h.label)}
+        </button>`
+      )
+      .join('');
+
+    const modeBtns = [
+      { key: 'price', label: 'Price & Signals' },
+      { key: 'compare', label: 'Forecast vs Actual %' },
+    ]
+      .map(
+        (m) => `
+        <button type="button" class="filter-pill ${m.key === this.activeMode ? 'active' : ''}" data-fhc-mode="${m.key}">
+          ${escapeHtml(m.label)}
+        </button>`
+      )
+      .join('');
+
+    const chipsHtml = codes
+      .map((code) => {
+        const meta = store.getItemMeta(code);
+        const isSelected = code === this.selectedItem;
+        const { score, tier } = this.getLatestScoreAndTier(code);
+        const valCls = tier >= 1 ? 'text-buy' : tier <= -1 ? 'text-sell' : 'text-muted';
+        return `
+          <button
+            type="button"
+            class="chart-item-chip ${isSelected ? 'is-selected' : 'is-radio-dim'}"
+            data-fhc-item="${escapeHtml(code)}"
+            style="--chip-color: ${escapeHtml(meta.color)}"
+            title="Inspect live forecast history for ${escapeHtml(meta.name)}"
+          >
+            <span class="chart-chip-bar" style="background:${escapeHtml(meta.color)}"></span>
+            <img src="assets/${escapeHtml(code)}.webp" alt="" class="chart-chip-icon" loading="lazy" />
+            <span class="chart-chip-name">${renderItemName(meta)}</span>
+            <span class="chart-chip-val mono ${valCls}" data-fhc-chip-val="${escapeHtml(code)}">
+              ${score !== null ? this.formatSigned(score, 2) : '—'}
+            </span>
+          </button>
+        `;
+      })
+      .join('');
+
+    this.mountEl.innerHTML = `
+      <div class="chart-panel">
+        <div class="chart-header">
+          <div class="chart-title-group">
+            <div class="chart-title fhc-title" data-role="fhc-title"></div>
+            <span class="chart-scrub-badge mono" data-role="scrub-time">${escapeHtml(this.formatLogSpan(labels))}</span>
+          </div>
+          <div class="chart-controls">
+            <div class="filter-pills" data-role="periods">${periodBtns}</div>
+            <div class="filter-pills" data-role="horizons">${horizonBtns}</div>
+            <div class="filter-pills" data-role="modes">${modeBtns}</div>
+          </div>
+        </div>
+
+        <div class="fhc-legend-bar" data-role="legend-bar"></div>
+
+        <div class="chart-canvas-container" data-role="canvas-wrap">
+          <canvas data-role="canvas"></canvas>
+          <div class="fhc-empty-overlay" data-role="empty-overlay" hidden></div>
+          <div class="chart-html-tooltip" data-role="html-tooltip" hidden></div>
+        </div>
+
+        <div class="chart-chips-grid" data-role="chips-grid">
+          ${chipsHtml}
+        </div>
+      </div>
+    `;
+
+    this.syncTitleAndChips();
+    this.bindEvents();
+  }
+
+  syncTitleAndChips() {
+    const titleEl = this.mountEl.querySelector('[data-role="fhc-title"]');
+    if (titleEl && this.selectedItem) {
+      const meta = store.getItemMeta(this.selectedItem);
+      titleEl.innerHTML = `
+        <img src="assets/${escapeHtml(this.selectedItem)}.webp" alt="" class="fhc-title-icon" />
+        <span>Forecast History — ${escapeHtml(meta.name)}</span>
+      `;
+    }
+
+    this.mountEl.querySelectorAll('[data-fhc-item]').forEach((el) => {
+      const code = el.dataset.fhcItem;
+      const isSelected = code === this.selectedItem;
+      el.classList.toggle('is-selected', isSelected);
+      el.classList.toggle('is-radio-dim', !isSelected);
+
+      const valEl = el.querySelector(`[data-fhc-chip-val="${CSS.escape(code)}"]`);
+      if (valEl) {
+        const { score, tier } = this.getLatestScoreAndTier(code);
+        valEl.textContent = score !== null ? this.formatSigned(score, 2) : '—';
+        valEl.classList.remove('text-buy', 'text-sell', 'text-muted');
+        valEl.classList.add(tier >= 1 ? 'text-buy' : tier <= -1 ? 'text-sell' : 'text-muted');
+      }
+    });
+  }
+
+  updateLegend() {
+    const legendEl = this.mountEl.querySelector('[data-role="legend-bar"]');
+    if (!legendEl) return;
+    const hLabel = this.activeHorizon;
+
+    if (this.activeMode === 'price') {
+      legendEl.innerHTML = `
+        <span class="fhc-legend-item"><span class="fhc-swatch line-price"></span>Mid Price (₿)</span>
+        <span class="fhc-legend-item"><span class="fhc-swatch line-score"></span>${hLabel} Score</span>
+        <span class="fhc-legend-item"><span class="fhc-swatch zone-bull"></span>↑↑ Strong Bull</span>
+        <span class="fhc-legend-item"><span class="fhc-swatch zone-bear"></span>↓↓ Strong Bear</span>
+      `;
+    } else {
+      legendEl.innerHTML = `
+        <span class="fhc-legend-item"><span class="fhc-swatch line-move"></span>Actual ${hLabel} Price Move (%)</span>
+        <span class="fhc-legend-item"><span class="fhc-swatch line-forecast"></span>Forecast Score (${hLabel} ago)</span>
+        <span class="fhc-legend-note text-muted">Both axes aligned at 0 — same side of 0 = forecast matched direction</span>
+      `;
+    }
+  }
+
+  bindEvents() {
+    this.mountEl.querySelectorAll('[data-fhc-period]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.activePeriod = btn.dataset.fhcPeriod;
+        this.mountEl
+          .querySelectorAll('[data-fhc-period]')
+          .forEach((b) => b.classList.toggle('active', b === btn));
+        this.emitState();
+        this.updateChart();
+      });
+    });
+
+    this.mountEl.querySelectorAll('[data-fhc-horizon]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.activeHorizon = btn.dataset.fhcHorizon;
+        this.mountEl
+          .querySelectorAll('[data-fhc-horizon]')
+          .forEach((b) => b.classList.toggle('active', b === btn));
+        this.emitState();
+        this.syncTitleAndChips();
+        this.updateChart();
+      });
+    });
+
+    this.mountEl.querySelectorAll('[data-fhc-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.activeMode = btn.dataset.fhcMode;
+        this.mountEl
+          .querySelectorAll('[data-fhc-mode]')
+          .forEach((b) => b.classList.toggle('active', b === btn));
+        this.emitState();
+        this.updateChart();
+      });
+    });
+
+    this.mountEl.querySelectorAll('[data-fhc-item]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.selectItem(btn.dataset.fhcItem);
+      });
+    });
+
+    const canvasWrap = this.mountEl.querySelector('[data-role="canvas-wrap"]');
+    if (canvasWrap) {
+      canvasWrap.addEventListener('mouseleave', () => {
+        this.hideExternalTooltip();
+        this.resetScrubBadge();
+      });
+    }
+  }
+
+  resetScrubBadge() {
+    const scrubEl = this.mountEl.querySelector('[data-role="scrub-time"]');
+    if (scrubEl) {
+      scrubEl.textContent = this.formatLogSpan(this.historyData?.labels || []);
+      scrubEl.classList.remove('is-scrubbing');
+    }
+  }
+
+  hideExternalTooltip() {
+    const tt = this.mountEl.querySelector('[data-role="html-tooltip"]');
+    if (tt) tt.hidden = true;
+  }
+
+  renderExternalTooltip(context) {
+    const { chart, tooltip } = context;
+    const tooltipEl = this.mountEl.querySelector('[data-role="html-tooltip"]');
+    const scrubEl = this.mountEl.querySelector('[data-role="scrub-time"]');
+    if (!tooltipEl) return;
+
+    if (tooltip.opacity === 0 || !tooltip.dataPoints || !tooltip.dataPoints.length) {
+      tooltipEl.hidden = true;
+      this.resetScrubBadge();
+      return;
+    }
+
+    const idx = tooltip.dataPoints[0].dataIndex;
+    const info = this.currentViewMeta[idx];
+    if (!info) {
+      tooltipEl.hidden = true;
+      return;
+    }
+
+    if (scrubEl) {
+      scrubEl.textContent = `📍 ${this.currentSlicedLabels[idx] || ''}`;
+      scrubEl.classList.add('is-scrubbing');
+    }
+
+    const hLabel = this.activeHorizon;
+    const meta = store.getItemMeta(this.selectedItem);
+    let rowsHtml = '';
+
+    if (this.activeMode === 'price') {
+      const tb = this.getTierBadge(info.tier);
+      const scoreStr = info.score !== null ? ` (${this.formatSigned(info.score, 2)})` : '';
+      let outcomeHtml = `<span class="text-muted">Pending…</span>`;
+
+      if (info.fwdMovePct !== null) {
+        const mv = info.fwdMovePct;
+        const mvCls = mv > 0.001 ? 'text-buy' : mv < -0.001 ? 'text-sell' : 'text-muted';
+        let verdict = '';
+        if (info.tier > 0) {
+          verdict = mv > 0.001 ? ' <span class="text-buy">✓</span>' : mv < -0.001 ? ' <span class="text-sell">✗</span>' : '';
+        } else if (info.tier < 0) {
+          verdict = mv < -0.001 ? ' <span class="text-buy">✓</span>' : mv > 0.001 ? ' <span class="text-sell">✗</span>' : '';
+        }
+        outcomeHtml = `<span class="${mvCls}">${this.formatSigned(mv, 2, '%')}</span> <span class="text-muted">(${formatPrice(info.fwdMid)} ₿)</span>${verdict}`;
+      } else if (info.soFarPct !== null && info.soFarHrs >= 0.2) {
+        const mv = info.soFarPct;
+        const mvCls = mv > 0.001 ? 'text-buy' : mv < -0.001 ? 'text-sell' : 'text-muted';
+        outcomeHtml = `<span class="${mvCls}">${this.formatSigned(mv, 2, '%')}</span> <span class="text-muted">(+${info.soFarHrs.toFixed(1)}h so far)</span>`;
+      }
+
+      rowsHtml = `
+        <div class="chart-tt-item">
+          <span class="chart-tt-name">Mid Price</span>
+          <span class="chart-tt-val mono">${info.mid !== null ? `${formatPrice(info.mid)} ₿` : '—'}</span>
+        </div>
+        <div class="chart-tt-item">
+          <span class="chart-tt-name">${hLabel} Forecast</span>
+          <span class="chart-tt-val mono ${tb.cls}">${tb.arrows} ${tb.text}${scoreStr}</span>
+        </div>
+        <div class="chart-tt-item chart-tt-outcome">
+          <span class="chart-tt-name">Outcome +${hLabel}</span>
+          <span class="chart-tt-val mono">${outcomeHtml}</span>
+        </div>
+      `;
+    } else {
+      const tb = this.getTierBadge(info.pastTier);
+      const mv = info.actualMovePct;
+      const mvCls = mv !== null && mv > 0.001 ? 'text-buy' : mv !== null && mv < -0.001 ? 'text-sell' : 'text-muted';
+      let matchHtml = '';
+      if (mv !== null && info.pastTier !== 0) {
+        const matched =
+          (info.pastTier > 0 && mv > 0.001) || (info.pastTier < 0 && mv < -0.001);
+        const opposite =
+          (info.pastTier > 0 && mv < -0.001) || (info.pastTier < 0 && mv > 0.001);
+        if (matched) matchHtml = ' <span class="text-buy">✓ Match</span>';
+        else if (opposite) matchHtml = ' <span class="text-sell">✗ Miss</span>';
+        else matchHtml = ' <span class="text-muted">• Flat</span>';
+      }
+
+      rowsHtml = `
+        <div class="chart-tt-item">
+          <span class="chart-tt-name">Forecast (${hLabel} ago)</span>
+          <span class="chart-tt-val mono ${tb.cls}">${tb.arrows} ${this.formatSigned(info.pastScore, 2)}</span>
+        </div>
+        <div class="chart-tt-item">
+          <span class="chart-tt-name">Actual ${hLabel} Move</span>
+          <span class="chart-tt-val mono ${mvCls}">${this.formatSigned(mv, 2, '%')}${matchHtml}</span>
+        </div>
+        <div class="chart-tt-item chart-tt-outcome">
+          <span class="chart-tt-name">Price Path</span>
+          <span class="chart-tt-val mono text-muted">${formatPrice(info.pastMid)} → ${formatPrice(info.mid)} ₿</span>
+        </div>
+      `;
+    }
+
+    tooltipEl.innerHTML = `
+      <div class="chart-tt-header mono">${escapeHtml(meta.name)} • ${escapeHtml(this.currentSlicedLabels[idx] || '')}</div>
+      <div class="chart-tt-grid one-col">${rowsHtml}</div>
+    `;
+    tooltipEl.hidden = false;
+
+    const isMobile = window.innerWidth <= 768;
+    const canvasWidth = chart.width || 600;
+    const caretX = tooltip.caretX || 0;
+    if (isMobile) {
+      tooltipEl.style.left = '8px';
+      tooltipEl.style.right = 'auto';
+      tooltipEl.style.top = '8px';
+    } else if (caretX > canvasWidth * 0.52) {
+      tooltipEl.style.left = '14px';
+      tooltipEl.style.right = 'auto';
+      tooltipEl.style.top = '10px';
+    } else {
+      tooltipEl.style.left = 'auto';
+      tooltipEl.style.right = '14px';
+      tooltipEl.style.top = '10px';
+    }
+  }
+
+  updateChart() {
+    if (!this.historyData || !this.selectedItem || !window.Chart) return;
+    const rawLabels = this.historyData.labels || [];
+    const itemObj = this.historyData.items?.[this.selectedItem];
+    if (!rawLabels.length || !itemObj) return;
+
+    this.updateLegend();
+
+    const canvas = this.mountEl.querySelector('[data-role="canvas"]');
+    const emptyOverlay = this.mountEl.querySelector('[data-role="empty-overlay"]');
+    if (!canvas) return;
+
+    const pObj = this.periods.find((p) => p.key === this.activePeriod) || this.periods[2];
+    const latestTs = rawLabels[rawLabels.length - 1];
+    const cutoffTs = pObj.hours > 0 ? latestTs - pObj.hours * 3600 : 0;
+
+    let startIdx = 0;
+    if (cutoffTs > 0) {
+      const found = rawLabels.findIndex((ts) => ts >= cutoffTs);
+      startIdx = found >= 0 ? found : 0;
+    }
+
+    const horizonSec = this.activeHorizon === '6h' ? 6 * 3600 : 24 * 3600;
+    const midArr = itemObj.mid || [];
+    const scoreArr = this.activeHorizon === '6h' ? itemObj.s6 || [] : itemObj.s24 || [];
+    const tierArr = this.activeHorizon === '6h' ? itemObj.t6 || [] : itemObj.t24 || [];
+    const th = this.getThresholdsForItem(this.selectedItem);
+
+    const fmtLabel = (ts) => {
+      const d = new Date(ts * 1000);
+      const timeStr = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+      const spanHrs = (rawLabels[rawLabels.length - 1] - rawLabels[startIdx]) / 3600;
+      if (spanHrs <= 26) return timeStr;
+      const dateStr = d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+      return `${dateStr}, ${timeStr}`;
+    };
+
+    const fmtTick = (ts) => {
+      if (!ts) return '';
+      const d = new Date(ts * 1000);
+      const spanHrs = (rawLabels[rawLabels.length - 1] - rawLabels[startIdx]) / 3600;
+      if (spanHrs <= 26) {
+        return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+      }
+      return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+    };
+
+    const isMobile = typeof window !== 'undefined' && window.innerWidth <= 768;
+
+    // Destroy old chart instance before switching modes/axes cleanly
+    if (this.chartInstance) {
+      this.chartInstance.destroy();
+      this.chartInstance = null;
+    }
+
+    const crosshairPlugin = {
+      id: 'fhcCrosshair',
+      afterDraw: (chart) => {
+        if (chart.tooltip?._active && chart.tooltip._active.length) {
+          const x = chart.tooltip._active[0].element.x;
+          const { top, bottom } = chart.chartArea;
+          const ctx = chart.ctx;
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(x, top);
+          ctx.lineTo(x, bottom);
+          ctx.lineWidth = 1;
+          ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+          ctx.setLineDash([4, 4]);
+          ctx.stroke();
+          ctx.restore();
+        }
+      },
+    };
+
+    if (this.activeMode === 'price') {
+      if (emptyOverlay) emptyOverlay.hidden = true;
+      canvas.style.visibility = 'visible';
+
+      const slicedTs = rawLabels.slice(startIdx);
+      const slicedLabels = slicedTs.map(fmtLabel);
+      const priceVals = [];
+      const scoreVals = [];
+      const tiersSlice = [];
+      const viewMeta = [];
+
+      const latestMid = midArr[rawLabels.length - 1];
+
+      for (let i = startIdx; i < rawLabels.length; i++) {
+        const ts = rawLabels[i];
+        const m = midArr[i] !== null && midArr[i] !== undefined ? Number(midArr[i]) : null;
+        const s = scoreArr[i] !== null && scoreArr[i] !== undefined ? Number(scoreArr[i]) : null;
+        const t = tierArr[i] !== null && tierArr[i] !== undefined ? Number(tierArr[i]) : 0;
+
+        priceVals.push(m);
+        scoreVals.push(s);
+        tiersSlice.push(t);
+
+        let fwdMovePct = null;
+        let fwdMid = null;
+        let soFarPct = null;
+        let soFarHrs = 0;
+
+        if (m !== null && m > 0) {
+          const fwdIdx = this.findNearestByTime(rawLabels, ts + horizonSec, 2400);
+          if (fwdIdx > i && midArr[fwdIdx] !== null && midArr[fwdIdx] !== undefined) {
+            fwdMid = Number(midArr[fwdIdx]);
+            fwdMovePct = ((fwdMid - m) / m) * 100;
+          } else if (i < rawLabels.length - 1 && latestMid !== null && latestMid !== undefined) {
+            soFarHrs = (latestTs - ts) / 3600;
+            soFarPct = ((Number(latestMid) - m) / m) * 100;
+          }
+        }
+
+        viewMeta.push({
+          mid: m,
+          score: s,
+          tier: t,
+          fwdMovePct,
+          fwdMid,
+          soFarPct,
+          soFarHrs,
+        });
+      }
+
+      this.currentSlicedLabels = slicedLabels;
+      this.currentViewMeta = viewMeta;
+
+      const validScores = scoreVals.filter((v) => v !== null);
+      const maxAbsScore = Math.max(
+        1.6,
+        th ? Math.max(Math.abs(th.q07), Math.abs(th.q93)) * 1.25 : 1.6,
+        ...validScores.map((v) => Math.abs(v) * 1.15)
+      );
+
+      const signalZonesPlugin = {
+        id: 'fhcSignalZones',
+        beforeDatasetsDraw: (chart) => {
+          const { ctx, chartArea, scales } = chart;
+          const xScale = scales.x;
+          const yScore = scales.yScore;
+          if (!chartArea || !xScale || !yScore) return;
+
+          ctx.save();
+          // Vertical shaded bands for Strong ↑↑ / ↓↓
+          const nPts = tiersSlice.length;
+          for (let k = 0; k < nPts; k++) {
+            const tr = tiersSlice[k];
+            if (tr !== 2 && tr !== -2) continue;
+            const xC = xScale.getPixelForValue(k);
+            const xPrev = k > 0 ? xScale.getPixelForValue(k - 1) : xC - 8;
+            const xNext = k < nPts - 1 ? xScale.getPixelForValue(k + 1) : xC + 8;
+            const xL = Math.max(chartArea.left, (xPrev + xC) / 2);
+            const xR = Math.min(chartArea.right, (xC + xNext) / 2);
+            ctx.fillStyle =
+              tr === 2 ? 'rgba(16, 185, 129, 0.14)' : 'rgba(244, 63, 94, 0.14)';
+            ctx.fillRect(xL, chartArea.top, Math.max(2, xR - xL), chartArea.bottom - chartArea.top);
+          }
+
+          // Subtle horizontal reference lines on yScore (0, q93, q07)
+          const drawRef = (val, color, dash) => {
+            const y = yScore.getPixelForValue(val);
+            if (y < chartArea.top || y > chartArea.bottom) return;
+            ctx.beginPath();
+            ctx.moveTo(chartArea.left, y);
+            ctx.lineTo(chartArea.right, y);
+            ctx.lineWidth = 1;
+            ctx.strokeStyle = color;
+            ctx.setLineDash(dash);
+            ctx.stroke();
+          };
+          drawRef(0, 'rgba(148, 163, 184, 0.18)', [3, 3]);
+          if (th) {
+            drawRef(th.q93, 'rgba(16, 185, 129, 0.25)', [4, 4]);
+            drawRef(th.q07, 'rgba(244, 63, 94, 0.25)', [4, 4]);
+          }
+          ctx.restore();
+        },
+      };
+
+      const pointRadii = tiersSlice.map((t) => (Math.abs(t) === 2 && slicedTs.length <= 180 ? 3 : 0));
+      const pointColors = tiersSlice.map((t) =>
+        t === 2 ? '#10b981' : t === -2 ? '#f43f5e' : '#f8fafc'
+      );
+
+      this.chartInstance = new window.Chart(canvas.getContext('2d'), {
+        type: 'line',
+        data: {
+          labels: slicedLabels,
+          datasets: [
+            {
+              label: 'Mid Price',
+              yAxisID: 'yPrice',
+              data: priceVals,
+              borderColor: '#f8fafc',
+              backgroundColor: '#f8fafc',
+              borderWidth: 2.1,
+              pointRadius: pointRadii,
+              pointBackgroundColor: pointColors,
+              pointBorderColor: pointColors,
+              pointHoverRadius: 4.5,
+              tension: 0.2,
+              spanGaps: true,
+              order: 1,
+            },
+            {
+              label: `${this.activeHorizon} Score`,
+              yAxisID: 'yScore',
+              data: scoreVals,
+              borderColor: 'rgba(129, 140, 248, 0.78)',
+              backgroundColor: 'rgba(129, 140, 248, 0.15)',
+              borderWidth: 1.5,
+              borderDash: [4, 3],
+              pointRadius: 0,
+              pointHoverRadius: 3.5,
+              tension: 0.25,
+              spanGaps: true,
+              order: 2,
+            },
+          ],
+        },
+        plugins: [signalZonesPlugin, crosshairPlugin],
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: 'index', intersect: false },
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              enabled: false,
+              external: (ctx) => this.renderExternalTooltip(ctx),
+            },
+          },
+          scales: {
+            x: {
+              grid: { color: 'rgba(255, 255, 255, 0.04)' },
+              ticks: {
+                color: '#64748b',
+                maxRotation: 0,
+                minRotation: 0,
+                autoSkip: true,
+                maxTicksLimit: isMobile ? 4 : 7,
+                font: { family: 'JetBrains Mono', size: 10 },
+                callback: (val) => fmtTick(slicedTs[val]),
+              },
+            },
+            yPrice: {
+              type: 'linear',
+              position: 'left',
+              grid: { color: 'rgba(255, 255, 255, 0.05)' },
+              ticks: {
+                color: '#e2e8f0',
+                font: { family: 'JetBrains Mono', size: 10.5 },
+                callback: (v) => `${formatPrice(v)} ₿`,
+              },
+            },
+            yScore: {
+              type: 'linear',
+              position: 'right',
+              min: -maxAbsScore,
+              max: maxAbsScore,
+              grid: { drawOnChartArea: false },
+              ticks: {
+                color: '#818cf8',
+                font: { family: 'JetBrains Mono', size: 10 },
+                maxTicksLimit: 5,
+                callback: (v) => `${Number(v) >= 0 ? '+' : ''}${Number(v).toFixed(1)}`,
+              },
+            },
+          },
+        },
+      });
+    } else {
+      // Mode 2: Forecast (H ago) vs Actual H-hour Price Move (%)
+      const slicedTs = [];
+      const slicedLabels = [];
+      const moveVals = [];
+      const pastScoreVals = [];
+      const viewMeta = [];
+
+      for (let i = startIdx; i < rawLabels.length; i++) {
+        const ts = rawLabels[i];
+        const pastIdx = this.findNearestByTime(rawLabels, ts - horizonSec, 2400);
+        if (pastIdx < 0 || pastIdx >= i) continue;
+
+        const mNow = midArr[i] !== null && midArr[i] !== undefined ? Number(midArr[i]) : null;
+        const mPast =
+          midArr[pastIdx] !== null && midArr[pastIdx] !== undefined ? Number(midArr[pastIdx]) : null;
+        const sPast =
+          scoreArr[pastIdx] !== null && scoreArr[pastIdx] !== undefined
+            ? Number(scoreArr[pastIdx])
+            : null;
+        const tPast =
+          tierArr[pastIdx] !== null && tierArr[pastIdx] !== undefined ? Number(tierArr[pastIdx]) : 0;
+
+        if (mNow === null || mPast === null || mPast <= 0 || sPast === null) continue;
+        const actualMovePct = ((mNow - mPast) / mPast) * 100;
+
+        slicedTs.push(ts);
+        slicedLabels.push(fmtLabel(ts));
+        moveVals.push(Number(actualMovePct.toFixed(3)));
+        pastScoreVals.push(sPast);
+        viewMeta.push({
+          mid: mNow,
+          pastMid: mPast,
+          actualMovePct,
+          pastScore: sPast,
+          pastTier: tPast,
+        });
+      }
+
+      this.currentSlicedLabels = slicedLabels;
+      this.currentViewMeta = viewMeta;
+
+      if (slicedTs.length < 2) {
+        canvas.style.visibility = 'hidden';
+        if (emptyOverlay) {
+          const spanHrs =
+            rawLabels.length >= 2
+              ? (rawLabels[rawLabels.length - 1] - rawLabels[0]) / 3600
+              : 0;
+          const needHrs = this.activeHorizon === '6h' ? 6 : 24;
+          const altHint =
+            this.activeHorizon === '24h'
+              ? 'Switch to <strong>Price &amp; Signals</strong> or <strong>6h</strong> in the meantime.'
+              : 'Switch to <strong>Price &amp; Signals</strong> to inspect live signals right now.';
+          emptyOverlay.innerHTML = `
+            <div class="fhc-empty-title">Collecting live ${this.activeHorizon} verification history</div>
+            <div class="fhc-empty-sub mono">${spanHrs.toFixed(1)}h / ${needHrs}h recorded so far</div>
+            <div class="fhc-empty-hint">${altHint}</div>
+          `;
+          emptyOverlay.hidden = false;
+        }
+        return;
+      }
+
+      if (emptyOverlay) emptyOverlay.hidden = true;
+      canvas.style.visibility = 'visible';
+
+      const maxAbsMove = Math.max(1.0, ...moveVals.map((v) => Math.abs(v) * 1.2));
+      const maxAbsScore = Math.max(1.5, ...pastScoreVals.map((v) => Math.abs(v) * 1.2));
+
+      const zeroLinePlugin = {
+        id: 'fhcZeroLine',
+        beforeDatasetsDraw: (chart) => {
+          const { ctx, chartArea, scales } = chart;
+          const yMove = scales.yMove;
+          if (!chartArea || !yMove) return;
+          const y0 = yMove.getPixelForValue(0);
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(chartArea.left, y0);
+          ctx.lineTo(chartArea.right, y0);
+          ctx.lineWidth = 1.2;
+          ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+          ctx.stroke();
+          ctx.restore();
+        },
+      };
+
+      this.chartInstance = new window.Chart(canvas.getContext('2d'), {
+        type: 'line',
+        data: {
+          labels: slicedLabels,
+          datasets: [
+            {
+              label: `Actual ${this.activeHorizon} Move (%)`,
+              yAxisID: 'yMove',
+              data: moveVals,
+              borderColor: '#10b981',
+              borderWidth: 2,
+              segment: {
+                borderColor: (ctx) =>
+                  ctx.p1.parsed.y >= 0 ? '#10b981' : '#f43f5e',
+              },
+              fill: {
+                target: 'origin',
+                above: 'rgba(16, 185, 129, 0.14)',
+                below: 'rgba(244, 63, 94, 0.14)',
+              },
+              pointRadius: 0,
+              pointHoverRadius: 4,
+              tension: 0.2,
+              order: 2,
+            },
+            {
+              label: `Forecast (${this.activeHorizon} ago)`,
+              yAxisID: 'yScore',
+              data: pastScoreVals,
+              borderColor: '#fbbf24',
+              backgroundColor: '#fbbf24',
+              borderWidth: 2,
+              pointRadius: 0,
+              pointHoverRadius: 4,
+              tension: 0.25,
+              order: 1,
+            },
+          ],
+        },
+        plugins: [zeroLinePlugin, crosshairPlugin],
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: 'index', intersect: false },
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              enabled: false,
+              external: (ctx) => this.renderExternalTooltip(ctx),
+            },
+          },
+          scales: {
+            x: {
+              grid: { color: 'rgba(255, 255, 255, 0.04)' },
+              ticks: {
+                color: '#64748b',
+                maxRotation: 0,
+                minRotation: 0,
+                autoSkip: true,
+                maxTicksLimit: isMobile ? 4 : 7,
+                font: { family: 'JetBrains Mono', size: 10 },
+                callback: (val) => fmtTick(slicedTs[val]),
+              },
+            },
+            yMove: {
+              type: 'linear',
+              position: 'left',
+              min: -maxAbsMove,
+              max: maxAbsMove,
+              grid: { color: 'rgba(255, 255, 255, 0.05)' },
+              ticks: {
+                color: '#cbd5e1',
+                font: { family: 'JetBrains Mono', size: 10.5 },
+                maxTicksLimit: 5,
+                callback: (v) => `${Number(v) >= 0 ? '+' : ''}${Number(v).toFixed(1)}%`,
+              },
+            },
+            yScore: {
+              type: 'linear',
+              position: 'right',
+              min: -maxAbsScore,
+              max: maxAbsScore,
+              grid: { drawOnChartArea: false },
+              ticks: {
+                color: '#fbbf24',
+                font: { family: 'JetBrains Mono', size: 10 },
+                maxTicksLimit: 5,
+                callback: (v) => `${Number(v) >= 0 ? '+' : ''}${Number(v).toFixed(1)}`,
+              },
+            },
+          },
+        },
+      });
+    }
+  }
+}

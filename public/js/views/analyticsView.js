@@ -1,3 +1,4 @@
+import { ForecastHistoryChart } from '../components/forecastHistoryChart.js';
 import { store } from '../store.js';
 import {
   formatPrice,
@@ -17,27 +18,43 @@ export class AnalyticsView {
   constructor(mountEl) {
     this.mountEl = mountEl;
     this.data = null;
+    this.historyData = null;
     this.loadError = null;
     this.filter = 'all'; // 'all' | 'strong' | 'hot'
     this.sortField = 'abs_24h'; // 'abs_24h' | 'score_24h' | 'score_6h' | 'vol_spike_x'
     this.sortDesc = true;
     this.expandedItems = new Set();
+    this.historyChart = null;
+    this.chartState = {
+      item: null,
+      period: '7d',
+      horizon: '24h',
+      mode: 'price',
+    };
   }
 
   async init(forceRefresh = false) {
     await store.ensureMeta(forceRefresh);
     this.loadError = null;
-    try {
-      this.data = await store.fetchSlice('analytics.json', forceRefresh);
-    } catch (err) {
+    const [anRes, histRes] = await Promise.allSettled([
+      store.fetchSlice('analytics.json', forceRefresh),
+      store.fetchSlice('analytics_history.json', forceRefresh),
+    ]);
+
+    if (anRes.status === 'fulfilled') {
+      this.data = anRes.value;
+    } else {
       this.data = null;
-      this.loadError = err?.message || 'Analytics data unavailable';
+      this.loadError = anRes.reason?.message || 'Analytics data unavailable';
     }
+
+    this.historyData = histRes.status === 'fulfilled' ? histRes.value : null;
     this.render();
   }
 
   focusItem(code) {
     if (!code || !this.data?.items?.[code]) return;
+    this.chartState.item = code;
     if (this.filter !== 'all') {
       this.filter = 'all';
       this.expandedItems.add(code);
@@ -45,6 +62,7 @@ export class AnalyticsView {
     } else {
       this.expandedItems.add(code);
       this.renderTableRows();
+      if (this.historyChart) this.historyChart.selectItem(code);
     }
     const row = this.mountEl?.querySelector(`[data-an-row="${CSS.escape(code)}"]`);
     if (row) {
@@ -260,11 +278,37 @@ export class AnalyticsView {
           <tbody data-role="analytics-tbody"></tbody>
         </table>
       </div>
+
+      <!-- Live Forecast History Chart (Single-Item Dual-Mode from forecast_log) -->
+      <div id="analytics-history-chart-mount"></div>
       </div>
     `;
 
     this.renderTableRows();
     this.bindToolbarEvents();
+    this.mountHistoryChart();
+  }
+
+  mountHistoryChart() {
+    if (this.historyChart) {
+      this.historyChart.destroy();
+      this.historyChart = null;
+    }
+    const chartMount = this.mountEl.querySelector('#analytics-history-chart-mount');
+    if (!chartMount) return;
+
+    const topItem = this.getFilteredSortedItems()[0]?.code || this.getAllItemsList()[0]?.code || null;
+    this.historyChart = new ForecastHistoryChart({
+      mountEl: chartMount,
+      initialItem: this.chartState.item || topItem,
+      initialPeriod: this.chartState.period,
+      initialHorizon: this.chartState.horizon,
+      initialMode: this.chartState.mode,
+      onStateChange: (st) => {
+        this.chartState = { ...this.chartState, ...st };
+      },
+    });
+    this.historyChart.setData(this.historyData, topItem);
   }
 
   renderFilterPill(id, label, count) {
@@ -339,7 +383,10 @@ export class AnalyticsView {
         ? `<span class="hot-vol-pill" title="1h volume spike: ${spikeX.toFixed(1)}× normal hourly volume">🔥 ${spikeX.toFixed(1)}×</span>`
         : '';
 
-      const tip6h = `6h Timing (${this.formatSigned(f6.score, 2)}) • BP H=1%: ${it.bp_h1 !== null && it.bp_h1 !== undefined ? `${Number(it.bp_h1).toFixed(1)}%` : '—'} • Slope: ${this.formatSigned(it.bp_slope, 1, 'pp')} • 72h Z: ${this.formatSigned(it.bp_h1_z72, 2)} • 6h OFI: ${this.formatSigned(it.ofi_6h, 2)}`;
+      const bp6h = it.bp_h1_6h !== null && it.bp_h1_6h !== undefined ? it.bp_h1_6h : it.bp_h1;
+      const z726h =
+        it.bp_h1_z72_6h !== null && it.bp_h1_z72_6h !== undefined ? it.bp_h1_z72_6h : it.bp_h1_z72;
+      const tip6h = `6h Timing (${this.formatSigned(f6.score, 2)}) • BP H=1%: ${bp6h !== null && bp6h !== undefined ? `${Number(bp6h).toFixed(1)}%` : '—'} • Slope: ${this.formatSigned(it.bp_slope, 1, 'pp')} • 72h Z: ${this.formatSigned(z726h, 2)} • 6h OFI: ${this.formatSigned(it.ofi_6h, 2)}`;
       const tip24hParts = [
         `24h Forecast (${this.formatSigned(f24.score, 2)})`,
         `72h Z: ${this.formatSigned(it.bp_h1_z72, 2)}`,
@@ -397,6 +444,8 @@ export class AnalyticsView {
           this.expandedItems.delete(code);
         } else {
           this.expandedItems.add(code);
+          this.chartState.item = code;
+          if (this.historyChart) this.historyChart.selectItem(code);
         }
         this.renderTableRows();
       });
@@ -635,6 +684,7 @@ export class AnalyticsView {
       chip.addEventListener('click', () => {
         const code = chip.dataset.jumpItem;
         this.filter = 'all';
+        this.chartState.item = code;
         this.expandedItems.add(code);
         this.render();
         const row = this.mountEl.querySelector(`[data-an-row="${CSS.escape(code)}"]`);
