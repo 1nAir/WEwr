@@ -24,19 +24,28 @@ export const NAV_SECTIONS = [
   },
 ];
 
+export const GUIDE_TITLES = {
+  profitability: 'Profitability Guide',
+  orderbook: 'Order Book Guide',
+  trades: 'Trades Guide',
+  leaderboards: 'Leaderboards Guide',
+  analytics: 'Analytics & Forecast Guide',
+  companies: 'Companies Guide',
+};
+
 export const GUIDE_CONTENT = {
   profitability: `
     <div style="display:flex;flex-direction:column;gap:8px;font-size:0.83rem">
       <div><strong class="text-pp">Min ₿/PP (Fast Trade)</strong> — Net profit per 1 PP when buying raw materials from Top-3 Sell orders (Ask) and selling product into Top-3 Buy orders (Bid).</div>
       <div><strong class="text-buy">Max ₿/PP (Own Orders)</strong> — Net profit per 1 PP when buying raw materials via Top-3 Buy orders (Bid) and selling product via Top-3 Sell orders (Ask).</div>
-      <div><strong class="text-buy">24h Price Forecast (↑↑ / ↑ / • / ↓ / ↓↓)</strong> — Directional price pressure forecast combining 72h Buy Pressure Z-Score, 24h Order Flow Imbalance, 7-day mean reversion, 3-day company production change (ΔPP/hr), and relative margin. Click any row to inspect the factor breakdown, or open <strong>Market → Analytics</strong> for 6h timing, wall sizes, and volume anomalies.</div>
+      <div><strong class="text-btc">24h Price Forecast (↑↑ / ↑ / • / ↓ / ↓↓)</strong> — Directional price pressure forecast combining 72h Buy Pressure Z-Score, 24h Order Flow Imbalance, 7-day mean reversion, 3-day company production change (ΔPP/hr), and relative margin. Select any row to inspect the factor breakdown, or open <strong>Market → Analytics</strong> for 6h timing, wall sizes, and volume anomalies.</div>
     </div>
   `,
   orderbook: `
     <div style="display:flex;flex-direction:column;gap:8px;font-size:0.83rem">
       <div><strong class="text-buy">⚖️ Buy Pressure (%)</strong> — Distance-weighted Order Book Imbalance (<code>H = 1%</code> half-life from Best Bid / Best Ask). Orders near the spread carry the highest weight (<code>0% → 100%</code>, <code>1% → 50%</code>, <code>2% → 25%</code>), measuring near-term buying vs selling pressure.</div>
-      <div><strong class="text-buy">🟢 Buy Depth (Bids)</strong> — Active buy orders sorted by total ₿ locked on the market. Click any price row to simulate selling into buy orders down to that price.</div>
-      <div><strong class="text-sell">🔴 Sell Depth (Asks)</strong> — Active sell orders sorted by total PP listed on the market. Click any price row to simulate buying out the market up to that price.</div>
+      <div><strong class="text-buy">🟢 Buy Depth (Bids)</strong> — Active buy orders sorted by total ₿ locked on the market. Select any price row to simulate selling into buy orders down to that price.</div>
+      <div><strong class="text-sell">🔴 Sell Depth (Asks)</strong> — Active sell orders sorted by total PP listed on the market. Select any price row to simulate buying out the market up to that price.</div>
       <div class="text-muted" style="font-size:0.78rem">Extreme orders (≥2x Ask or ≤0.5x Bid) are grouped at the bottom of the ladder.</div>
     </div>
   `,

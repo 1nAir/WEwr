@@ -114,6 +114,8 @@ export class ForecastHistoryChart {
   selectItem(code) {
     const codes = this.getAvailableItemCodes();
     if (!code || !codes.includes(code) || code === this.selectedItem) return;
+    this.hideExternalTooltip();
+    this.resetScrubBadge();
     this.selectedItem = code;
     this.emitState();
     this.syncTitleAndChips();
@@ -150,8 +152,35 @@ export class ForecastHistoryChart {
 
   formatSigned(val, decimals = 2, suffix = '') {
     if (val === null || val === undefined || !Number.isFinite(Number(val))) return '—';
+    const raw = Number(val);
+    const eps = 0.5 * Math.pow(10, -decimals);
+    const n = Math.abs(raw) < eps ? 0 : raw;
+    return `${n > 0 ? '+' : ''}${n.toFixed(decimals)}${suffix}`;
+  }
+
+  formatAxisSigned(val, decimals = 1, suffix = '') {
     const n = Number(val);
-    return `${n >= 0 ? '+' : ''}${n.toFixed(decimals)}${suffix}`;
+    if (!Number.isFinite(n)) return '';
+    if (Math.abs(n) < 0.5 * Math.pow(10, -decimals)) {
+      return suffix === '%' ? '0%' : (0).toFixed(decimals);
+    }
+    return `${n > 0 ? '+' : ''}${n.toFixed(decimals)}${suffix}`;
+  }
+
+  snapSymScoreBound(rawMax) {
+    const m = Math.max(2.0, Number(rawMax) || 2.0);
+    if (m <= 2.0) return 2.0;
+    if (m <= 3.0) return 3.0;
+    return Math.ceil(m);
+  }
+
+  snapSymMoveBound(rawMax) {
+    const m = Math.max(1.0, Number(rawMax) || 1.0);
+    const steps = [1, 1.5, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50];
+    for (const s of steps) {
+      if (m <= s) return s;
+    }
+    return Math.ceil(m / 10) * 10;
   }
 
   formatMidDisplay(val) {
@@ -434,6 +463,22 @@ export class ForecastHistoryChart {
         this.resetScrubBadge();
       });
     }
+
+    const mobileReadout = this.mountEl.querySelector('[data-role="mobile-readout"]');
+    if (mobileReadout) {
+      mobileReadout.addEventListener('click', (e) => {
+        if (!e.target.closest('[data-action="close-readout"]')) return;
+        if (this.chartInstance) {
+          this.chartInstance.setActiveElements([]);
+          if (this.chartInstance.tooltip) {
+            this.chartInstance.tooltip.setActiveElements([], { x: 0, y: 0 });
+          }
+          this.chartInstance.update('none');
+        }
+        this.hideExternalTooltip();
+        this.resetScrubBadge();
+      });
+    }
   }
 
   resetScrubBadge() {
@@ -575,7 +620,10 @@ export class ForecastHistoryChart {
     // On mobile, dock readout cleanly above the canvas so nothing obstructs the chart or Y-axis
     if (isMobile && mobileEl) {
       tooltipEl.hidden = true;
-      mobileEl.innerHTML = mobileHtml;
+      mobileEl.innerHTML = `
+        <div class="fhc-mob-body">${mobileHtml}</div>
+        <button type="button" class="fhc-mob-close" data-action="close-readout" aria-label="Dismiss readout">✕</button>
+      `;
       mobileEl.hidden = false;
       if (legendEl) legendEl.hidden = true;
       return;
@@ -591,15 +639,16 @@ export class ForecastHistoryChart {
     tooltipEl.hidden = false;
 
     const canvasWidth = chart.width || 600;
+    const area = chart.chartArea || { left: 58, right: canvasWidth - 46, top: 8 };
+    const midX = (area.left + area.right) / 2;
     const caretX = tooltip.caretX || 0;
-    if (caretX > canvasWidth * 0.52) {
-      tooltipEl.style.left = '14px';
+    tooltipEl.style.top = `${Math.max(8, Math.round(area.top) + 6)}px`;
+    if (caretX > midX) {
+      tooltipEl.style.left = `${Math.round(area.left) + 10}px`;
       tooltipEl.style.right = 'auto';
-      tooltipEl.style.top = '10px';
     } else {
       tooltipEl.style.left = 'auto';
-      tooltipEl.style.right = '14px';
-      tooltipEl.style.top = '10px';
+      tooltipEl.style.right = `${Math.max(10, Math.round(canvasWidth - area.right) + 10)}px`;
     }
   }
 
@@ -609,6 +658,8 @@ export class ForecastHistoryChart {
     const itemObj = this.historyData.items?.[this.selectedItem];
     if (!rawLabels.length || !itemObj) return;
 
+    this.hideExternalTooltip();
+    this.resetScrubBadge();
     this.updateLegend();
 
     const canvas = this.mountEl.querySelector('[data-role="canvas"]');
@@ -732,11 +783,13 @@ export class ForecastHistoryChart {
       this.currentViewMeta = viewMeta;
 
       const validScores = scoreVals.filter((v) => v !== null);
-      const maxAbsScore = Math.max(
+      const rawMaxScore = Math.max(
         1.6,
-        th ? Math.max(Math.abs(th.q07), Math.abs(th.q93)) * 1.25 : 1.6,
-        ...validScores.map((v) => Math.abs(v) * 1.15)
+        th ? Math.max(Math.abs(th.q07), Math.abs(th.q93)) * 1.2 : 1.6,
+        ...validScores.map((v) => Math.abs(v) * 1.1)
       );
+      const maxAbsScore = this.snapSymScoreBound(rawMaxScore);
+      const scoreStep = maxAbsScore / 2;
 
       // Prevent tiny half-tick moves (e.g. Lead 0.1015-0.1025) from stretching 100% vertically
       // and pick adaptive decimals so adjacent Y-axis ticks are never duplicated.
@@ -910,8 +963,8 @@ export class ForecastHistoryChart {
               ticks: {
                 color: '#818cf8',
                 font: { family: 'JetBrains Mono', size: 10 },
-                maxTicksLimit: 5,
-                callback: (v) => `${Number(v) >= 0 ? '+' : ''}${Number(v).toFixed(1)}`,
+                stepSize: scoreStep,
+                callback: (v) => this.formatAxisSigned(v, 1),
               },
             },
           },
@@ -969,7 +1022,7 @@ export class ForecastHistoryChart {
           const needHrs = this.activeHorizon === '6h' ? 6 : 24;
           const altHint =
             this.activeHorizon === '24h'
-              ? 'Switch to <strong>Price &amp; Signals</strong> or <strong>6h</strong> in the meantime.'
+              ? 'Switch to <strong>Price &amp; Signals</strong> or <strong>6h Sig</strong> in the meantime.'
               : 'Switch to <strong>Price &amp; Signals</strong> to inspect live signals right now.';
           emptyOverlay.innerHTML = `
             <div class="fhc-empty-title">Collecting live ${this.activeHorizon} verification history</div>
@@ -984,12 +1037,16 @@ export class ForecastHistoryChart {
       if (emptyOverlay) emptyOverlay.hidden = true;
       canvas.style.visibility = 'visible';
 
-      const maxAbsMove = Math.max(1.0, ...moveVals.map((v) => Math.abs(v) * 1.2));
-      const maxAbsScore = Math.max(
+      const rawMaxMove = Math.max(1.0, ...moveVals.map((v) => Math.abs(v) * 1.15));
+      const maxAbsMove = this.snapSymMoveBound(rawMaxMove);
+      const moveStep = maxAbsMove / 2;
+      const rawMaxScore = Math.max(
         1.5,
-        th ? Math.max(Math.abs(th.q07), Math.abs(th.q93)) * 1.2 : 1.5,
-        ...pastScoreVals.map((v) => Math.abs(v) * 1.2)
+        th ? Math.max(Math.abs(th.q07), Math.abs(th.q93)) * 1.18 : 1.5,
+        ...pastScoreVals.map((v) => Math.abs(v) * 1.15)
       );
+      const maxAbsScore = this.snapSymScoreBound(rawMaxScore);
+      const scoreStep = maxAbsScore / 2;
 
       const pastTiersSlice = viewMeta.map((m) => m.pastTier);
 
@@ -1136,8 +1193,8 @@ export class ForecastHistoryChart {
               ticks: {
                 color: '#cbd5e1',
                 font: { family: 'JetBrains Mono', size: 10.5 },
-                maxTicksLimit: 5,
-                callback: (v) => `${Number(v) >= 0 ? '+' : ''}${Number(v).toFixed(1)}%`,
+                stepSize: moveStep,
+                callback: (v) => this.formatAxisSigned(v, 1, '%'),
               },
             },
             yScore: {
@@ -1149,8 +1206,8 @@ export class ForecastHistoryChart {
               ticks: {
                 color: '#fbbf24',
                 font: { family: 'JetBrains Mono', size: 10 },
-                maxTicksLimit: 5,
-                callback: (v) => `${Number(v) >= 0 ? '+' : ''}${Number(v).toFixed(1)}`,
+                stepSize: scoreStep,
+                callback: (v) => this.formatAxisSigned(v, 1),
               },
             },
           },

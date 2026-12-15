@@ -62,22 +62,22 @@ export class OrderBookView {
 
     this.mountEl.innerHTML = `
       <div class="table-card">
-        <table class="terminal-table">
+        <table class="terminal-table ob-table">
           <thead>
             <tr>
-              <th class="sortable ${this.sortField === 'buy_pressure' ? 'sorted' : ''}" data-sort="buy_pressure" style="width:32%;text-align:left" title="Sort by Buy Pressure (%) — distance-weighted Order Book Imbalance (H=1%)">
+              <th class="sortable ${this.sortField === 'buy_pressure' ? 'sorted' : ''}" data-sort="buy_pressure" style="text-align:left" title="Sort by Buy Pressure (%) — distance-weighted Order Book Imbalance (H=1%)">
                 <span class="desktop-only">Buy Pressure</span>
                 <span class="mobile-only">Pressure</span>
                 ${this.renderSortArrow('buy_pressure')}
               </th>
-              <th class="sortable ${this.sortField === 'spread' ? 'sorted' : ''}" data-sort="spread" style="width:24%;text-align:right" title="Sort by Spread (%)">
+              <th class="sortable ${this.sortField === 'spread' ? 'sorted' : ''}" data-sort="spread" style="text-align:right" title="Sort by Spread (%)">
                 Spread ${this.renderSortArrow('spread')}
               </th>
-              <th class="sortable ${this.sortField === 'buy_btc' ? 'sorted' : ''}" data-sort="buy_btc" style="width:22%;text-align:right">
+              <th class="sortable ${this.sortField === 'buy_btc' ? 'sorted' : ''}" data-sort="buy_btc" style="text-align:right">
                 Buy (₿)
                 ${this.renderSortArrow('buy_btc')}
               </th>
-              <th class="sortable ${this.sortField === 'sell_pp' ? 'sorted' : ''}" data-sort="sell_pp" style="width:22%;text-align:right">
+              <th class="sortable ${this.sortField === 'sell_pp' ? 'sorted' : ''}" data-sort="sell_pp" style="text-align:right">
                 Sell (PP)
                 ${this.renderSortArrow('sell_pp')}
               </th>
@@ -296,10 +296,8 @@ export class OrderBookView {
                 ${formatPct(it.spread_pct, 1)}
                 <span class="desktop-only text-muted mono" style="font-size:0.7rem;font-weight:normal">(${formatPrice(it.spread_btc)} ₿)</span>
               </span>
-              <span class="metric-sub mono" title="Best Bid: ${formatPrice(it.best_bid)} ₿ / Best Ask: ${formatPrice(it.best_ask)} ₿">
-                <span class="text-buy">${formatPrice(it.best_bid)}</span>
-                <span class="text-muted">↔</span>
-                <span class="text-sell">${formatPrice(it.best_ask)}</span>
+              <span class="metric-sub mono ob-bid-ask-line nowrap" title="Best Bid: ${formatPrice(it.best_bid)} ₿ / Best Ask: ${formatPrice(it.best_ask)} ₿">
+                <span class="text-buy">${formatPrice(it.best_bid)}</span><span class="text-muted">↔</span><span class="text-sell">${formatPrice(it.best_ask)}</span>
               </span>
             ` : `
               <span class="metric-primary text-muted">—</span>
@@ -358,7 +356,7 @@ export class OrderBookView {
     const sellMainLabel =
       meta.pp > 0
         ? `${formatInt(it.sell?.total_pp)} PP`
-        : `${formatInt(it.sell?.total_units)} units`;
+        : `${formatInt(it.sell?.total_units)} pcs`;
     const sellCompactLabel =
       meta.pp > 0
         ? `${formatCompact(it.sell?.total_pp)} PP`
@@ -393,8 +391,8 @@ export class OrderBookView {
                   <span class="pp-badge">Spread: ${formatPct(it.spread_pct, 1)}</span>
                 </div>
                 <div class="drawer-meta-subtitle">
-                  Buy: <span class="text-buy">${formatMoney(it.buy?.total_money_btc)} ₿</span> (${meta.pp > 0 ? `${formatInt(it.buy?.total_pp)} PP` : `${formatInt(it.buy?.total_units)} units`}) •
-                  Sell: <span class="text-sell">${sellMainLabel}</span> (~${formatMoney(it.sell?.total_value_btc)} ₿)
+                  Buy: <span class="text-buy nowrap">${formatMoney(it.buy?.total_money_btc)} ₿</span> (<span class="nowrap">${meta.pp > 0 ? `${formatInt(it.buy?.total_pp)} PP` : `${formatInt(it.buy?.total_units)} pcs`}</span>) •
+                  Sell: <span class="text-sell nowrap">${sellMainLabel}</span> (<span class="nowrap">~${formatMoney(it.sell?.total_value_btc)} ₿</span>)
                 </div>
                 ${crossLinksHtml}
               </div>
@@ -710,7 +708,7 @@ export class OrderBookView {
           <td class="text-right text-secondary" style="${b ? `background: linear-gradient(to left, rgba(16, 185, 129, 0.14) ${bPct}%, transparent ${bPct}%)` : ''}">${b ? formatCompact(b.q) : '—'}</td>
           <td class="text-right text-buy split-divider" style="font-weight:600">${b ? formatPrice(b.p) : '—'}</td>
           <td class="text-sell" style="font-weight:600">${s ? formatPrice(s.p) : '—'}</td>
-          <td class="text-right text-secondary" style="${s ? `background: linear-gradient(to right, rgba(56, 189, 248, 0.14) ${sPct}%, transparent ${sPct}%)` : ''}">${s ? formatCompact(s.q) : '—'}</td>
+          <td class="text-right text-secondary" style="${s ? `background: linear-gradient(to right, rgba(244, 63, 94, 0.16) ${sPct}%, transparent ${sPct}%)` : ''}">${s ? formatCompact(s.q) : '—'}</td>
         </tr>
       `);
     }
@@ -832,6 +830,7 @@ export class OrderBookView {
             {
               key: 'buy_pressure_pct',
               label: 'Buy Pressure (%)',
+              presetSort: 'extreme50',
               getSeries: (seriesObj) =>
                 seriesObj.buy_pressure_pct || seriesObj.liquidity_pct || [],
               yMin: 0,
@@ -844,19 +843,20 @@ export class OrderBookView {
             {
               key: 'buy_money_btc',
               label: 'Buy (₿)',
+              presetSort: 'top',
               yFormatter: (v) => `${formatCompact(v)} ₿`,
-              itemFormatter: (v) => `${formatCompact(v)} ₿`,
+              itemFormatter: (v) => formatCompact(v),
             },
             {
               key: 'sell_supply',
               label: 'Sell (PP)',
+              presetSort: 'top',
               getSeries: (seriesObj, meta) =>
                 seriesObj.sell_supply ||
                 (meta.pp > 0 ? seriesObj.total_pp : seriesObj.total_units) ||
                 [],
               yFormatter: (v) => formatCompact(v),
-              itemFormatter: (v, meta) =>
-                meta.pp > 0 ? `${formatCompact(v)} PP` : `${formatCompact(v)} pcs`,
+              itemFormatter: (v) => formatCompact(v),
             },
           ],
           defaultMetric: 'buy_pressure_pct',

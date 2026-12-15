@@ -226,6 +226,7 @@
   font-size: 0.84rem;
   font-weight: 600;
   color: var(--text-secondary);
+  border: 1px solid transparent;
   white-space: nowrap;
   transition: all var(--transition-fast);
 }
@@ -320,12 +321,15 @@
 }
 
 .modal-close-btn {
-  width: 28px;
-  height: 28px;
+  width: 34px;
+  height: 34px;
   border-radius: var(--radius-xs);
-  font-size: 1.3rem;
+  font-size: 1.35rem;
   line-height: 1;
   color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 .modal-close-btn:hover {
   color: var(--text-primary);
@@ -363,7 +367,8 @@
   }
 
   .nav-tab {
-    padding: 6px 11px;
+    padding: 7px 11px;
+    min-height: 34px;
     font-size: 0.8rem;
     gap: 5px;
   }
@@ -383,7 +388,8 @@
   .subnav-pill {
     flex: 1;
     justify-content: center;
-    padding: 6px 5px;
+    padding: 7px 5px;
+    min-height: 34px;
     gap: 4px;
     font-size: 0.72rem;
   }
@@ -414,7 +420,8 @@
   .nav-tab {
     flex: 1;
     justify-content: center;
-    padding: 6px 8px;
+    padding: 8px 8px;
+    min-height: 34px;
     font-size: 0.78rem;
     white-space: nowrap;
   }

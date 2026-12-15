@@ -13,14 +13,14 @@ html {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 body {
   background-color: var(--bg-canvas);
   color: var(--text-primary);
   min-height: 100vh;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 a {
@@ -63,6 +63,7 @@ button {
 .text-secondary { color: var(--text-secondary); }
 .text-right { text-align: right; }
 .text-center { text-align: center; }
+.nowrap { white-space: nowrap; }
 
 /* Custom Minimal Scrollbars */
 ::-webkit-scrollbar {

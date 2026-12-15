@@ -87,8 +87,10 @@ export class AnalyticsView {
 
   formatSigned(val, decimals = 1, suffix = '') {
     if (val === null || val === undefined || !Number.isFinite(Number(val))) return '—';
-    const n = Number(val);
-    return `${n >= 0 ? '+' : ''}${n.toFixed(decimals)}${suffix}`;
+    const raw = Number(val);
+    const eps = 0.5 * Math.pow(10, -decimals);
+    const n = Math.abs(raw) < eps ? 0 : raw;
+    return `${n > 0 ? '+' : ''}${n.toFixed(decimals)}${suffix}`;
   }
 
   formatClearHrs(hrs) {
@@ -248,10 +250,15 @@ export class AnalyticsView {
       </div>
 
       <!-- Compact Filter Pills -->
-      <div class="analytics-filter-bar" role="tablist">
-        ${this.renderFilterPill('all', 'All', counts.all)}
-        ${this.renderFilterPill('strong', 'Strong', counts.strong)}
-        ${this.renderFilterPill('hot', '🔥 Hot Vol', counts.hot)}
+      <div class="analytics-filter-bar analytics-filter-row" role="tablist">
+        <div class="analytics-filter-left">
+          ${this.renderFilterPill('all', 'All', counts.all)}
+          ${this.renderFilterPill('strong', 'Strong', counts.strong)}
+          ${this.renderFilterPill('hot', '🔥 Hot Vol', counts.hot)}
+        </div>
+        <button type="button" class="filter-pill quick-jump-pill" data-action="jump-analytics-history" title="Jump to Live Forecast History chart">
+          📈 History ↓
+        </button>
       </div>
 
       <!-- Main Analytics Screener Table (4 lock-aligned columns on all screens) -->
@@ -464,7 +471,7 @@ export class AnalyticsView {
         const dirCls = c > 0.005 ? 'pos' : c < -0.005 ? 'neg' : 'neu';
         const valCls = c > 0.005 ? 'text-buy' : c < -0.005 ? 'text-sell' : 'text-muted';
         return `
-          <div class="factor-bar-row" title="${escapeHtml(f.tip || '')}">
+          <div class="factor-bar-row has-popover" tabindex="0" data-stop-prop="1">
             <div class="factor-bar-label">
               <span>${escapeHtml(f.label)}</span>
               <span class="mono text-muted">${escapeHtml(f.raw)}</span>
@@ -474,6 +481,7 @@ export class AnalyticsView {
               <div class="factor-bar-fill ${dirCls}" style="width:${pct / 2}%"></div>
             </div>
             <div class="factor-bar-contrib mono ${valCls}">${this.formatSigned(c, 2)}</div>
+            <div class="factor-popover" role="tooltip">${escapeHtml(f.tip || '')}</div>
           </div>
         `;
       })
@@ -488,10 +496,11 @@ export class AnalyticsView {
     const c6 = f6.components || {};
     const c24 = f24.components || {};
 
-    const fmtDir = (v, posText, negText, unit = '%') => {
-      if (v === null || v === undefined || !Number.isFinite(Number(v))) return '';
-      const n = Number(v);
-      return n >= 0 ? `${Math.abs(n).toFixed(1)}${unit} ${posText}` : `${Math.abs(n).toFixed(1)}${unit} ${negText}`;
+    const fmtEffect = (c) => {
+      const n = Number(c || 0);
+      if (n > 0.005) return `Net score effect: ${this.formatSigned(n, 2)} (bullish vs 30d group norm).`;
+      if (n < -0.005) return `Net score effect: ${this.formatSigned(n, 2)} (bearish vs 30d group norm).`;
+      return 'Net score effect: 0.00 (neutral vs 30d group norm).';
     };
 
     const bp6h = it.bp_h1_6h !== null && it.bp_h1_6h !== undefined ? it.bp_h1_6h : it.bp_h1;
@@ -500,49 +509,49 @@ export class AnalyticsView {
 
     const factors6h = [
       {
-        label: 'Buy Pressure (H=1%)',
+        label: 'Buy Pressure (45m)',
         raw: bp6h !== null && bp6h !== undefined ? `${Number(bp6h).toFixed(1)}%` : '—',
         contrib: c6.bp_h1,
-        tip: '45m-smoothed distance-weighted buy share near the spread (H=1%). Above 50% = bids outweigh asks (bullish); below 50% = asks dominate (bearish).',
+        tip: `45m-smoothed near-spread Buy Pressure (H=1%), standardized vs 30d group baseline. Higher buy share leans bullish. ${fmtEffect(c6.bp_h1)}`,
       },
       {
-        label: 'Book Slope (H1−H5)',
+        label: 'Book Slope (45m)',
         raw: this.formatSigned(it.bp_slope, 1, 'pp'),
         contrib: c6.slope,
-        tip: '45m-smoothed difference between immediate (H=1%) and deeper (H=5%) Buy Pressure. Positive = demand concentrated right at the spread (bullish).',
+        tip: `45m-smoothed gap between immediate (H=1%) and deeper (H=5%) Buy Pressure, standardized vs 30d group baseline. Steeper spread demand leans bullish. ${fmtEffect(c6.slope)}`,
       },
       {
-        label: '72h Pressure Z',
+        label: '72h Pressure Z (45m)',
         raw: this.formatSigned(z726h, 2),
         contrib: c6.z72,
-        tip: '45m-smoothed Buy Pressure (H=1%) vs its own 72h average. Positive Z = stronger demand than usual (bullish); negative = heavier sell pressure (bearish).',
+        tip: `45m-smoothed Buy Pressure (H=1%) vs its own 72h baseline. Higher Z = stronger buying demand than usual. ${fmtEffect(c6.z72)}`,
       },
       {
-        label: '6h Order Flow (OFI)',
+        label: '6h Order Flow (45m)',
         raw: this.formatSigned(it.ofi_6h, 2),
         contrib: c6.ofi6,
-        tip: 'Net 6h shift in near-book Buy vs Sell depth (45m-smoothed). Positive = bids grew faster than asks (bullish); negative = sell walls built up (bearish).',
+        tip: `Net 6h shift in near-book Buy vs Sell depth (45m-smoothed), standardized vs 30d group baseline. Positive = bids built faster than asks. ${fmtEffect(c6.ofi6)}`,
       },
     ];
 
     const factors24h = [
       {
-        label: '72h Pressure Z',
+        label: '72h Pressure Z (1.5h)',
         raw: this.formatSigned(it.bp_h1_z72, 2),
         contrib: c24.z72,
-        tip: '1.5h-smoothed Buy Pressure (H=1%) vs its own 72h average. Positive Z = stronger buying demand than usual (bullish); negative = heavier sell pressure (bearish).',
+        tip: `1.5h-smoothed Buy Pressure (H=1%) vs its own 72h baseline. Higher Z = stronger buying demand than usual. ${fmtEffect(c24.z72)}`,
       },
       {
-        label: '24h Order Flow (OFI)',
+        label: '24h Order Flow (1.5h)',
         raw: this.formatSigned(it.ofi_24h, 2),
         contrib: c24.ofi24,
-        tip: 'Net 24h change in near-book Buy vs Sell depth (1.5h-smoothed). Positive = bids grew faster than asks (bullish); negative = sell walls built up (bearish).',
+        tip: `Net 24h change in near-book Buy vs Sell depth (1.5h-smoothed), standardized vs 30d group baseline. Positive = bids built faster than asks. ${fmtEffect(c24.ofi24)}`,
       },
       {
         label: 'vs 7d Avg (Reversion)',
         raw: this.formatSigned(it.dist_ma_7d_pct, 1, '%'),
         contrib: c24.neg_d7,
-        tip: `Mean reversion: price is ${fmtDir(it.dist_ma_7d_pct, 'above 7d avg → pullback pressure (bearish)', 'below 7d avg → rebound potential (bullish)') || 'compared to 7d average'}.`,
+        tip: `Mean-reversion factor vs 7-day average price, standardized vs 30d group mean. Far above avg leans bearish; far below leans bullish. ${fmtEffect(c24.neg_d7)}`,
       },
     ];
 
@@ -552,13 +561,13 @@ export class AnalyticsView {
           label: '3d Supply ΔPP/hr',
           raw: this.formatSigned(it.pp_chg_72h_pct, 1, '%'),
           contrib: c24.neg_pp3,
-          tip: `Global company production ${it.pp_chg_72h_pct !== null && it.pp_chg_72h_pct !== undefined ? (Number(it.pp_chg_72h_pct) < 0 ? `fell ${Math.abs(Number(it.pp_chg_72h_pct)).toFixed(1)}% over 3d → tighter supply (bullish)` : `rose ${Number(it.pp_chg_72h_pct).toFixed(1)}% over 3d → extra supply (bearish)`) : 'change over 3 days'}.`,
+          tip: `3-day global company production change, standardized vs 30d group trend. Falling output tightens supply (bullish); rising output adds supply (bearish). ${fmtEffect(c24.neg_pp3)}`,
         },
         {
           label: 'Relative Margin',
           raw: this.formatSigned(it.rel_max_pp_pct, 1, '%'),
           contrib: c24.neg_rel,
-          tip: `Profitability is ${fmtDir(it.rel_max_pp_pct, 'above market median → attracts more producers (bearish)', 'below market median → producers leave, tightening supply (bullish)') || 'compared to market median'}.`,
+          tip: `Profitability vs market median, standardized vs 30d group mean. Higher margin attracts producers (bearish); lower margin trims supply (bullish). ${fmtEffect(c24.neg_rel)}`,
         }
       );
     }
@@ -591,7 +600,7 @@ export class AnalyticsView {
                   <span class="pp-badge">Spread: ${it.spread_pct !== null && it.spread_pct !== undefined ? formatPct(it.spread_pct, 1) : '—'}</span>
                 </div>
                 <div class="drawer-meta-subtitle">
-                  Buy Pressure (H=1%): <span class="${(it.bp_h1 || 50) >= 50 ? 'text-buy' : 'text-sell'} mono">${it.bp_h1 !== null && it.bp_h1 !== undefined ? `${Number(it.bp_h1).toFixed(1)}%` : '—'}</span>${noProdNote}
+                  Live Buy Pressure (H=1%): <span class="${(it.bp_h1 || 50) >= 50 ? 'text-buy' : 'text-sell'} mono nowrap">${it.bp_h1 !== null && it.bp_h1 !== undefined ? `${Number(it.bp_h1).toFixed(1)}%` : '—'}</span>${noProdNote}
                 </div>
               </div>
               ${crossLinksHtml}
@@ -707,5 +716,13 @@ export class AnalyticsView {
         this.render();
       });
     });
+
+    const jumpBtn = this.mountEl.querySelector('[data-action="jump-analytics-history"]');
+    if (jumpBtn) {
+      jumpBtn.addEventListener('click', () => {
+        const target = this.mountEl.querySelector('#analytics-history-chart-mount');
+        if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    }
   }
 }

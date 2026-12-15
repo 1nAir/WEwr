@@ -22,7 +22,7 @@ export class TradesView {
     this.mountEl = mountEl;
     this.data = null;
     this.activeWindow = '24h'; // '24h' | '7d' | '30d' | 'all'
-    this.sortField = 'total_money'; // 'name' | 'total_pp' | 'total_money' | 'vwap'
+    this.sortField = 'total_money'; // 'total_pp' | 'total_money' | 'vwap'
     this.sortDesc = true;
     this.expandedItems = new Set();
     this.showFullProfile = new Set();
@@ -101,11 +101,11 @@ export class TradesView {
 
     this.mountEl.innerHTML = `
       <!-- KPI Ribbon -->
-      <div class="kpi-ribbon">
+      <div class="kpi-ribbon trades-kpi-ribbon">
         <div class="kpi-card">
           <span class="kpi-label">${escapeHtml(this.activeWindow.toUpperCase())} Traded Volume</span>
           <span class="kpi-value text-buy">${formatCompact(summary.total_market_pp || 0)} PP</span>
-          <span class="kpi-sub">${formatInt(summary.total_market_units || 0)} units traded</span>
+          <span class="kpi-sub">${formatInt(summary.total_market_units || 0)} pcs traded</span>
         </div>
         <div class="kpi-card">
           <span class="kpi-label">${escapeHtml(this.activeWindow.toUpperCase())} Market Turnover</span>
@@ -120,9 +120,14 @@ export class TradesView {
       </div>
 
       <!-- Compact Time Window Pills -->
-      <div class="analytics-filter-bar" role="tablist">
-        ${windowBtnsHtml}
-        ${this.renderPeriodBadge(this.activeWindow)}
+      <div class="analytics-filter-bar trades-window-bar" role="tablist">
+        <div class="trades-window-pills">
+          ${windowBtnsHtml}
+          ${this.renderPeriodBadge(this.activeWindow)}
+        </div>
+        <button type="button" class="filter-pill quick-jump-pill" data-action="jump-history" title="Jump to Market Transactions History chart">
+          📈 History ↓
+        </button>
       </div>
 
       <!-- Trades Commodity Table (4 lock-aligned columns on all screens) -->
@@ -130,9 +135,7 @@ export class TradesView {
         <table class="terminal-table">
           <thead>
             <tr>
-              <th class="sortable ${this.sortField === 'name' ? 'sorted' : ''}" data-sort="name" style="width:30%;text-align:left">
-                Product ${this.renderSortArrow('name')}
-              </th>
+              <th style="width:30%;text-align:left">Product</th>
               <th class="sortable ${this.sortField === 'total_pp' ? 'sorted' : ''}" data-sort="total_pp" style="width:23%;text-align:right">
                 <span class="desktop-only">Traded Volume</span>
                 <span class="mobile-only">Volume</span>
@@ -208,9 +211,7 @@ export class TradesView {
       const itA = items[a];
       const itB = items[b];
       let cmp = 0;
-      if (this.sortField === 'name') {
-        cmp = store.getItemMeta(a).name.localeCompare(store.getItemMeta(b).name);
-      } else if (this.sortField === 'total_pp') {
+      if (this.sortField === 'total_pp') {
         const valA = Number(itA.total_pp) || Number(itA.total_units) || 0;
         const valB = Number(itB.total_pp) || Number(itB.total_units) || 0;
         cmp = valA - valB;
@@ -344,11 +345,13 @@ export class TradesView {
         return `
           <tr class="ladder-row">
             <td class="text-pp" style="font-weight:600">
-              ${formatPrice(lvl.price)} ₿
-              ${isPoc ? `<span class="poc-badge" title="Point of Control — Highest Traded Volume Level">★ POC</span>` : ''}
+              <div class="vp-price-cell">
+                <span class="nowrap">${formatPrice(lvl.price)} ₿</span>
+                ${isPoc ? `<span class="poc-badge" title="Point of Control — Highest Traded Volume Level">★ POC</span>` : ''}
+              </div>
             </td>
             <td class="text-right">${formatInt(lvl.units)}</td>
-            <td class="text-right text-btc">${formatMoney(lvl.money)} ₿</td>
+            <td class="text-right text-btc nowrap">${formatMoney(lvl.money)} ₿</td>
             <td class="text-right dom-fill-cell">
               <div class="dom-fill-bar ${isPoc ? 'sell-bar' : 'buy-bar'}" style="width:${barW}%;background:${isPoc ? 'rgba(245,158,11,0.22)' : 'rgba(56,189,248,0.14)'}"></div>
               <span style="position:relative;z-index:2">${formatPct(lvl.share_pct, 1)}</span>
@@ -407,15 +410,15 @@ export class TradesView {
                   <span class="pp-badge">POC: ${formatPrice(it.poc_price)} ₿</span>
                 </div>
                 <div class="drawer-meta-subtitle">
-                  Range: ${formatPrice(it.min_price)} – ${formatPrice(it.max_price)} ₿ •
-                  Volume: ${
+                  Range: <span class="nowrap">${formatPrice(it.min_price)} – ${formatPrice(it.max_price)} ₿</span> •
+                  Volume: <span class="nowrap">${
                     meta.pp > 1
                       ? `${formatInt(it.total_pp)} PP (${formatInt(it.total_units)} pcs)`
                       : meta.pp === 1
                       ? `${formatInt(it.total_pp)} PP`
                       : `${formatInt(it.total_units)} pcs`
-                  } •
-                  Turnover: ${formatMoney(it.total_money)} ₿ across ${formatInt(it.tx_count)} trades
+                  }</span> •
+                  Turnover: <span class="nowrap">${formatMoney(it.total_money)} ₿</span> across ${formatInt(it.tx_count)} trades
                 </div>
                 ${crossLinksHtml}
               </div>
@@ -439,11 +442,11 @@ export class TradesView {
                 <span class="ob-col-title text-secondary">Volume Profile</span>
                 <span class="ob-col-summary nowrap">POC: <strong class="text-btc">${formatPrice(it.poc_price)} ₿</strong></span>
               </div>
-              <table class="ladder-table">
+              <table class="ladder-table vp-table">
                 <thead>
                   <tr>
                     <th style="text-align:left">Price (₿)</th>
-                    <th style="text-align:right">Volume</th>
+                    <th style="text-align:right">Volume (pcs)</th>
                     <th style="text-align:right">Turnover (₿)</th>
                     <th style="text-align:right">Share %</th>
                   </tr>
@@ -478,11 +481,19 @@ export class TradesView {
           this.sortDesc = !this.sortDesc;
         } else {
           this.sortField = field;
-          this.sortDesc = field !== 'name';
+          this.sortDesc = true;
         }
         this.render();
       });
     });
+
+    const jumpBtn = this.mountEl.querySelector('[data-action="jump-history"]');
+    if (jumpBtn) {
+      jumpBtn.addEventListener('click', () => {
+        const target = this.mountEl.querySelector('#trades-history-mount');
+        if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    }
   }
 
   setupLazyChart() {
@@ -511,7 +522,7 @@ export class TradesView {
             {
               key: 'hourly_vwap',
               label: 'VWAP (₿)',
-              yFormatter: (v) => `${formatPrice(v)} ₿`,
+              yFormatter: (v) => (Number(v) === 0 ? '0 ₿' : `${formatPrice(v)} ₿`),
               itemFormatter: (v) => formatPrice(v),
             },
             {
@@ -522,6 +533,8 @@ export class TradesView {
             },
           ],
           defaultMetric: 'hourly_money',
+          defaultVisibleCount: 5,
+          defaultVisibleSort: 'top',
           includeCases: true,
           yFormatter: (v) => formatCompact(v),
         });

@@ -30,6 +30,7 @@
   border-radius: var(--radius-sm);
   font-size: 0.78rem;
   font-weight: 600;
+  line-height: 1.2;
   color: var(--text-secondary);
   background: rgba(255, 255, 255, 0.03);
   border: 1px solid transparent;
@@ -114,6 +115,154 @@
   height: 13px;
   color: var(--text-muted);
   pointer-events: none;
+}
+
+.search-clear-btn {
+  position: absolute;
+  right: 5px;
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+.search-clear-btn:hover {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.countries-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.countries-search-box {
+  flex: 1;
+  max-width: 280px;
+}
+
+.countries-search-box .search-input {
+  width: 100%;
+  padding-right: 28px;
+}
+
+/* Desktop Profitability 5-Col Compact Grid & Order Book Column Proportions */
+.prof-table thead th:nth-child(1) { width: 25%; }
+.prof-table thead th:nth-child(2) { width: 20%; }
+.prof-table thead th:nth-child(3) { width: 23%; }
+.prof-table thead th:nth-child(4) { width: 16%; }
+.prof-table thead th:nth-child(5) { width: 16%; }
+
+.prof-table .prof-col-item {
+  cursor: default;
+}
+
+.prof-table .prof-col-item.sorted {
+  color: var(--text-secondary);
+}
+
+.prof-table tbody tr.item-row td {
+  padding: 7px 14px;
+}
+
+.prof-table .item-icon {
+  width: 26px;
+  height: 26px;
+}
+
+.ob-table thead th:nth-child(1) { width: 32%; }
+.ob-table thead th:nth-child(2) { width: 24%; }
+.ob-table thead th:nth-child(3) { width: 22%; }
+.ob-table thead th:nth-child(4) { width: 22%; }
+
+.lb-scope-all th.lb-val-col { width: 24%; }
+.lb-scope-item th.lb-val-col { width: 36%; }
+
+.lb-participant-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lb-top-items-cell {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.lb-top-item-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: var(--radius-xs);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-subtle);
+  font-size: 0.7rem;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.lb-top-item-icon {
+  width: 15px;
+  height: 15px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.lb-top-item-more {
+  font-size: 0.68rem;
+  color: var(--text-muted);
+}
+
+.vp-price-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+.vp-price-cell .poc-badge {
+  margin-left: 0;
+}
+
+.quick-jump-pill {
+  margin-left: auto;
+  color: var(--accent-primary-hover);
+  background: rgba(99, 102, 241, 0.08);
+  border-color: rgba(99, 102, 241, 0.24);
+}
+
+.quick-jump-pill:hover {
+  background: rgba(99, 102, 241, 0.18);
+  color: var(--text-primary);
+}
+
+.trades-window-bar,
+.analytics-filter-row {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  align-self: stretch;
+}
+
+.trades-window-pills,
+.analytics-filter-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
 }
 
 /* ============================================================================
@@ -1371,6 +1520,10 @@
   min-width: 0;
 }
 
+.chart-canvas-container canvas {
+  touch-action: pan-y;
+}
+
 /* Custom Non-Clipping Multi-Column Floating HTML Tooltip */
 .chart-html-tooltip {
   position: absolute;
@@ -1383,6 +1536,7 @@
   padding: 7px 9px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
   max-width: min(360px, 92%);
+  overflow-y: auto;
 }
 
 .chart-tt-header {
@@ -1642,8 +1796,11 @@
 
 .fhc-mobile-readout {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
   padding: 6px 9px;
   border-radius: var(--radius-sm);
   background: rgba(11, 15, 23, 0.85);
@@ -1654,6 +1811,33 @@
 
 .fhc-mobile-readout[hidden] {
   display: none;
+}
+
+.fhc-mob-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.fhc-mob-close {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border-radius: var(--radius-xs);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border-default);
+  color: var(--text-secondary);
+  font-size: 0.76rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.fhc-mob-close:hover {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.12);
 }
 
 .fhc-mob-row {
@@ -1704,6 +1888,18 @@
 
 .chart-toggle-all-chip:hover {
   background: rgba(99, 102, 241, 0.22);
+}
+
+.chart-preset-chip {
+  justify-content: center;
+  background: var(--color-btc-bg);
+  border-color: var(--color-btc-border);
+  color: var(--color-btc-bright);
+}
+
+.chart-preset-chip:hover {
+  background: rgba(245, 158, 11, 0.22);
+  border-color: var(--color-btc);
 }
 
 /* ============================================================================
@@ -2056,8 +2252,52 @@
   font-size: 0.74rem;
 }
 
-.factor-bar-row[title] {
+.factor-bar-row[title],
+.factor-bar-row.has-popover {
+  position: relative;
   cursor: help;
+  border-radius: 4px;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  transition: background var(--transition-fast);
+}
+
+.factor-bar-row.has-popover:hover,
+.factor-bar-row.has-popover:focus,
+.factor-bar-row.has-popover:focus-visible {
+  background: rgba(255, 255, 255, 0.045);
+  outline: none;
+}
+
+.factor-popover {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  max-width: min(360px, 92vw);
+  width: max-content;
+  z-index: 60;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(11, 15, 23, 0.97);
+  border: 1px solid var(--border-focus);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 0.72rem;
+  font-weight: 400;
+  line-height: 1.42;
+  white-space: normal;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+
+.factor-bar-row.has-popover:hover .factor-popover,
+.factor-bar-row.has-popover:focus .factor-popover,
+.factor-bar-row.has-popover:focus-visible .factor-popover {
+  opacity: 1;
+  visibility: visible;
 }
 
 .factor-bar-label {
@@ -2690,6 +2930,140 @@
 
   .fhc-legend-note {
     display: none;
+  }
+
+  .fhc-legend-bar {
+    min-height: 44px;
+    align-content: center;
+  }
+
+  /* Profitability mobile keeps classic 4-column layout with Forecast badge under item name */
+  .prof-table .prof-col-item {
+    cursor: pointer;
+  }
+
+  .prof-table .prof-col-item.sorted {
+    color: var(--accent-primary-hover);
+  }
+
+  .prof-table tbody tr.item-row td {
+    padding: 8px 5px;
+  }
+
+  .prof-table .item-icon {
+    width: 22px;
+    height: 22px;
+  }
+
+  .prof-table thead th:nth-child(1) { width: 32%; }
+  .prof-table thead th:nth-child(3) { width: 28%; }
+  .prof-table thead th:nth-child(4) { width: 20%; }
+  .prof-table thead th:nth-child(5) { width: 20%; }
+
+  /* Order Book mobile: give SPREAD room so multi-digit bid↔ask never wraps to 3 lines */
+  .ob-table thead th:nth-child(1) { width: 29%; }
+  .ob-table thead th:nth-child(2) { width: 29%; }
+  .ob-table thead th:nth-child(3) { width: 21%; }
+  .ob-table thead th:nth-child(4) { width: 21%; }
+
+  .ob-bid-ask-line {
+    font-size: 0.62rem;
+    letter-spacing: -0.03em;
+  }
+
+  /* Trades mobile: aligned KPI baselines, compact Volume Profile & uniform 1-row cross-links */
+  .trades-kpi-ribbon .kpi-card {
+    justify-content: space-between;
+  }
+
+  .trades-kpi-ribbon .kpi-label {
+    min-height: 2.35em;
+    display: flex;
+    align-items: flex-end;
+    line-height: 1.15;
+  }
+
+  .vp-table thead th:nth-child(1) { width: 31%; }
+  .vp-table thead th:nth-child(2) { width: 21%; }
+  .vp-table thead th:nth-child(3) { width: 28%; }
+  .vp-table thead th:nth-child(4) { width: 20%; }
+
+  .vp-table td,
+  .vp-table th {
+    padding: 6px 5px;
+    font-size: 0.7rem;
+  }
+
+  .vp-price-cell {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+
+  .vp-price-cell .poc-badge {
+    font-size: 0.58rem;
+    padding: 0 4px;
+  }
+
+  /* Leaderboards mobile: more room for player names */
+  .lb-table thead th:nth-child(1) { width: 38px !important; }
+  .lb-table th.lb-val-col { width: 36% !important; }
+  .lb-participant-cell { gap: 5px; }
+
+  /* Companies Countries mobile toolbar & iOS Safari zoom prevention (16px input) */
+  .countries-search-box {
+    max-width: none;
+    min-width: 0;
+  }
+
+  .search-input {
+    font-size: 16px;
+    min-height: 36px;
+    padding: 6px 32px 6px 30px;
+  }
+
+  .search-clear-btn {
+    width: 28px;
+    height: 28px;
+    font-size: 0.8rem;
+  }
+
+  /* Comfortable mobile tap targets & single-row 4-link drawers */
+  .filter-pill {
+    min-height: 30px;
+    padding: 5px 9px;
+  }
+
+  .chart-controls .filter-pill {
+    min-height: 28px;
+    padding: 4px 8px;
+  }
+
+  .lb-item-chip {
+    min-height: 28px;
+    padding: 4px 8px;
+  }
+
+  .depth-buyout-close-btn {
+    min-height: 28px;
+    padding: 4px 9px;
+  }
+
+  .drawer-cross-links {
+    gap: 4px;
+  }
+
+  .drawer-quick-link {
+    min-height: 26px;
+    padding: 3px 6px;
+    font-size: 0.67rem;
+  }
+
+  .factor-popover {
+    width: min(310px, calc(100vw - 44px));
+    left: 0;
+    right: auto;
+    font-size: 0.7rem;
   }
 }
 

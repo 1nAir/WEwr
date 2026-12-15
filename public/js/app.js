@@ -1,4 +1,4 @@
-import { GUIDE_CONTENT } from './config.js';
+import { GUIDE_CONTENT, GUIDE_TITLES } from './config.js';
 import { store } from './store.js';
 import { timeAgo } from './utils/format.js';
 import { ProfitabilityView } from './views/profitabilityView.js';
@@ -33,6 +33,7 @@ class WealthrateApp {
     );
 
     this.loadedViews = new Set();
+    this._lastRouteKey = null;
   }
 
   async start() {
@@ -89,6 +90,15 @@ class WealthrateApp {
     if (compSection) compSection.hidden = section !== 'companies';
 
     const targetItem = params.get('item');
+    const routeKey = `${section}/${subtab || ''}`;
+    const routeChanged = this._lastRouteKey !== null && this._lastRouteKey !== routeKey;
+    this._lastRouteKey = routeKey;
+
+    if (!forceRefresh && (routeChanged || (section === 'market' && subtab === 'leaderboards'))) {
+      if (!targetItem || (section === 'market' && subtab === 'leaderboards')) {
+        window.scrollTo({ top: 0, behavior: 'instant' });
+      }
+    }
 
     if (section === 'profitability') {
       if (forceRefresh || !this.loadedViews.has('profitability')) {
@@ -161,6 +171,9 @@ class WealthrateApp {
       }
     }
 
+    if (!store.meta) {
+      await store.ensureMeta(forceRefresh);
+    }
     this.updateTimestampDisplay();
   }
 
@@ -220,7 +233,6 @@ class WealthrateApp {
         try {
           store.clearCache();
           this.loadedViews.clear();
-          await store.ensureMeta(true);
           await this.handleRouteChange(true);
         } finally {
           setTimeout(() => refreshBtn.classList.remove('spinning'), 350);
@@ -231,6 +243,7 @@ class WealthrateApp {
     const guideBtn = document.getElementById('btn-open-guide');
     const closeGuideBtn = document.getElementById('btn-close-guide');
     const modal = document.getElementById('modal-guide');
+    const modalTitle = document.getElementById('modal-guide-title');
     const modalBody = document.getElementById('modal-guide-content');
 
     if (guideBtn && modal && modalBody) {
@@ -241,6 +254,9 @@ class WealthrateApp {
             : store.state.section === 'companies'
               ? 'companies'
               : store.state.marketSubtab || 'orderbook';
+        if (modalTitle) {
+          modalTitle.textContent = GUIDE_TITLES[key] || 'Guide & Formulas';
+        }
         modalBody.innerHTML = GUIDE_CONTENT[key] || GUIDE_CONTENT.profitability;
         modal.hidden = false;
       });
@@ -255,6 +271,11 @@ class WealthrateApp {
     if (modal) {
       modal.addEventListener('click', (e) => {
         if (e.target === modal) modal.hidden = true;
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && !modal.hidden) {
+          modal.hidden = true;
+        }
       });
     }
   }

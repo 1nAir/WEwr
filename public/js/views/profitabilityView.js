@@ -38,22 +38,24 @@ export class ProfitabilityView {
 
     this.mountEl.innerHTML = `
       <div class="table-card">
-        <table class="terminal-table">
+        <table class="terminal-table prof-table">
           <thead>
             <tr>
-              <th class="sortable ${this.sortField === 'forecast_24h' ? 'sorted' : ''}" data-sort="forecast_24h" style="width:30%;text-align:left" title="Sort by 24h Price Forecast score">
-                <span class="desktop-only">24h Forecast</span>
-                <span class="mobile-only">Forecast</span>
-                ${this.renderSortArrow('forecast_24h')}
+              <th class="prof-col-item ${this.sortField === 'forecast_24h' ? 'sorted' : ''}" data-mobile-sort="forecast_24h" style="text-align:left">
+                <span class="desktop-only">Item</span>
+                <span class="mobile-only">Forecast ${this.renderSortArrow('forecast_24h')}</span>
               </th>
-              <th style="width:28%;text-align:right">
+              <th class="desktop-only-col sortable ${this.sortField === 'forecast_24h' ? 'sorted' : ''}" data-sort="forecast_24h" style="text-align:left" title="Sort by 24h Price Forecast score">
+                24h Forecast ${this.renderSortArrow('forecast_24h')}
+              </th>
+              <th style="text-align:right">
                 <span class="desktop-only">Bid / Ask (₿)</span>
                 <span class="mobile-only">Bid / Ask</span>
               </th>
-              <th class="sortable ${this.sortField === 'min_pp' ? 'sorted' : ''}" data-sort="min_pp" style="width:21%;text-align:right">
+              <th class="sortable ${this.sortField === 'min_pp' ? 'sorted' : ''}" data-sort="min_pp" style="text-align:right">
                 Min ₿/PP ${this.renderSortArrow('min_pp')}
               </th>
-              <th class="sortable ${this.sortField === 'max_pp' ? 'sorted' : ''}" data-sort="max_pp" style="width:21%;text-align:right">
+              <th class="sortable ${this.sortField === 'max_pp' ? 'sorted' : ''}" data-sort="max_pp" style="text-align:right">
                 Max ₿/PP ${this.renderSortArrow('max_pp')}
               </th>
             </tr>
@@ -115,16 +117,18 @@ export class ProfitabilityView {
 
   formatSigned(val, decimals = 1, suffix = '') {
     if (val === null || val === undefined || !Number.isFinite(Number(val))) return '—';
-    const n = Number(val);
-    return `${n >= 0 ? '+' : ''}${n.toFixed(decimals)}${suffix}`;
+    const raw = Number(val);
+    const eps = 0.5 * Math.pow(10, -decimals);
+    const n = Math.abs(raw) < eps ? 0 : raw;
+    return `${n > 0 ? '+' : ''}${n.toFixed(decimals)}${suffix}`;
   }
 
-  renderForecast24hBadge(f24) {
+  renderForecast24hBadge(f24, compactMobile = false) {
     if (!f24 || f24.score === null || f24.score === undefined) return '';
     const t = this.getTierMeta(f24.tier);
     const scoreStr = this.formatSigned(f24.score, 2);
     const tipParts = [
-      `24h Price Forecast: ${f24.label || t.short} (score ${scoreStr})`,
+      `24h Price Forecast: ${f24.label || t.short} (${scoreStr})`,
       `72h Pressure Z: ${this.formatSigned(f24.bp_h1_z72, 2)}`,
       `24h OFI: ${this.formatSigned(f24.ofi_24h, 2)}`,
       `vs 7d Avg: ${this.formatSigned(f24.dist_ma_7d_pct, 1, '%')}`,
@@ -138,9 +142,9 @@ export class ProfitabilityView {
     return `
       <div class="prof-forecast-line">
         <span class="forecast-badge ${t.cls}" title="${escapeHtml(tipParts.join(' • '))}">
-          <span class="forecast-horizon">24h</span>
+          ${compactMobile ? '<span class="forecast-horizon">24h</span>' : ''}
           <span class="forecast-arrows">${t.arrows}</span>
-          <span class="forecast-word desktop-only">${t.short}</span>
+          ${compactMobile ? '' : `<span class="forecast-word">${t.short}</span>`}
         </span>
         ${hotHtml}
       </div>
@@ -151,47 +155,48 @@ export class ProfitabilityView {
     if (!f24 || f24.score === null || f24.score === undefined) return '';
     const t = this.getTierMeta(f24.tier);
     const comp = f24.components || {};
-    const fmtDir = (v, posText, negText, unit = '%') => {
-      if (v === null || v === undefined || !Number.isFinite(Number(v))) return '';
-      const n = Number(v);
-      return n >= 0 ? `${Math.abs(n).toFixed(1)}${unit} ${posText}` : `${Math.abs(n).toFixed(1)}${unit} ${negText}`;
+    const fmtEffect = (c) => {
+      const n = Number(c || 0);
+      if (n > 0.005) return `Net score effect: ${this.formatSigned(n, 2)} (bullish vs 30d group norm).`;
+      if (n < -0.005) return `Net score effect: ${this.formatSigned(n, 2)} (bearish vs 30d group norm).`;
+      return 'Net score effect: 0.00 (neutral vs 30d group norm).';
     };
 
     const factors = [
       {
         key: 'z72',
-        label: '72h Pressure Z',
+        label: '72h Pressure Z (1.5h)',
         raw: this.formatSigned(f24.bp_h1_z72, 2),
         contrib: comp.z72,
-        tip: 'Current Buy Pressure (H=1%) vs its own 72h average. Positive Z = stronger buying demand than usual (bullish); negative = heavier sell pressure (bearish).',
+        tip: `1.5h-smoothed Buy Pressure (H=1%) vs its own 72h baseline. Higher Z = stronger buying demand. ${fmtEffect(comp.z72)}`,
       },
       {
         key: 'ofi24',
         label: '24h Order Flow',
         raw: this.formatSigned(f24.ofi_24h, 2),
         contrib: comp.ofi24,
-        tip: 'Net 24h change in near-book Buy vs Sell depth. Positive = bids grew faster than asks (bullish); negative = sell walls built up (bearish).',
+        tip: `Net 24h change in near-book Buy vs Sell depth. Positive = bids built faster than asks. ${fmtEffect(comp.ofi24)}`,
       },
       {
         key: 'neg_d7',
         label: 'vs 7d Avg',
         raw: this.formatSigned(f24.dist_ma_7d_pct, 1, '%'),
         contrib: comp.neg_d7,
-        tip: `Mean reversion: price is ${fmtDir(f24.dist_ma_7d_pct, 'above 7d avg → pullback pressure (bearish)', 'below 7d avg → rebound potential (bullish)') || 'compared to 7d average'}.`,
+        tip: `Mean-reversion factor vs 7-day average price, standardized against the 30d group mean. Far above avg leans bearish; far below leans bullish. ${fmtEffect(comp.neg_d7)}`,
       },
       {
         key: 'neg_pp3',
         label: '3d Supply ΔPP',
         raw: this.formatSigned(f24.pp_chg_72h_pct, 1, '%'),
         contrib: comp.neg_pp3,
-        tip: `Global company production ${f24.pp_chg_72h_pct !== null && f24.pp_chg_72h_pct !== undefined ? (Number(f24.pp_chg_72h_pct) < 0 ? `fell ${Math.abs(Number(f24.pp_chg_72h_pct)).toFixed(1)}% over 3d → tighter supply (bullish)` : `rose ${Number(f24.pp_chg_72h_pct).toFixed(1)}% over 3d → extra supply (bearish)`) : 'change over 3 days'}.`,
+        tip: `3-day global production change, standardized against the 30d group trend. Falling output tightens supply (bullish); rising output adds supply (bearish). ${fmtEffect(comp.neg_pp3)}`,
       },
       {
         key: 'neg_rel',
         label: 'Rel Margin',
         raw: this.formatSigned(f24.rel_max_pp_pct, 1, '%'),
         contrib: comp.neg_rel,
-        tip: `Profitability is ${fmtDir(f24.rel_max_pp_pct, 'above market median → attracts more producers (bearish)', 'below market median → producers leave, tightening supply (bullish)') || 'compared to market median'}.`,
+        tip: `Profitability vs market median, standardized against the 30d group mean. High margin attracts new producers (bearish); low margin trims supply (bullish). ${fmtEffect(comp.neg_rel)}`,
       },
     ];
 
@@ -202,7 +207,7 @@ export class ProfitabilityView {
         const dirClass = c > 0.005 ? 'pos' : c < -0.005 ? 'neg' : 'neu';
         const valClass = c > 0.005 ? 'text-buy' : c < -0.005 ? 'text-sell' : 'text-muted';
         return `
-          <div class="factor-bar-row" title="${escapeHtml(f.tip || '')}">
+          <div class="factor-bar-row has-popover" tabindex="0" data-stop-prop="1">
             <div class="factor-bar-label">
               <span>${escapeHtml(f.label)}</span>
               <span class="mono text-muted">${escapeHtml(f.raw)}</span>
@@ -212,6 +217,7 @@ export class ProfitabilityView {
               <div class="factor-bar-fill ${dirClass}" style="width:${pct / 2}%"></div>
             </div>
             <div class="factor-bar-contrib mono ${valClass}">${this.formatSigned(c, 2)}</div>
+            <div class="factor-popover" role="tooltip">${escapeHtml(f.tip || '')}</div>
           </div>
         `;
       })
@@ -246,7 +252,7 @@ export class ProfitabilityView {
     if (!codes.length) {
       tbody.innerHTML = `
         <tr>
-          <td colspan="4" class="text-center text-muted" style="padding:28px">
+          <td colspan="5" class="text-center text-muted" style="padding:28px">
             No items available.
           </td>
         </tr>
@@ -273,9 +279,12 @@ export class ProfitabilityView {
                 <div class="item-name-line">
                   ${renderItemName(meta)}
                 </div>
-                ${this.renderForecast24hBadge(it.forecast_24h)}
+                <div class="mobile-only">${this.renderForecast24hBadge(it.forecast_24h, true)}</div>
               </div>
             </div>
+          </td>
+          <td class="desktop-only-col">
+            ${this.renderForecast24hBadge(it.forecast_24h, false)}
           </td>
           <td class="text-right">
             <div class="bid-ask-inline mono">
@@ -352,6 +361,14 @@ export class ProfitabilityView {
             .join('')
         : `<div class="formula-line sub-ingredient"><span class="text-muted">No raw ingredients required (Base Resource)</span><span class="mono">0.000 ₿</span></div>`;
 
+    const hasIngredients = Boolean(it.ingredients && it.ingredients.length);
+    const minBadgeText = hasIngredients
+      ? 'Fast Trade (Sell to Buyers • Buy from Sellers)'
+      : 'Fast Trade (Sell to Buyers)';
+    const maxBadgeText = hasIngredients
+      ? 'Own Orders (Place Sell Order • Buy via Buy Orders)'
+      : 'Own Orders (Place Sell Order)';
+
     const encCode = encodeURIComponent(code);
     const crossLinksHtml = `
       <div class="drawer-cross-links">
@@ -364,7 +381,7 @@ export class ProfitabilityView {
 
     return `
       <tr class="drawer-row">
-        <td colspan="4">
+        <td colspan="5">
           <div class="drawer-container">
             <div class="drawer-top-strip">
               <div class="drawer-meta-info">
@@ -372,17 +389,17 @@ export class ProfitabilityView {
                   <span>${escapeHtml(meta.name)}</span>
                 </div>
                 <div class="drawer-meta-subtitle">
-                  Buy Orders (Bid): <span class="text-buy">${formatPrice(it.bid)} ₿</span> •
-                  Sell Orders (Ask): <span class="text-sell">${formatPrice(it.ask)} ₿</span> •
-                  Avg: ${formatPrice(it.avg)} ₿
+                  Buy Orders (Bid): <span class="text-buy nowrap">${formatPrice(it.bid)} ₿</span> •
+                  Sell Orders (Ask): <span class="text-sell nowrap">${formatPrice(it.ask)} ₿</span> •
+                  Avg: <span class="nowrap">${formatPrice(it.avg)} ₿</span>
                 </div>
                 ${crossLinksHtml}
               </div>
 
               <div class="sparkline-box" title="7-Day Profitability Trend (Solid: Min ₿/PP, Dashed: Max ₿/PP)">
                 <div class="sparkline-labels">
-                  <span class="text-pp">7D Min: ${formatPPPrice(it.min_pp)}</span>
-                  <span class="text-buy">7D Max: ${formatPPPrice(it.max_pp)}</span>
+                  <span class="text-pp nowrap">Min ₿/PP: ${formatPPPrice(it.min_pp)}</span>
+                  <span class="text-buy nowrap">Max ₿/PP: ${formatPPPrice(it.max_pp)}</span>
                 </div>
                 <div class="sparkline-canvas-wrap">
                   ${sparkSvg}
@@ -395,10 +412,10 @@ export class ProfitabilityView {
               <div class="recipe-card conservative">
                 <div class="recipe-card-header">
                   <span class="recipe-card-title text-pp">Min ₿/PP</span>
-                  <span class="recipe-card-badge">Fast Trade (Sell to Buyers • Buy from Sellers)</span>
+                  <span class="recipe-card-badge">${minBadgeText}</span>
                 </div>
                 <div class="formula-line">
-                  <span>Sell 1× ${escapeHtml(meta.name)} <span class="text-muted mono">(Top-3 Buy)</span></span>
+                  <span>Sell 1 × ${escapeHtml(meta.name)} <span class="text-muted mono">(Top-3 Buy)</span></span>
                   <span class="mono text-buy">+${formatPrice(it.bid)} ₿</span>
                 </div>
                 ${ingredientsMinHtml}
@@ -418,10 +435,10 @@ export class ProfitabilityView {
               <div class="recipe-card optimistic">
                 <div class="recipe-card-header">
                   <span class="recipe-card-title text-buy">Max ₿/PP</span>
-                  <span class="recipe-card-badge">Own Orders (Place Sell Order • Buy via Buy Orders)</span>
+                  <span class="recipe-card-badge">${maxBadgeText}</span>
                 </div>
                 <div class="formula-line">
-                  <span>Sell 1× ${escapeHtml(meta.name)} <span class="text-muted mono">(Top-3 Sell)</span></span>
+                  <span>Sell 1 × ${escapeHtml(meta.name)} <span class="text-muted mono">(Top-3 Sell)</span></span>
                   <span class="mono text-buy">+${formatPrice(it.ask)} ₿</span>
                 </div>
                 ${ingredientsMaxHtml}
@@ -458,6 +475,21 @@ export class ProfitabilityView {
         this.render();
       });
     });
+
+    const mobileSortTh = this.mountEl.querySelector('th[data-mobile-sort]');
+    if (mobileSortTh) {
+      mobileSortTh.addEventListener('click', () => {
+        if (window.innerWidth > 768) return;
+        const field = mobileSortTh.dataset.mobileSort;
+        if (this.sortField === field) {
+          this.sortDesc = !this.sortDesc;
+        } else {
+          this.sortField = field;
+          this.sortDesc = true;
+        }
+        this.render();
+      });
+    }
   }
 
   setupLazyChart() {

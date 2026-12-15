@@ -104,11 +104,6 @@ class DataStore {
     }
     return this.meta.items[code];
   }
-
-  clearCache() {
-    this.cache.clear();
-    this.meta = null;
-  }
 }
 
 export const store = new DataStore();

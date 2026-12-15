@@ -12,6 +12,24 @@ import {
 } from '../utils/format.js';
 import { renderEntityInline, renderTierPills } from '../components/entityBadge.js';
 
+const CANONICAL_LINE_ORDER = [
+  'fish', 'cookedFish',
+  'livestock', 'steak',
+  'grain', 'bread',
+  'coca', 'cocain',
+  'petroleum', 'oil',
+  'lead', 'lightAmmo', 'ammo', 'heavyAmmo',
+  'iron', 'steel',
+  'limestone', 'concrete',
+  'wood', 'paper',
+  'case1', 'case2', 'scraps',
+];
+
+function fmtPcs(val) {
+  const n = Number(val) || 0;
+  return `${formatInt(n)} ${n === 1 ? 'pc' : 'pcs'}`;
+}
+
 /**
  * View Module: Market Subtab 3 — Top-25 Market Leaderboards.
  * Supports:
@@ -104,7 +122,7 @@ export class LeaderboardsView {
           primaryLabel: 'Active Sell (PP)',
           primaryFormat: (v) => `${formatInt(v)} PP`,
           secondaryFormat: (v, entry) =>
-            v > 0 && v !== entry?.value ? `${formatInt(v)} pcs` : '',
+            v > 0 && v !== entry?.value ? fmtPcs(v) : '',
           list: block.live_depth?.top_sellers_pp || [],
         };
       }
@@ -141,10 +159,10 @@ export class LeaderboardsView {
       return {
         primaryLabel: itemMeta.pp > 0 ? `${itemMeta.short || itemMeta.name} Supply (PP)` : `${itemMeta.short || itemMeta.name} (Units)`,
         primaryFormat: (v) =>
-          itemMeta.pp > 0 ? `${formatInt(v * itemMeta.pp)} PP` : `${formatInt(v)} pcs`,
+          itemMeta.pp > 0 ? `${formatInt(v * itemMeta.pp)} PP` : fmtPcs(v),
         secondaryFormat: (v, entry) =>
           itemMeta.pp > 1
-            ? `${formatInt(entry?.value)} pcs (${formatPct(v, 1)})`
+            ? `${fmtPcs(entry?.value)} (${formatPct(v, 1)})`
             : `${formatPct(v, 1)} share`,
         list: block.live_depth?.top_sellers || [],
       };
@@ -154,7 +172,7 @@ export class LeaderboardsView {
         primaryLabel: `${itemMeta.short || itemMeta.name} Bids (₿)`,
         primaryFormat: (v) => `${formatMoney(v)} ₿`,
         secondaryFormat: (v) =>
-          itemMeta.pp > 0 ? `${formatInt(v * itemMeta.pp)} PP` : `${formatInt(v)} pcs`,
+          itemMeta.pp > 0 ? `${formatInt(v * itemMeta.pp)} PP` : fmtPcs(v),
         list: block.live_depth?.top_buyers || [],
       };
     }
@@ -171,7 +189,7 @@ export class LeaderboardsView {
         : `Earned on ${itemMeta.short || itemMeta.name} (${this.window.toUpperCase()})`,
       primaryFormat: (v) => `${formatMoney(v)} ₿`,
       secondaryFormat: (v) =>
-        itemMeta.pp > 0 ? `${formatInt(v * itemMeta.pp)} PP` : `${formatInt(v)} pcs`,
+        itemMeta.pp > 0 ? `${formatInt(v * itemMeta.pp)} PP` : fmtPcs(v),
       list,
     };
   }
@@ -179,10 +197,15 @@ export class LeaderboardsView {
   render() {
     if (!this.mountEl || !this.data) return;
 
+    const prodLines = store.meta && store.meta.production_lines;
+    const orderedRef = prodLines ? Object.values(prodLines).flat() : CANONICAL_LINE_ORDER;
+    const orderIdx = new Map(orderedRef.map((c, idx) => [c, idx]));
+
     const allItemCodes = Object.keys((store.meta && store.meta.items) || {}).sort((a, b) => {
-      const nA = store.getItemMeta(a)?.name || a;
-      const nB = store.getItemMeta(b)?.name || b;
-      return nA.localeCompare(nB);
+      const idxA = orderIdx.has(a) ? orderIdx.get(a) : 999;
+      const idxB = orderIdx.has(b) ? orderIdx.get(b) : 999;
+      if (idxA !== idxB) return idxA - idxB;
+      return (store.getItemMeta(a)?.name || a).localeCompare(store.getItemMeta(b)?.name || b);
     });
     const itemPillsHtml = allItemCodes
       .map((code) => {
@@ -269,12 +292,13 @@ export class LeaderboardsView {
 
       <!-- Leaderboard Table Card (Starts directly with table header, no extra banner) -->
       <div class="table-card">
-        <table class="terminal-table">
+        <table class="terminal-table lb-table ${this.scope === 'all' ? 'lb-scope-all' : 'lb-scope-item'}">
           <thead>
             <tr>
-              <th style="width:52px;text-align:center">#</th>
+              <th style="width:46px;text-align:center">#</th>
               <th style="text-align:left">Participant</th>
-              <th style="width:38%;text-align:right">${escapeHtml(activeBoard.primaryLabel)}</th>
+              ${this.scope === 'all' ? '<th class="desktop-only-col" style="width:32%;text-align:left">Top Items</th>' : ''}
+              <th class="lb-val-col" style="text-align:right">${escapeHtml(activeBoard.primaryLabel)}</th>
             </tr>
           </thead>
           <tbody data-role="lb-tbody">
@@ -287,12 +311,57 @@ export class LeaderboardsView {
     this.bindEvents();
   }
 
+  renderTopItemsPreview(entry) {
+    const breakdown = entry.by_item || [];
+    if (!breakdown.length) return '<span class="text-muted mono" style="font-size:0.74rem">—</span>';
+
+    const usePp = this.metric === 'live_sell';
+    const scored = breakdown
+      .map((b) => {
+        const meta = store.getItemMeta(b.item);
+        const weight = usePp
+          ? Number(b.pp) > 0
+            ? Number(b.pp)
+            : meta.pp > 0
+              ? (Number(b.units) || 0) * meta.pp
+              : Number(b.units) || 0
+          : Number(b.money) || 0;
+        return { code: b.item, meta, weight };
+      })
+      .filter((x) => x.weight > 0)
+      .sort((a, b) => b.weight - a.weight);
+
+    const totalW = scored.reduce((s, x) => s + x.weight, 0) || 1;
+    const top3 = scored.slice(0, 3);
+    const extra = scored.length - top3.length;
+
+    const pills = top3
+      .map((x) => {
+        const pct = Math.max(1, Math.round((x.weight / totalW) * 100));
+        return `
+          <span class="lb-top-item-pill" title="${escapeHtml(x.meta.name)}: ${pct}%">
+            <img src="assets/${escapeHtml(x.code)}.webp" alt="" class="lb-top-item-icon" loading="lazy" />
+            <span class="mono">${pct}%</span>
+          </span>
+        `;
+      })
+      .join('');
+
+    return `
+      <div class="lb-top-items-cell">
+        ${pills}
+        ${extra > 0 ? `<span class="lb-top-item-more mono">+${extra}</span>` : ''}
+      </div>
+    `;
+  }
+
   renderLeaderboardRows(board) {
+    const colSpan = this.scope === 'all' ? 4 : 3;
     const list = board.list || [];
     if (!list.length) {
       return `
         <tr>
-          <td colspan="3" class="text-center text-muted" style="padding:28px">
+          <td colspan="${colSpan}" class="text-center text-muted" style="padding:28px">
             No participants found for this leaderboard filter.
           </td>
         </tr>
@@ -315,11 +384,12 @@ export class LeaderboardsView {
             <span class="rank-badge ${rankClass}">#${rank}</span>
           </td>
           <td>
-            <div style="display:flex;align-items:center;gap:8px;min-width:0">
+            <div class="lb-participant-cell">
               <span class="expand-caret">▶</span>
               ${renderEntityInline(entry, true)}
             </div>
           </td>
+          ${this.scope === 'all' ? `<td class="desktop-only-col">${this.renderTopItemsPreview(entry)}</td>` : ''}
           <td class="text-right">
             <span class="metric-primary text-buy">${escapeHtml(primaryStr)}</span>
             ${secondaryStr ? `<span class="metric-sub">${escapeHtml(secondaryStr)}</span>` : ''}
@@ -328,19 +398,19 @@ export class LeaderboardsView {
       `);
 
       if (isExpanded) {
-        rowsHtml.push(this.renderParticipantBreakdown(entry));
+        rowsHtml.push(this.renderParticipantBreakdown(entry, colSpan));
       }
     });
 
     return rowsHtml.join('');
   }
 
-  renderParticipantBreakdown(entry) {
+  renderParticipantBreakdown(entry, colSpan = 3) {
     const breakdown = entry.by_item || [];
     if (!breakdown.length) {
       return `
         <tr class="drawer-row">
-          <td colspan="3">
+          <td colspan="${colSpan}">
             <div class="drawer-container">
               <span class="text-muted">No per-commodity breakdown available.</span>
             </div>
@@ -366,12 +436,12 @@ export class LeaderboardsView {
                 <img src="assets/${escapeHtml(code)}.webp" alt="" style="width:22px;height:22px;object-fit:contain" />
                 <strong style="font-size:0.82rem">${renderItemName(meta)}</strong>
               </div>
-              ${b.avg_price > 0 ? `<span class="text-muted mono" style="font-size:0.7rem">~${formatPrice(b.avg_price)} ₿</span>` : ''}
+              ${b.avg_price > 0 ? `<span class="text-muted mono nowrap" style="font-size:0.7rem">~${formatPrice(b.avg_price)} ₿</span>` : ''}
             </div>
             <div class="mono lb-commodity-stats">
               <span class="lb-commodity-vol">
                 ${itemPp > 0 ? `<span class="text-pp">${formatInt(itemPp)} PP</span>` : ''}
-                ${showPcs ? `<span class="text-secondary">${formatInt(b.units)} pcs</span>` : ''}
+                ${showPcs ? `<span class="text-secondary">${fmtPcs(b.units)}</span>` : ''}
               </span>
               ${b.money > 0 ? `<span class="text-btc nowrap">${formatMoney(b.money)} ₿</span>` : ''}
             </div>
@@ -383,7 +453,7 @@ export class LeaderboardsView {
 
     return `
       <tr class="drawer-row">
-        <td colspan="3">
+        <td colspan="${colSpan}">
           <div class="drawer-container">
             <div class="top3-strip-label">
               <span>Commodity Breakdown (${breakdown.length} item${breakdown.length > 1 ? 's' : ''})</span>

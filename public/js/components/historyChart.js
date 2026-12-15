@@ -68,7 +68,7 @@ export class HistoryChartWidget {
     historyKey = 'items',
     customEntities = null,
     defaultVisibleCount = 0,
-    defaultVisibleSort = 'order', // 'order' | 'extreme50'
+    defaultVisibleSort = 'order', // 'order' | 'extreme50' | 'top'
     yFormatter = (v) => v,
   }) {
     this.mountEl = mountEl;
@@ -101,6 +101,28 @@ export class HistoryChartWidget {
     liveChartWidgets.delete(this);
   }
 
+  applyDefaultVisiblePreset() {
+    if (this.defaultVisibleCount <= 0) return;
+    let codes = this.getAvailableItemCodes();
+    const mDef = this.getActiveMetricDef();
+    const sortMode =
+      mDef && mDef.presetSort ? mDef.presetSort : this.defaultVisibleSort;
+
+    if (sortMode === 'extreme50') {
+      codes = [...codes].sort((a, b) => {
+        const da = Math.abs(this.getLatestValueForCode(a) - 50);
+        const db = Math.abs(this.getLatestValueForCode(b) - 50);
+        return db - da;
+      });
+    } else if (sortMode === 'top') {
+      codes = [...codes].sort(
+        (a, b) => this.getLatestValueForCode(b) - this.getLatestValueForCode(a)
+      );
+    }
+    this.hiddenItems.clear();
+    codes.slice(this.defaultVisibleCount).forEach((c) => this.hiddenItems.add(c));
+  }
+
   setData(historyData) {
     if (this.chartInstance) {
       this.chartInstance.destroy();
@@ -108,16 +130,7 @@ export class HistoryChartWidget {
     }
     this.historyData = historyData;
     if (this.defaultVisibleCount > 0) {
-      let codes = this.getAvailableItemCodes();
-      if (this.defaultVisibleSort === 'extreme50') {
-        codes = [...codes].sort((a, b) => {
-          const da = Math.abs(this.getLatestValueForCode(a) - 50);
-          const db = Math.abs(this.getLatestValueForCode(b) - 50);
-          return db - da;
-        });
-      }
-      this.hiddenItems.clear();
-      codes.slice(this.defaultVisibleCount).forEach((c) => this.hiddenItems.add(c));
+      this.applyDefaultVisiblePreset();
     }
     this.renderShell();
     this.updateChart();
@@ -253,6 +266,21 @@ export class HistoryChartWidget {
       </button>
     `;
 
+    const topPresetBtnHtml =
+      this.defaultVisibleCount > 0
+        ? `
+      <button
+        type="button"
+        class="chart-item-chip chart-preset-chip"
+        data-action="preset-top"
+        title="Show Top ${this.defaultVisibleCount} items for the active metric"
+      >
+        <span class="chart-chip-bar" style="background:var(--color-btc)"></span>
+        <span class="chart-chip-name">★ Top ${this.defaultVisibleCount}</span>
+      </button>
+    `
+        : '';
+
     const chipsHtml = itemCodes
       .map((code) => {
         const meta = this.getEntityMeta(code);
@@ -303,6 +331,7 @@ export class HistoryChartWidget {
         <!-- Compact Interactive Item Chips with Live Scrubbed Values -->
         <div class="chart-chips-grid ${itemCodes.length > 25 ? 'is-scrollable' : ''}" data-role="chips-grid">
           ${toggleAllBtnHtml}
+          ${topPresetBtnHtml}
           ${chipsHtml}
         </div>
       </div>
@@ -342,6 +371,15 @@ export class HistoryChartWidget {
         } else {
           this.hiddenItems.clear();
         }
+        this.syncChipClasses();
+        this.updateChart();
+      });
+    }
+
+    const btnTopPreset = this.mountEl.querySelector('[data-action="preset-top"]');
+    if (btnTopPreset) {
+      btnTopPreset.addEventListener('click', () => {
+        this.applyDefaultVisiblePreset();
         this.syncChipClasses();
         this.updateChart();
       });
@@ -491,19 +529,24 @@ export class HistoryChartWidget {
     tooltipEl.hidden = false;
 
     const canvasWidth = chart.width || 600;
+    const area = chart.chartArea || { left: 56, right: canvasWidth - 14, top: 8, bottom: (chart.height || 300) - 24 };
+    const midX = (area.left + area.right) / 2;
     const caretX = tooltip.caretX || 0;
+    const maxH = Math.max(120, Math.round(area.bottom - area.top - 14));
+    tooltipEl.style.maxHeight = `${maxH}px`;
+
     if (isMobile) {
-      tooltipEl.style.left = '8px';
+      tooltipEl.style.left = `${Math.max(8, Math.round(area.left) + 6)}px`;
       tooltipEl.style.right = 'auto';
-      tooltipEl.style.top = '8px';
-    } else if (caretX > canvasWidth * 0.52) {
-      tooltipEl.style.left = '14px';
+      tooltipEl.style.top = `${Math.max(6, Math.round(area.top) + 4)}px`;
+    } else if (caretX > midX) {
+      tooltipEl.style.left = `${Math.round(area.left) + 10}px`;
       tooltipEl.style.right = 'auto';
-      tooltipEl.style.top = '10px';
+      tooltipEl.style.top = `${Math.max(8, Math.round(area.top) + 6)}px`;
     } else {
       tooltipEl.style.left = 'auto';
-      tooltipEl.style.right = '14px';
-      tooltipEl.style.top = '10px';
+      tooltipEl.style.right = `${Math.max(10, Math.round(canvasWidth - area.right) + 10)}px`;
+      tooltipEl.style.top = `${Math.max(8, Math.round(area.top) + 6)}px`;
     }
   }
 
@@ -512,6 +555,8 @@ export class HistoryChartWidget {
     const rawLabels = this.historyData.labels || [];
     const itemsMap = this.getSeriesMap();
     if (!rawLabels.length) return;
+
+    this.hideExternalTooltip();
 
     const pObj = this.periods.find((p) => p.key === this.activePeriod) || this.periods[0];
     const latestTs = rawLabels[rawLabels.length - 1];

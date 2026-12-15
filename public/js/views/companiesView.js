@@ -70,6 +70,7 @@ export class CompaniesView {
     this.historyData = null;
     this.subtab = 'items'; // 'items' | 'countries'
     this.countrySearchQuery = '';
+    this.hideEmptyCountries = true;
 
     // Sorting state per subtab
     this.itemSortField = 'pp_hr'; // 'name' | 'companies' | 'pp_hr' | 'wages_hr'
@@ -80,6 +81,7 @@ export class CompaniesView {
 
     this.expandedItems = new Set();
     this.expandedCountries = new Set();
+    this.expandedRegionCountries = new Set();
     this.chartWidget = null;
   }
 
@@ -152,24 +154,52 @@ export class CompaniesView {
         (Number(c.mgr_wages_hr) || 0) * mgrRate;
     }
 
-    const searchHtml =
+    const emptyCountriesCount = Object.values(countriesMap).filter(
+      (c) => (Number(c.companies) || 0) === 0
+    ).length;
+
+    const countriesToolbarHtml =
       this.subtab === 'countries'
         ? `
-        <div class="toolbar-right">
-          <div class="search-box">
-            <svg class="search-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2">
-              <circle cx="8.5" cy="8.5" r="5.5" />
-              <path d="M13 13l4 4" stroke-linecap="round" />
-            </svg>
-            <input
-              type="search"
-              class="search-input"
-              data-role="comp-country-search"
-              placeholder="Search country..."
-              value="${escapeHtml(this.countrySearchQuery)}"
-            />
-          </div>
-        </div>`
+      <div class="countries-toolbar">
+        <div class="search-box countries-search-box">
+          <svg class="search-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="8.5" cy="8.5" r="5.5" />
+            <path d="M13 13l4 4" stroke-linecap="round" />
+          </svg>
+          <input
+            type="search"
+            id="comp-country-search"
+            name="country_search"
+            aria-label="Search country"
+            class="search-input"
+            data-role="comp-country-search"
+            placeholder="Search country..."
+            value="${escapeHtml(this.countrySearchQuery)}"
+          />
+          <button
+            type="button"
+            class="search-clear-btn"
+            data-action="clear-country-search"
+            aria-label="Clear search"
+            ${this.countrySearchQuery ? '' : 'hidden'}
+          >✕</button>
+        </div>
+        ${
+          emptyCountriesCount > 0
+            ? `
+        <button
+          type="button"
+          class="filter-pill ${this.hideEmptyCountries ? 'active' : ''}"
+          data-action="toggle-empty-countries"
+          title="Hide countries with 0 active companies"
+        >
+          <span>Hide empty</span>
+          <span class="count-tag">${emptyCountriesCount}</span>
+        </button>`
+            : ''
+        }
+      </div>`
         : '';
 
     this.mountEl.innerHTML = `
@@ -187,7 +217,6 @@ export class CompaniesView {
             <span class="pill-badge">${countriesCount}</span>
           </button>
         </div>
-        ${searchHtml}
       </div>
 
       <!-- Global KPI Summary Ribbon -->
@@ -205,7 +234,7 @@ export class CompaniesView {
         <div class="kpi-card">
           <div class="kpi-label">Global Output (PP/hr)</div>
           <div class="kpi-value mono text-pp">
-            ${formatMetric(summary.total_pp_hr)} PP/h
+            ${formatMetric(summary.total_pp_hr)} PP/hr
           </div>
           <div class="kpi-sub mono">
             ${formatMetric(summary.total_pp_24h)} PP / 24h
@@ -215,7 +244,7 @@ export class CompaniesView {
         <div class="kpi-card">
           <div class="kpi-label">Total Wages (Emp + Mgr)</div>
           <div class="kpi-value mono text-btc">
-            ${formatMetric(summary.total_wages_hr)} ₿/h
+            ${formatMetric(summary.total_wages_hr)} ₿/hr
           </div>
           <div class="kpi-sub mono">
             ${formatMetric(summary.total_wages_24h)} ₿ / 24h
@@ -225,13 +254,15 @@ export class CompaniesView {
         <div class="kpi-card">
           <div class="kpi-label">Total Tax (Emp + Mgr)</div>
           <div class="kpi-value mono text-buy">
-            +${formatMetric(globalWageTaxHr)} ₿/h
+            +${formatMetric(globalWageTaxHr)} ₿/hr
           </div>
           <div class="kpi-sub mono">
             +${formatMetric(globalWageTaxHr * 24)} ₿ / 24h
           </div>
         </div>
       </div>
+
+      ${countriesToolbarHtml}
 
       <!-- Main Data Table Card -->
       <div class="table-card" data-role="table-wrap">
@@ -414,11 +445,11 @@ export class CompaniesView {
             ${this.renderShareSubLine(it.companies_share_pct, 'var(--accent-primary)')}
           </td>
           <td class="text-right">
-            <span class="metric-primary text-pp">${formatMetric(it.pp_hr)} <span class="desktop-only">PP/h</span></span>
+            <span class="metric-primary text-pp">${formatMetric(it.pp_hr)} <span class="desktop-only">PP/hr</span></span>
             ${this.renderShareSubLine(it.pp_share_pct, 'var(--color-pp)')}
           </td>
           <td class="text-right">
-            <span class="metric-primary text-btc">${formatMetric(it.wages_hr)} <span class="desktop-only">₿/h</span><span class="mobile-only">₿</span></span>
+            <span class="metric-primary text-btc">${formatMetric(it.wages_hr)} <span class="desktop-only">₿/hr</span><span class="mobile-only">₿</span></span>
           </td>
         </tr>
       `);
@@ -455,6 +486,13 @@ export class CompaniesView {
       <tr class="drawer-row">
         <td colspan="4">
           <div class="drawer-container">
+            <div class="drawer-cross-links" style="margin-top:0;margin-bottom:2px">
+              <a href="#profitability?item=${encodeURIComponent(code)}" class="drawer-quick-link" data-stop-prop="1">Profitability ↗</a>
+              <a href="#market/orderbook?item=${encodeURIComponent(code)}" class="drawer-quick-link" data-stop-prop="1">Order Book ↗</a>
+              <a href="#market/trades?item=${encodeURIComponent(code)}" class="drawer-quick-link" data-stop-prop="1">Trades ↗</a>
+              <a href="#market/analytics?item=${encodeURIComponent(code)}" class="drawer-quick-link" data-stop-prop="1">Analytics ↗</a>
+            </div>
+
             <div class="recipe-grid">
               <!-- Card 1: Production & Market Absorption (Output vs Market) -->
               <div class="recipe-card conservative">
@@ -464,11 +502,11 @@ export class CompaniesView {
                 </div>
                 <div class="formula-line">
                   <span>Daily Output (24h)</span>
-                  <span class="mono text-pp">${formatMetric(it.pp_24h)} PP</span>
+                  <span class="mono text-pp nowrap">${formatMetric(it.pp_24h)} PP</span>
                 </div>
                 <div class="formula-line">
                   <span>Market Volume (24h)</span>
-                  <span class="mono text-btc">${formatMetric(it.traded_pp_24h)} PP</span>
+                  <span class="mono text-btc nowrap">${formatMetric(it.traded_pp_24h)} PP</span>
                 </div>
                 <div class="formula-result-banner">
                   <span class="text-secondary">Traded vs Output (24h)</span>
@@ -484,24 +522,17 @@ export class CompaniesView {
                 </div>
                 <div class="formula-line">
                   <span>Employees (1h / 24h)</span>
-                  <span class="mono">${formatMetric(it.emp_wages_hr)} ₿/h • ${formatMetric((it.emp_wages_hr || 0) * 24)} ₿</span>
+                  <span class="mono nowrap">${formatMetric(it.emp_wages_hr)} ₿/hr • ${formatMetric((it.emp_wages_hr || 0) * 24)} ₿</span>
                 </div>
                 <div class="formula-line">
                   <span>Managers (1h / 24h)</span>
-                  <span class="mono">${formatMetric(it.mgr_wages_hr)} ₿/h • ${formatMetric((it.mgr_wages_hr || 0) * 24)} ₿</span>
+                  <span class="mono nowrap">${formatMetric(it.mgr_wages_hr)} ₿/hr • ${formatMetric((it.mgr_wages_hr || 0) * 24)} ₿</span>
                 </div>
                 <div class="formula-result-banner">
                   <span class="text-secondary">Daily Payroll (24h)</span>
-                  <strong class="text-btc">${formatMetric(it.wages_24h)} ₿ / 24h</strong>
+                  <strong class="text-btc nowrap">${formatMetric(it.wages_24h)} ₿ / 24h</strong>
                 </div>
               </div>
-            </div>
-
-            <div class="drawer-cross-links">
-              <a href="#profitability?item=${encodeURIComponent(code)}" class="drawer-quick-link" data-stop-prop="1">Profitability ↗</a>
-              <a href="#market/orderbook?item=${encodeURIComponent(code)}" class="drawer-quick-link" data-stop-prop="1">Order Book ↗</a>
-              <a href="#market/trades?item=${encodeURIComponent(code)}" class="drawer-quick-link" data-stop-prop="1">Trades ↗</a>
-              <a href="#market/analytics?item=${encodeURIComponent(code)}" class="drawer-quick-link" data-stop-prop="1">Analytics ↗</a>
             </div>
           </div>
         </td>
@@ -529,12 +560,17 @@ export class CompaniesView {
 
     return Object.keys(countriesMap)
       .filter((cKey) => {
-        if (!q) return true;
         const c = countriesMap[cKey];
-        return (
-          cKey.toLowerCase().includes(q) ||
-          (c.name && c.name.toLowerCase().includes(q))
-        );
+        if (q) {
+          return (
+            cKey.toLowerCase().includes(q) ||
+            (c.name && c.name.toLowerCase().includes(q))
+          );
+        }
+        if (this.hideEmptyCountries && (Number(c.companies) || 0) === 0) {
+          return false;
+        }
+        return true;
       })
       .sort((a, b) => {
         const cA = countriesMap[a];
@@ -611,10 +647,10 @@ export class CompaniesView {
             ${this.renderShareSubLine(c.companies_share_pct, 'var(--accent-primary)')}
           </td>
           <td class="text-right">
-            <span class="metric-primary text-btc">${formatMetric(c.wages_hr)} <span class="desktop-only">₿/h</span><span class="mobile-only">₿</span></span>
+            <span class="metric-primary text-btc">${formatMetric(c.wages_hr)} <span class="desktop-only">₿/hr</span><span class="mobile-only">₿</span></span>
           </td>
           <td class="text-right">
-            <span class="metric-primary text-buy">+${formatMetric(wageTaxHr)} <span class="desktop-only">₿/h</span><span class="mobile-only">₿</span></span>
+            <span class="metric-primary text-buy">+${formatMetric(wageTaxHr)} <span class="desktop-only">₿/hr</span><span class="mobile-only">₿</span></span>
           </td>
         </tr>
       `);
@@ -637,6 +673,19 @@ export class CompaniesView {
         this.renderCountriesRows();
       });
     });
+
+    tbody.querySelectorAll('[data-toggle-regions]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const cKey = btn.dataset.toggleRegions;
+        if (this.expandedRegionCountries.has(cKey)) {
+          this.expandedRegionCountries.delete(cKey);
+        } else {
+          this.expandedRegionCountries.add(cKey);
+        }
+        this.renderCountriesRows();
+      });
+    });
   }
 
   renderCountryDrawer(cKey, c) {
@@ -650,9 +699,12 @@ export class CompaniesView {
     const regions = [...(c.regions || [])].sort(
       (a, b) => (Number(b.wages_hr) || 0) - (Number(a.wages_hr) || 0)
     );
+    const REGION_LIMIT = 10;
+    const isFullRegions = this.expandedRegionCountries.has(cKey);
+    const visibleRegions = isFullRegions ? regions : regions.slice(0, REGION_LIMIT);
 
-    const regionRowsHtml = regions.length
-      ? regions
+    const regionRowsHtml = visibleRegions.length
+      ? visibleRegions
           .map((r) => {
             const rEmpTax = (Number(r.emp_wages_hr) || 0) * incRate;
             const rMgrTax = (Number(r.mgr_wages_hr) || 0) * mgrRate;
@@ -668,10 +720,10 @@ export class CompaniesView {
                   ${this.renderShareSubLine(r.companies_country_share_pct, 'var(--accent-primary)')}
                 </td>
                 <td class="text-right">
-                  <div class="mono font-semibold text-btc">${formatMetric(r.wages_hr)} ₿/h</div>
+                  <div class="mono font-semibold text-btc nowrap">${formatMetric(r.wages_hr)} ₿/hr</div>
                   <div class="comp-region-tax-sub mono">
                     <div>Emp: ${formatMetric(r.emp_wages_hr)} • Mgr: ${formatMetric(r.mgr_wages_hr)}</div>
-                    <div class="text-buy">Tax: +${formatMetric(rWageTax)} ₿/h</div>
+                    <div class="text-buy nowrap">Tax: +${formatMetric(rWageTax)} ₿/hr</div>
                   </div>
                 </td>
               </tr>
@@ -679,6 +731,22 @@ export class CompaniesView {
           })
           .join('')
       : `<tr><td colspan="3" class="text-center text-muted" style="padding:14px">No regions controlled by this country.</td></tr>`;
+
+    const regionsToggleBtnHtml =
+      regions.length > REGION_LIMIT
+        ? `
+          <button
+            type="button"
+            class="ladder-expand-btn"
+            data-toggle-regions="${escapeHtml(cKey)}"
+          >
+            ${
+              isFullRegions
+                ? `▲ Collapse to Top ${REGION_LIMIT} regions`
+                : `▼ Show all ${regions.length} regions (+${regions.length - REGION_LIMIT} more)`
+            }
+          </button>`
+        : '';
 
     return `
       <tr class="drawer-row">
@@ -688,20 +756,20 @@ export class CompaniesView {
             <div class="comp-country-cards-grid">
               <div class="comp-stat-box">
                 <div class="comp-stat-label">Total Tax (Emp + Mgr)</div>
-                <div class="comp-stat-val mono text-buy">+${formatMetric(totalWageTax)} ₿/h</div>
+                <div class="comp-stat-val mono text-buy">+${formatMetric(totalWageTax)} ₿/hr</div>
                 <div class="comp-stat-sub mono">+${formatMetric(totalWageTax * 24)} ₿ / 24h</div>
               </div>
 
               <div class="comp-stat-box">
                 <div class="comp-stat-label">Employee Tax (${formatPct(taxes.income, 0)})</div>
-                <div class="comp-stat-val mono text-pp">+${formatMetric(empTax)} ₿/h</div>
-                <div class="comp-stat-sub mono">Emp Wages: <span class="text-btc">${formatMetric(c.emp_wages_hr)} ₿/h</span></div>
+                <div class="comp-stat-val mono text-pp">+${formatMetric(empTax)} ₿/hr</div>
+                <div class="comp-stat-sub mono">Emp Wages: <span class="text-btc nowrap">${formatMetric(c.emp_wages_hr)} ₿/hr</span></div>
               </div>
 
               <div class="comp-stat-box">
                 <div class="comp-stat-label">Manager Tax (${formatPct(taxes.manager, 0)})</div>
-                <div class="comp-stat-val mono text-pp">+${formatMetric(mgrTax)} ₿/h</div>
-                <div class="comp-stat-sub mono">Mgr Wages: <span class="text-btc">${formatMetric(c.mgr_wages_hr)} ₿/h</span></div>
+                <div class="comp-stat-val mono text-pp">+${formatMetric(mgrTax)} ₿/hr</div>
+                <div class="comp-stat-sub mono">Mgr Wages: <span class="text-btc nowrap">${formatMetric(c.mgr_wages_hr)} ₿/hr</span></div>
               </div>
             </div>
 
@@ -716,7 +784,7 @@ export class CompaniesView {
                     <tr>
                       <th style="width:36%;text-align:left">Region</th>
                       <th style="width:24%;text-align:right">Companies</th>
-                      <th style="width:40%;text-align:right">Wages &amp; Tax (₿/h)</th>
+                      <th style="width:40%;text-align:right">Wages &amp; Tax (₿/hr)</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -724,6 +792,7 @@ export class CompaniesView {
                   </tbody>
                 </table>
               </div>
+              ${regionsToggleBtnHtml}
             </div>
           </div>
         </td>
@@ -746,9 +815,29 @@ export class CompaniesView {
     });
 
     const countrySearchInput = this.mountEl.querySelector('[data-role="comp-country-search"]');
+    const clearSearchBtn = this.mountEl.querySelector('[data-action="clear-country-search"]');
     if (countrySearchInput) {
       countrySearchInput.addEventListener('input', (e) => {
         this.countrySearchQuery = e.target.value || '';
+        if (clearSearchBtn) clearSearchBtn.hidden = !this.countrySearchQuery;
+        this.renderCountriesRows();
+      });
+    }
+    if (clearSearchBtn && countrySearchInput) {
+      clearSearchBtn.addEventListener('click', () => {
+        this.countrySearchQuery = '';
+        countrySearchInput.value = '';
+        clearSearchBtn.hidden = true;
+        countrySearchInput.focus();
+        this.renderCountriesRows();
+      });
+    }
+
+    const toggleEmptyBtn = this.mountEl.querySelector('[data-action="toggle-empty-countries"]');
+    if (toggleEmptyBtn) {
+      toggleEmptyBtn.addEventListener('click', () => {
+        this.hideEmptyCountries = !this.hideEmptyCountries;
+        toggleEmptyBtn.classList.toggle('active', this.hideEmptyCountries);
         this.renderCountriesRows();
       });
     }
@@ -857,23 +946,26 @@ export class CompaniesView {
             {
               key: 'pp_hr',
               label: 'Output (PP/hr)',
-              yFormatter: (v) => `${formatMetric(v)} PP`,
-              itemFormatter: (v) => `${formatMetric(v)} PP/h`,
+              yFormatter: (v) => `${formatCompact(v)} PP`,
+              itemFormatter: (v) => formatCompact(v),
             },
             {
               key: 'companies',
               label: 'Companies',
-              yFormatter: (v) => formatInt(v),
-              itemFormatter: (v) => formatInt(v),
+              yFormatter: (v) => formatCompact(v),
+              itemFormatter: (v) =>
+                Number(v) >= 10000 ? formatCompact(v) : formatInt(v),
             },
             {
               key: 'wages_hr',
               label: 'Wages (₿/hr)',
-              yFormatter: (v) => `${formatMetric(v)} ₿`,
-              itemFormatter: (v) => `${formatMetric(v)} ₿/h`,
+              yFormatter: (v) => `${formatCompact(v)} ₿`,
+              itemFormatter: (v) => formatCompact(v),
             },
           ],
           defaultMetric: 'traded_pct',
+          defaultVisibleCount: 5,
+          defaultVisibleSort: 'top',
           includeCases: false,
         });
 
