@@ -199,7 +199,7 @@ export class AnalyticsView {
             `;
           })
           .join('')
-      : `<div class="text-muted" style="font-size:0.76rem">Quiet tape — no item ≥ 2.5× hourly vol</div>`;
+      : `<div class="text-muted" style="font-size:0.76rem">Quiet tape — no item ≥ 3.0× hourly vol</div>`;
 
     this.mountEl.innerHTML = `
       <div class="analytics-stack">
@@ -231,7 +231,7 @@ export class AnalyticsView {
         </div>
 
         <div class="pulse-card pulse-card-hot">
-          <div class="pulse-card-label">🔥 Volume Anomalies (Vol 1h ≥ 2.5×)</div>
+          <div class="pulse-card-label">🔥 Volume Anomalies (Vol 1h ≥ 3.0×)</div>
           <div class="hot-anomalies-row">
             ${hotChipsHtml}
           </div>
@@ -454,30 +454,34 @@ export class AnalyticsView {
       return n >= 0 ? `${Math.abs(n).toFixed(1)}${unit} ${posText}` : `${Math.abs(n).toFixed(1)}${unit} ${negText}`;
     };
 
+    const bp6h = it.bp_h1_6h !== null && it.bp_h1_6h !== undefined ? it.bp_h1_6h : it.bp_h1;
+    const z726h =
+      it.bp_h1_z72_6h !== null && it.bp_h1_z72_6h !== undefined ? it.bp_h1_z72_6h : it.bp_h1_z72;
+
     const factors6h = [
       {
         label: 'Buy Pressure (H=1%)',
-        raw: it.bp_h1 !== null && it.bp_h1 !== undefined ? `${Number(it.bp_h1).toFixed(1)}%` : '—',
+        raw: bp6h !== null && bp6h !== undefined ? `${Number(bp6h).toFixed(1)}%` : '—',
         contrib: c6.bp_h1,
-        tip: 'Distance-weighted buy share near the spread (H=1%). Above 50% = bids outweigh asks (bullish); below 50% = asks dominate (bearish).',
+        tip: '45m-smoothed distance-weighted buy share near the spread (H=1%). Above 50% = bids outweigh asks (bullish); below 50% = asks dominate (bearish).',
       },
       {
         label: 'Book Slope (H1−H5)',
         raw: this.formatSigned(it.bp_slope, 1, 'pp'),
         contrib: c6.slope,
-        tip: 'Difference between immediate (H=1%) and deeper (H=5%) Buy Pressure. Positive = demand concentrated right at the spread (bullish).',
+        tip: '45m-smoothed difference between immediate (H=1%) and deeper (H=5%) Buy Pressure. Positive = demand concentrated right at the spread (bullish).',
       },
       {
         label: '72h Pressure Z',
-        raw: this.formatSigned(it.bp_h1_z72, 2),
+        raw: this.formatSigned(z726h, 2),
         contrib: c6.z72,
-        tip: 'Current Buy Pressure (H=1%) vs its own 72h average. Positive Z = stronger demand than usual (bullish); negative = heavier sell pressure (bearish).',
+        tip: '45m-smoothed Buy Pressure (H=1%) vs its own 72h average. Positive Z = stronger demand than usual (bullish); negative = heavier sell pressure (bearish).',
       },
       {
         label: '6h Order Flow (OFI)',
         raw: this.formatSigned(it.ofi_6h, 2),
         contrib: c6.ofi6,
-        tip: 'Net 6h shift in near-book Buy vs Sell depth. Positive = bids grew faster than asks (bullish); negative = sell walls built up (bearish).',
+        tip: 'Net 6h shift in near-book Buy vs Sell depth (45m-smoothed). Positive = bids grew faster than asks (bullish); negative = sell walls built up (bearish).',
       },
     ];
 
@@ -486,13 +490,13 @@ export class AnalyticsView {
         label: '72h Pressure Z',
         raw: this.formatSigned(it.bp_h1_z72, 2),
         contrib: c24.z72,
-        tip: 'Current Buy Pressure (H=1%) vs its own 72h average. Positive Z = stronger buying demand than usual (bullish); negative = heavier sell pressure (bearish).',
+        tip: '1.5h-smoothed Buy Pressure (H=1%) vs its own 72h average. Positive Z = stronger buying demand than usual (bullish); negative = heavier sell pressure (bearish).',
       },
       {
         label: '24h Order Flow (OFI)',
         raw: this.formatSigned(it.ofi_24h, 2),
         contrib: c24.ofi24,
-        tip: 'Net 24h change in near-book Buy vs Sell depth. Positive = bids grew faster than asks (bullish); negative = sell walls built up (bearish).',
+        tip: 'Net 24h change in near-book Buy vs Sell depth (1.5h-smoothed). Positive = bids grew faster than asks (bullish); negative = sell walls built up (bearish).',
       },
       {
         label: 'vs 7d Avg (Reversion)',

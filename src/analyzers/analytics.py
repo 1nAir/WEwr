@@ -18,12 +18,16 @@ class AnalyticsAnalyzer:
     `history_profitability.json`, `history_companies.json`) and never touches
     `history_orderbook.json`.
 
-    Audited model specification (Dec 2026):
+    Audited model specification (Dec 2026, v2_smooth_45m_90m):
     - Calibration window: expanding 14 -> 30 days, then rolling 30 days by Unix timestamp.
     - Group calibration:
       * RAW (7 cheap 1-tick raw materials) -> calibrated on RAW
       * CRAFT (13 multi-tick/crafted goods) -> calibrated on CRAFT
       * CASES (case1, case2, scraps) -> calibrated explicitly on CRAFT (both 6h and 24h)
+    - Anti-dust causal book smoothing (by timestamp, resilient to cron jitter):
+      * 6h book inputs (`bp_h1`, `bp_h5`, `buy_w2`, `sell_w2`) smoothed over 45m (3 bars).
+      * 24h book inputs (`bp_h1`, `buy_w2`, `sell_w2`) smoothed over 1.5h (6 bars).
+      * Live displayed Order Book diagnostics (`best_bid/ask`, `bp_h1`, walls) remain unsmoothed.
     - 6h model (`NoTop1_A`, optimized for realistic t+15m execution lag):
         0.25*z(bp_h1) + 0.20*z(bp_h1 - bp_h5) + 0.30*z(bp_h1_z72) + 0.25*z(ofi_6h)
     - 24h model (`FINAL_24h`, 50% book + 50% macro production):
@@ -33,6 +37,7 @@ class AnalyticsAnalyzer:
         3 unmanufactured items (case1, case2, scraps):
           L2-norm-preserving 3-factor weights (~0.360, ~0.203, ~0.225) evaluated
           against CRAFT feature stats and CRAFT quantile thresholds.
+    - Hot Volume Anomaly threshold: Vol 1h >= 3.0x 24h hourly avg AND >= 5,000 BTC.
     """
 
     RAW_ITEMS: tuple[str, ...] = (
@@ -70,18 +75,27 @@ class AnalyticsAnalyzer:
     Z_CLIP = 3.5
     STD_EPS = 1e-9
 
-    # Audited 6h weights (NoTop1_A)
+    # Timestamp-based causal smoothing cutoffs for order-book inputs:
+    # At 15m (900s) cadence, (K - 0.5)*900 cleanly captures exactly K bars with ±7.5m jitter margin:
+    #   45m (3 bars): 2250s  |  1.5h (6 bars): 4950s
+    BOOK_SMOOTH_6H_SEC = 2250
+    BOOK_SMOOTH_24H_SEC = 4950
+
+    HOT_VOL_MIN_X = 3.0
+    HOT_VOL_MIN_BTC = 5000.0
+
+    # Audited 6h weights (NoTop1_A, 45m book-smoothed)
     WEIGHTS_6H: tuple[tuple[str, float], ...] = (
-        ("bp_h1", 0.25),
-        ("slope", 0.20),
-        ("z72", 0.30),
-        ("ofi6", 0.25),
+        ("bp_h1_6h", 0.25),
+        ("slope_6h", 0.20),
+        ("z72_6h", 0.30),
+        ("ofi6_6h", 0.25),
     )
 
-    # Audited 24h weights (FINAL_24h)
+    # Audited 24h weights (FINAL_24h, 1.5h book-smoothed)
     WEIGHTS_24H_FULL: tuple[tuple[str, float], ...] = (
-        ("z72", 0.32),
-        ("ofi24", 0.18),
+        ("z72_24h", 0.32),
+        ("ofi24_24h", 0.18),
         ("neg_d7", 0.20),
         ("neg_pp3", 0.18),
         ("neg_rel", 0.12),
@@ -92,10 +106,23 @@ class AnalyticsAnalyzer:
     _L2_3F = math.sqrt(0.32 * 0.32 + 0.18 * 0.18 + 0.20 * 0.20)
     _L2_SCALE = _L2_FULL / _L2_3F
     WEIGHTS_24H_CASES: tuple[tuple[str, float], ...] = (
-        ("z72", 0.32 * _L2_SCALE),
-        ("ofi24", 0.18 * _L2_SCALE),
+        ("z72_24h", 0.32 * _L2_SCALE),
+        ("ofi24_24h", 0.18 * _L2_SCALE),
         ("neg_d7", 0.20 * _L2_SCALE),
     )
+
+    # Public JSON component keys (preserve exact frontend contract)
+    COMP_KEY_MAP: dict[str, str] = {
+        "bp_h1_6h": "bp_h1",
+        "slope_6h": "slope",
+        "z72_6h": "z72",
+        "ofi6_6h": "ofi6",
+        "z72_24h": "z72",
+        "ofi24_24h": "ofi24",
+        "neg_d7": "neg_d7",
+        "neg_pp3": "neg_pp3",
+        "neg_rel": "neg_rel",
+    }
 
     TIER_LABELS: dict[int, str] = {
         2: "Strong Bullish",
@@ -232,6 +259,33 @@ class AnalyticsAnalyzer:
                 best_idx = nxt
 
         return best_idx
+
+    @staticmethod
+    def _rolling_mean_by_time(
+        labels: list[int],
+        vals: list[float | None],
+        window_sec: int,
+        start_idx: int = 0,
+    ) -> list[float | None]:
+        """
+        Causal timestamp-based rolling mean over [t - window_sec, t].
+        Uses exact math.fsum over the short window to avoid floating-point drift
+        and smoothly handles occasional missing points or cron outages.
+        """
+        n = len(labels)
+        out: list[float | None] = [None] * n
+        if n == 0 or start_idx >= n:
+            return out
+
+        left = bisect.bisect_left(labels, labels[start_idx] - window_sec, 0, start_idx + 1)
+        for i in range(start_idx, n):
+            cutoff = labels[i] - window_sec
+            while left < i and labels[left] < cutoff:
+                left += 1
+            valid = [vals[k] for k in range(left, i + 1) if vals[k] is not None]
+            if valid:
+                out[i] = math.fsum(valid) / len(valid)
+        return out
 
     @classmethod
     def _rolling_z_by_time(
@@ -550,28 +604,49 @@ class AnalyticsAnalyzer:
             vol_15m_s = cls._to_float_list(it_sig.get("vol_15m_btc"), n_sig)
             taker_15m_s = cls._to_float_list(it_sig.get("taker_buy_pct_15m"), n_sig)
 
-            slope_s: list[float | None] = [None] * n_sig
-            ofi6_s: list[float | None] = [None] * n_sig
-            ofi24_s: list[float | None] = [None] * n_sig
+            # Causal anti-dust smoothing of order-book inputs:
+            #   6h model uses 45m (3 bars); 24h model uses 1.5h (6 bars).
+            #   Raw unsmoothed `bp_h1_s`, `buy_w2_s`, `sell_w2_s` are kept intact for live UI display.
+            bp_h1_s6 = cls._rolling_mean_by_time(sig_labels, bp_h1_s, cls.BOOK_SMOOTH_6H_SEC)
+            bp_h5_s6 = cls._rolling_mean_by_time(sig_labels, bp_h5_s, cls.BOOK_SMOOTH_6H_SEC)
+            buy_w2_s6 = cls._rolling_mean_by_time(sig_labels, buy_w2_s, cls.BOOK_SMOOTH_6H_SEC)
+            sell_w2_s6 = cls._rolling_mean_by_time(sig_labels, sell_w2_s, cls.BOOK_SMOOTH_6H_SEC)
+
+            bp_h1_s24 = cls._rolling_mean_by_time(sig_labels, bp_h1_s, cls.BOOK_SMOOTH_24H_SEC)
+            buy_w2_s24 = cls._rolling_mean_by_time(sig_labels, buy_w2_s, cls.BOOK_SMOOTH_24H_SEC)
+            sell_w2_s24 = cls._rolling_mean_by_time(sig_labels, sell_w2_s, cls.BOOK_SMOOTH_24H_SEC)
+
+            slope_s6: list[float | None] = [None] * n_sig
+            ofi6_s6: list[float | None] = [None] * n_sig
+            ofi24_s24: list[float | None] = [None] * n_sig
 
             for i in range(cal_start_idx, n_sig):
-                if bp_h1_s[i] is not None and bp_h5_s[i] is not None:
-                    slope_s[i] = bp_h1_s[i] - bp_h5_s[i]
+                if bp_h1_s6[i] is not None and bp_h5_s6[i] is not None:
+                    slope_s6[i] = bp_h1_s6[i] - bp_h5_s6[i]
 
-                bw_i = buy_w2_s[i]
-                sw_i = sell_w2_s[i]
-                if bw_i is not None and sw_i is not None:
-                    tot_i = bw_i + sw_i
-                    if tot_i > 0.0:
+                bw6_i = buy_w2_s6[i]
+                sw6_i = sell_w2_s6[i]
+                if bw6_i is not None and sw6_i is not None:
+                    tot6_i = bw6_i + sw6_i
+                    if tot6_i > 0.0:
                         j6 = idx_6h[i]
-                        if j6 >= 0 and buy_w2_s[j6] is not None and sell_w2_s[j6] is not None:
-                            ofi6_s[i] = ((bw_i - buy_w2_s[j6]) - (sw_i - sell_w2_s[j6])) / tot_i
-                        j24 = idx_24h[i]
-                        if j24 >= 0 and buy_w2_s[j24] is not None and sell_w2_s[j24] is not None:
-                            ofi24_s[i] = ((bw_i - buy_w2_s[j24]) - (sw_i - sell_w2_s[j24])) / tot_i
+                        if j6 >= 0 and buy_w2_s6[j6] is not None and sell_w2_s6[j6] is not None:
+                            ofi6_s6[i] = ((bw6_i - buy_w2_s6[j6]) - (sw6_i - sell_w2_s6[j6])) / tot6_i
 
-            z72_s = cls._rolling_z_by_time(
-                sig_labels, bp_h1_s, window_sec=72 * 3600, min_pts=96, start_idx=cal_start_idx
+                bw24_i = buy_w2_s24[i]
+                sw24_i = sell_w2_s24[i]
+                if bw24_i is not None and sw24_i is not None:
+                    tot24_i = bw24_i + sw24_i
+                    if tot24_i > 0.0:
+                        j24 = idx_24h[i]
+                        if j24 >= 0 and buy_w2_s24[j24] is not None and sell_w2_s24[j24] is not None:
+                            ofi24_s24[i] = ((bw24_i - buy_w2_s24[j24]) - (sw24_i - sell_w2_s24[j24])) / tot24_i
+
+            z72_s6 = cls._rolling_z_by_time(
+                sig_labels, bp_h1_s6, window_sec=72 * 3600, min_pts=96, start_idx=cal_start_idx
+            )
+            z72_s24 = cls._rolling_z_by_time(
+                sig_labels, bp_h1_s24, window_sec=72 * 3600, min_pts=96, start_idx=cal_start_idx
             )
 
             # 7d MA distance: use prof_history for manufactured items (with signal_history fallback)
@@ -605,11 +680,12 @@ class AnalyticsAnalyzer:
             neg_rel_s = [(-v if v is not None else None) for v in rel_s]
 
             features_by_item[code] = {
-                "bp_h1": bp_h1_s,
-                "slope": slope_s,
-                "z72": z72_s,
-                "ofi6": ofi6_s,
-                "ofi24": ofi24_s,
+                "bp_h1_6h": bp_h1_s6,
+                "slope_6h": slope_s6,
+                "z72_6h": z72_s6,
+                "ofi6_6h": ofi6_s6,
+                "z72_24h": z72_s24,
+                "ofi24_24h": ofi24_s24,
                 "neg_d7": neg_d7_s,
                 "neg_pp3": neg_pp3_s,
                 "neg_rel": neg_rel_s,
@@ -683,10 +759,12 @@ class AnalyticsAnalyzer:
                 "mid": mid,
                 "spread_pct": spread_pct,
                 "bp_h1": round(bp_h1_s[-1], 1) if bp_h1_s[-1] is not None else None,
-                "bp_slope": round(slope_s[-1], 1) if slope_s[-1] is not None else None,
-                "bp_h1_z72": round(z72_s[-1], 2) if z72_s[-1] is not None else None,
-                "ofi_6h": round(ofi6_s[-1], 3) if ofi6_s[-1] is not None else None,
-                "ofi_24h": round(ofi24_s[-1], 3) if ofi24_s[-1] is not None else None,
+                "bp_h1_6h": round(bp_h1_s6[-1], 1) if bp_h1_s6[-1] is not None else None,
+                "bp_slope": round(slope_s6[-1], 1) if slope_s6[-1] is not None else None,
+                "bp_h1_z72_6h": round(z72_s6[-1], 2) if z72_s6[-1] is not None else None,
+                "bp_h1_z72": round(z72_s24[-1], 2) if z72_s24[-1] is not None else None,
+                "ofi_6h": round(ofi6_s6[-1], 3) if ofi6_s6[-1] is not None else None,
+                "ofi_24h": round(ofi24_s24[-1], 3) if ofi24_s24[-1] is not None else None,
                 "dist_ma_7d_pct": round(d7_s[-1], 2) if d7_s[-1] is not None else None,
                 "pp_chg_72h_pct": round(pp3_s[-1], 2) if pp3_s[-1] is not None else None,
                 "rel_max_pp_pct": round(rel_s[-1], 2) if rel_s[-1] is not None else None,
@@ -695,7 +773,9 @@ class AnalyticsAnalyzer:
                 "vol_24h_avg_hr": round(vol_24h_avg_hr, 2),
                 "vol_spike_x": vol_spike_x,
                 "taker_buy_pct_1h": taker_buy_pct_1h,
-                "is_hot_anomaly": bool(vol_spike_x >= 2.5 and vol_1h >= 2000.0),
+                "is_hot_anomaly": bool(
+                    vol_spike_x >= cls.HOT_VOL_MIN_X and vol_1h >= cls.HOT_VOL_MIN_BTC
+                ),
                 "buy_w2_btc": buy_w2_cur,
                 "sell_w2_btc": sell_w2_cur,
                 "clear_sell_hrs": clear_sell_hrs,
@@ -710,7 +790,17 @@ class AnalyticsAnalyzer:
             "raw": cls.RAW_ITEMS,
             "craft": cls.CRAFT_ITEMS,
         }
-        all_feat_keys = ("bp_h1", "slope", "z72", "ofi6", "ofi24", "neg_d7", "neg_pp3", "neg_rel")
+        all_feat_keys = (
+            "bp_h1_6h",
+            "slope_6h",
+            "z72_6h",
+            "ofi6_6h",
+            "z72_24h",
+            "ofi24_24h",
+            "neg_d7",
+            "neg_pp3",
+            "neg_rel",
+        )
 
         pool_stats: dict[str, dict[str, tuple[float, float]]] = {}
         pool_thresholds: dict[str, dict[str, list[float]]] = {}
@@ -798,7 +888,7 @@ class AnalyticsAnalyzer:
                     c6 = {}
                     break
                 contrib = w * zv
-                c6[fk] = round(contrib, 3)
+                c6[cls.COMP_KEY_MAP[fk]] = round(contrib, 3)
                 s6_val += contrib
 
             score_6h = round(s6_val, 3) if s6_val is not None else None
@@ -826,7 +916,7 @@ class AnalyticsAnalyzer:
                     c24 = {}
                     break
                 contrib = w * zv
-                c24[fk] = round(contrib, 3)
+                c24[cls.COMP_KEY_MAP[fk]] = round(contrib, 3)
                 s24_val += contrib
 
             score_24h = round(s24_val, 3) if s24_val is not None else None
@@ -848,7 +938,9 @@ class AnalyticsAnalyzer:
                 "mid": raw_cur["mid"],
                 "spread_pct": raw_cur["spread_pct"],
                 "bp_h1": raw_cur["bp_h1"],
+                "bp_h1_6h": raw_cur["bp_h1_6h"],
                 "bp_slope": raw_cur["bp_slope"],
+                "bp_h1_z72_6h": raw_cur["bp_h1_z72_6h"],
                 "bp_h1_z72": raw_cur["bp_h1_z72"],
                 "ofi_6h": raw_cur["ofi_6h"],
                 "ofi_24h": raw_cur["ofi_24h"],

@@ -343,6 +343,78 @@ class Storage:
         return total_weighted
 
     @staticmethod
+    def compute_effective_price(
+        ladder: list[dict[str, Any]],
+        threshold_btc: float = 500.0,
+    ) -> float:
+        """
+        Returns the marginal price level where cumulative order-book depth reaches
+        `threshold_btc` (filtering out tiny dust orders sitting inside the spread).
+        Falls back to the deepest valid level if total ladder depth < threshold_btc.
+        """
+        if not ladder or threshold_btc <= 0:
+            return 0.0
+        cum_money = 0.0
+        last_valid_p = 0.0
+        for row in ladder:
+            p = float(row.get("p", row.get("price", 0.0)))
+            q = int(row.get("q", row.get("quantity", 0)))
+            if p <= 0 or q <= 0:
+                continue
+            money = float(row.get("m", p * q))
+            if money <= 0:
+                continue
+            last_valid_p = p
+            cum_money += money
+            if cum_money >= threshold_btc:
+                return p
+        return last_valid_p
+
+    @staticmethod
+    def compute_near_top1_share(
+        ladder: list[dict[str, Any]],
+        top_owners: list[dict[str, Any]] | None,
+        anchor_price: float,
+        is_buy: bool,
+        band_pct: float = 0.02,
+    ) -> float | None:
+        """
+        Returns the largest single owner's percentage share of near-book liquidity
+        within `band_pct` (default 2%) of `anchor_price`. Distinguishes single-whale
+        walls from broad distributed market depth.
+        """
+        if not ladder or not top_owners or anchor_price <= 0:
+            return None
+        tot_near = 0.0
+        for row in ladder:
+            p = float(row.get("p", row.get("price", 0.0)))
+            q = int(row.get("q", row.get("quantity", 0)))
+            if p <= 0 or q <= 0:
+                continue
+            dist = ((anchor_price - p) / anchor_price) if is_buy else ((p - anchor_price) / anchor_price)
+            if dist <= band_pct:
+                tot_near += float(row.get("m", p * q))
+        if tot_near <= 0:
+            return None
+
+        max_owner_m = 0.0
+        for owner in top_owners:
+            if not isinstance(owner, dict):
+                continue
+            owner_m = 0.0
+            for ord_row in owner.get("orders") or []:
+                p = float(ord_row.get("p", ord_row.get("price", 0.0)))
+                q = int(ord_row.get("q", ord_row.get("quantity", 0)))
+                if p <= 0 or q <= 0:
+                    continue
+                dist = ((anchor_price - p) / anchor_price) if is_buy else ((p - anchor_price) / anchor_price)
+                if dist <= band_pct:
+                    owner_m += p * q
+            if owner_m > max_owner_m:
+                max_owner_m = owner_m
+        return round(min(100.0, (max_owner_m / tot_near) * 100.0), 1)
+
+    @staticmethod
     def compute_buy_pressure_pct(
         buy_ladder: list[dict[str, Any]],
         best_bid: float,
@@ -610,6 +682,19 @@ class Storage:
         "unique_sellers_15m",
         "top1_buyer_share_15m",
         "top1_seller_share_15m",
+        # Clean dust-filtered anchor (>=500 BTC) & execution-impact / whale / org research fields
+        "eff_bid",
+        "eff_ask",
+        "bp_h1_clean",
+        "bp_h5_clean",
+        "buy_w2_clean",
+        "sell_w2_clean",
+        "bid_5k",
+        "ask_5k",
+        "ob_near_top1_buy_share",
+        "ob_near_top1_sell_share",
+        "org_buy_vol_15m",
+        "org_sell_vol_15m",
     )
 
     SIGNAL_BATTLE_METRICS = (
@@ -617,6 +702,8 @@ class Storage:
         "hits_15m",
         "damage_15m",
         "active_bounty_pool",
+        "funded_battles",
+        "funded_hits_15m",
     )
 
     @staticmethod
@@ -691,8 +778,10 @@ class Storage:
         window_start = prev_ts if use_prev_window else (snap_ts - 900)
 
         # Group recent executed trades within (window_start, snap_ts] by itemCode
-        # Tuple: (tx_ts, price, money, qty, buyer_id, seller_id)
-        trades_by_item: dict[str, list[tuple[float, float, float, int, str | None, str | None]]] = {}
+        # Tuple: (tx_ts, price, money, qty, buyer_id, seller_id, is_org_buyer, is_org_seller)
+        trades_by_item: dict[
+            str, list[tuple[float, float, float, int, str | None, str | None, bool, bool]]
+        ] = {}
         raw_trades = (trades_cache or {}).get("raw_trades") or []
         for tx in raw_trades:
             if not isinstance(tx, dict):
@@ -713,6 +802,12 @@ class Storage:
                 continue
             if tx_ts <= window_start or tx_ts > snap_ts:
                 continue
+            is_org_buyer = bool(
+                tx.get("buyerCountryId") or tx.get("buyerPartyId") or tx.get("buyerMuId")
+            )
+            is_org_seller = bool(
+                tx.get("sellerCountryId") or tx.get("sellerPartyId") or tx.get("sellerMuId")
+            )
             buyer_id = (
                 tx.get("buyerCountryId")
                 or tx.get("buyerPartyId")
@@ -733,6 +828,8 @@ class Storage:
                     qty,
                     str(buyer_id) if buyer_id else None,
                     str(seller_id) if seller_id else None,
+                    is_org_buyer,
+                    is_org_seller,
                 )
             )
 
@@ -755,10 +852,12 @@ class Storage:
 
         if isinstance(battles_list, list):
             active_battles = 0
+            funded_battles = 0
             active_bounty_pool = 0.0
             new_battle_state: dict[str, list[float]] = {}
             has_prev_state = bool(prev_battle_state) and use_prev_window
             hits_delta = 0 if has_prev_state else None
+            funded_hits_delta = 0 if has_prev_state else None
             dmg_delta = 0.0 if has_prev_state else None
 
             for b in battles_list:
@@ -769,13 +868,17 @@ class Storage:
                 if b.get("isActive"):
                     active_battles += 1
                     active_bounty_pool += b_pool
+                    if b_pool > 0.0:
+                        funded_battles += 1
                 new_battle_state[bid] = [cur_hits, round(cur_dmg, 1)]
 
                 if has_prev_state and hits_delta is not None and dmg_delta is not None:
+                    h_inc = 0
                     if bid in prev_battle_state and isinstance(prev_battle_state[bid], list) and len(prev_battle_state[bid]) >= 2:
                         prev_h = int(prev_battle_state[bid][0] or 0)
                         prev_d = float(prev_battle_state[bid][1] or 0.0)
-                        hits_delta += max(0, cur_hits - prev_h)
+                        h_inc = max(0, cur_hits - prev_h)
+                        hits_delta += h_inc
                         dmg_delta += max(0.0, cur_dmg - prev_d)
                     else:
                         # Brand new battle created within this window
@@ -786,21 +889,28 @@ class Storage:
                                     str(b_created).replace("Z", "+00:00")
                                 ).timestamp()
                                 if b_ts > window_start:
-                                    hits_delta += cur_hits
+                                    h_inc = cur_hits
+                                    hits_delta += h_inc
                                     dmg_delta += cur_dmg
                             except Exception:
                                 pass
+                    if funded_hits_delta is not None and b_pool > 0.0:
+                        funded_hits_delta += h_inc
 
             battles_hist["active_battles"].append(active_battles)
             battles_hist["hits_15m"].append(hits_delta)
             battles_hist["damage_15m"].append(round(dmg_delta) if dmg_delta is not None else None)
             battles_hist["active_bounty_pool"].append(round(active_bounty_pool, 2))
+            battles_hist["funded_battles"].append(funded_battles)
+            battles_hist["funded_hits_15m"].append(funded_hits_delta)
             history["_battle_state"] = new_battle_state
         else:
             battles_hist["active_battles"].append(None)
             battles_hist["hits_15m"].append(None)
             battles_hist["damage_15m"].append(None)
             battles_hist["active_bounty_pool"].append(None)
+            battles_hist["funded_battles"].append(None)
+            battles_hist["funded_hits_15m"].append(None)
 
         items_map = history.setdefault("items", {})
         labels.append(snap_ts)
@@ -847,19 +957,46 @@ class Storage:
             tot_top1 = buy_top1_btc + sell_top1_btc
             bp_top1 = round((buy_top1_btc / tot_top1) * 100, 1) if tot_top1 > 0 else None
 
-            def _weighted_pair(half_life: float) -> tuple[float, float, float | None]:
-                bw = Storage.compute_weighted_depth_money(b_ladder, best_bid, True, half_life)
-                sw = Storage.compute_weighted_depth_money(s_ladder, best_ask, False, half_life)
+            def _weighted_pair_at(
+                half_life: float, bid_anchor: float, ask_anchor: float
+            ) -> tuple[float, float, float | None]:
+                bw = Storage.compute_weighted_depth_money(b_ladder, bid_anchor, True, half_life)
+                sw = Storage.compute_weighted_depth_money(s_ladder, ask_anchor, False, half_life)
                 tot = bw + sw
                 bp = round((bw / tot) * 100, 1) if tot > 0 else None
                 return bw, sw, bp
 
-            _, _, bp_h1 = _weighted_pair(0.01)
-            buy_w2_raw, sell_w2_raw, bp_h2 = _weighted_pair(0.02)
-            _, _, bp_h3 = _weighted_pair(0.03)
-            _, _, bp_h5 = _weighted_pair(0.05)
+            _, _, bp_h1 = _weighted_pair_at(0.01, best_bid, best_ask)
+            buy_w2_raw, sell_w2_raw, bp_h2 = _weighted_pair_at(0.02, best_bid, best_ask)
+            _, _, bp_h3 = _weighted_pair_at(0.03, best_bid, best_ask)
+            _, _, bp_h5 = _weighted_pair_at(0.05, best_bid, best_ask)
 
-            # Taker Buy % + participant breadth & whale concentration over the interval
+            # Dust-filtered anchor (>= 500 BTC) + 5K BTC price-impact depth + near-book whale share
+            eff_bid = round(Storage.compute_effective_price(b_ladder, 500.0), 4) if b_ladder else 0.0
+            eff_ask = round(Storage.compute_effective_price(s_ladder, 500.0), 4) if s_ladder else 0.0
+            bid_5k = round(Storage.compute_effective_price(b_ladder, 5000.0), 4) if b_ladder else 0.0
+            ask_5k = round(Storage.compute_effective_price(s_ladder, 5000.0), 4) if s_ladder else 0.0
+
+            _, _, bp_h1_clean = _weighted_pair_at(0.01, eff_bid, eff_ask)
+            buy_w2_clean, sell_w2_clean, _ = _weighted_pair_at(0.02, eff_bid, eff_ask)
+            _, _, bp_h5_clean = _weighted_pair_at(0.05, eff_bid, eff_ask)
+
+            ob_near_top1_buy_share = Storage.compute_near_top1_share(
+                b_ladder,
+                buy_block.get("top_buyers") or it_snap.get("top_buyers") or [],
+                eff_bid if eff_bid > 0 else best_bid,
+                True,
+                0.02,
+            )
+            ob_near_top1_sell_share = Storage.compute_near_top1_share(
+                s_ladder,
+                sell_block.get("top_sellers") or it_snap.get("top_sellers") or [],
+                eff_ask if eff_ask > 0 else best_ask,
+                False,
+                0.02,
+            )
+
+            # Taker Buy % + participant breadth & whale/org concentration over the interval
             prev_bid = item_hist["best_bid"][-1] if prev_len > 0 else None
             prev_ask = item_hist["best_ask"][-1] if prev_len > 0 else None
             prev_mid = (
@@ -872,6 +1009,8 @@ class Storage:
             item_trades = trades_by_item.get(item) or []
             buy_vol = 0.0
             sell_vol = 0.0
+            org_buy_vol = 0.0
+            org_sell_vol = 0.0
             total_money = 0.0
             total_units = 0
             buyer_vols: dict[str, float] = {}
@@ -879,9 +1018,13 @@ class Storage:
             last_tx_price: float | None = None
             span = float(snap_ts - prev_ts) if use_prev_window and prev_ts is not None else 0.0
 
-            for tx_ts, tx_price, tx_money, tx_qty, b_id, s_id in item_trades:
+            for tx_ts, tx_price, tx_money, tx_qty, b_id, s_id, is_org_b, is_org_s in item_trades:
                 total_money += tx_money
                 total_units += tx_qty
+                if is_org_b:
+                    org_buy_vol += tx_money
+                if is_org_s:
+                    org_sell_vol += tx_money
                 if b_id:
                     buyer_vols[b_id] = buyer_vols.get(b_id, 0.0) + tx_money
                 if s_id:
@@ -946,6 +1089,18 @@ class Storage:
             item_hist["unique_sellers_15m"].append(unique_sellers_15m)
             item_hist["top1_buyer_share_15m"].append(top1_buyer_share_15m)
             item_hist["top1_seller_share_15m"].append(top1_seller_share_15m)
+            item_hist["eff_bid"].append(eff_bid if eff_bid > 0 else None)
+            item_hist["eff_ask"].append(eff_ask if eff_ask > 0 else None)
+            item_hist["bp_h1_clean"].append(bp_h1_clean)
+            item_hist["bp_h5_clean"].append(bp_h5_clean)
+            item_hist["buy_w2_clean"].append(round(buy_w2_clean, 2))
+            item_hist["sell_w2_clean"].append(round(sell_w2_clean, 2))
+            item_hist["bid_5k"].append(bid_5k if bid_5k > 0 else None)
+            item_hist["ask_5k"].append(ask_5k if ask_5k > 0 else None)
+            item_hist["ob_near_top1_buy_share"].append(ob_near_top1_buy_share)
+            item_hist["ob_near_top1_sell_share"].append(ob_near_top1_sell_share)
+            item_hist["org_buy_vol_15m"].append(round(org_buy_vol, 2))
+            item_hist["org_sell_vol_15m"].append(round(org_sell_vol, 2))
 
         if len(labels) > config.MAX_HISTORY_POINTS:
             history["labels"] = labels[-config.MAX_HISTORY_POINTS :]
@@ -979,19 +1134,24 @@ class Storage:
         "tier_24h",
     )
 
+    CURRENT_FORECAST_MODEL_SPEC = {
+        "version": "v2_smooth_45m_90m",
+        "h6": "NoTop1_A(0.25*bp_h1+0.20*slope+0.30*z72+0.25*ofi6; book_smooth=45m)",
+        "h24": "FINAL_24h(0.32*z72+0.18*ofi24+0.20*-d7+0.18*-pp3+0.12*-rel; L2_cases; book_smooth=90m)",
+        "hot_vol": ">=3.0x & >=5000 BTC",
+        "cal_window_days": 30,
+        "cal_mode": "per_group(raw7,craft13;cases3->craft)",
+    }
+
     @staticmethod
     def load_forecast_log() -> dict[str, Any]:
         raw = Storage._read_json_gz(config.HISTORY_FORECAST_LOG_FILE)
         if isinstance(raw, dict) and "labels" in raw and "items" in raw:
             return raw
         return {
-            "version": 1,
-            "model_spec": {
-                "h6": "NoTop1_A(0.25*bp_h1+0.20*slope+0.30*z72+0.25*ofi6)",
-                "h24": "FINAL_24h(0.32*z72+0.18*ofi24+0.20*-d7+0.18*-pp3+0.12*-rel; L2_cases)",
-                "cal_window_days": 30,
-                "cal_mode": "per_group(raw7,craft13;cases3->craft)",
-            },
+            "version": 2,
+            "model_spec": dict(Storage.CURRENT_FORECAST_MODEL_SPEC),
+            "spec_history": [],
             "labels": [],
             "items": {
                 item: {k: [] for k in Storage.FORECAST_LOG_METRICS}
@@ -1022,6 +1182,19 @@ class Storage:
         # Also guard against out-of-order / already-recorded timestamps
         if labels and snap_ts < labels[-1]:
             return log_data, False
+
+        # Record model spec transitions with exact effective_ts for clean audit slicing
+        if log_data.get("model_spec") != Storage.CURRENT_FORECAST_MODEL_SPEC:
+            spec_hist = log_data.setdefault("spec_history", [])
+            if isinstance(spec_hist, list):
+                spec_hist.append(
+                    {
+                        "effective_ts": snap_ts,
+                        "spec": dict(Storage.CURRENT_FORECAST_MODEL_SPEC),
+                    }
+                )
+            log_data["version"] = 2
+            log_data["model_spec"] = dict(Storage.CURRENT_FORECAST_MODEL_SPEC)
 
         prev_len = len(labels)
         labels.append(snap_ts)
