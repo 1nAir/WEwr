@@ -372,9 +372,10 @@ export class OrderBookView {
     const encCode = encodeURIComponent(code);
     const crossLinksHtml = `
       <div class="drawer-cross-links">
+        ${meta.pp > 0 ? `<a href="#profitability?item=${encCode}" class="drawer-quick-link" data-stop-prop="1">Profitability ↗</a>` : ''}
         <a href="#market/trades?item=${encCode}" class="drawer-quick-link" data-stop-prop="1">Trades ↗</a>
         <a href="#market/analytics?item=${encCode}" class="drawer-quick-link" data-stop-prop="1">Analytics ↗</a>
-        ${meta.pp > 0 ? `<a href="#profitability?item=${encCode}" class="drawer-quick-link" data-stop-prop="1">Profitability ↗</a>` : ''}
+        ${meta.pp > 0 ? `<a href="#companies/items?item=${encCode}" class="drawer-quick-link" data-stop-prop="1">Companies ↗</a>` : ''}
       </div>
     `;
 

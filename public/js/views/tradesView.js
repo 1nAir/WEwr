@@ -418,10 +418,19 @@ export class TradesView {
     const encWin = encodeURIComponent(this.activeWindow);
     const crossLinksHtml = `
       <div class="drawer-cross-links">
-        <a href="#market/leaderboards?mode=trade_buyers&item=${encCode}&window=${encWin}" class="drawer-quick-link" data-stop-prop="1">Top Buyers ↗</a>
-        <a href="#market/leaderboards?mode=trade_sellers&item=${encCode}&window=${encWin}" class="drawer-quick-link" data-stop-prop="1">Top Sellers ↗</a>
+        ${meta.pp > 0 ? `<a href="#profitability?item=${encCode}" class="drawer-quick-link" data-stop-prop="1">Profitability ↗</a>` : ''}
         <a href="#market/orderbook?item=${encCode}" class="drawer-quick-link" data-stop-prop="1">Order Book ↗</a>
         <a href="#market/analytics?item=${encCode}" class="drawer-quick-link" data-stop-prop="1">Analytics ↗</a>
+        ${meta.pp > 0 ? `<a href="#companies/items?item=${encCode}" class="drawer-quick-link" data-stop-prop="1">Companies ↗</a>` : ''}
+      </div>
+    `;
+    const lbLinksBarHtml = `
+      <div class="ob-concentration-bar">
+        <span class="text-muted">Trader Leaderboards (${escapeHtml(this.activeWindow.toUpperCase())})</span>
+        <div class="drawer-cross-links" style="margin-top:0">
+          <a href="#market/leaderboards?mode=trade_buyers&item=${encCode}&window=${encWin}" class="drawer-quick-link" data-stop-prop="1">Top Buyers ↗</a>
+          <a href="#market/leaderboards?mode=trade_sellers&item=${encCode}&window=${encWin}" class="drawer-quick-link" data-stop-prop="1">Top Sellers ↗</a>
+        </div>
       </div>
     `;
 
@@ -460,6 +469,8 @@ export class TradesView {
                 </div>
               </div>
             </div>
+
+            ${lbLinksBarHtml}
 
             <!-- Side-by-side Volume Profile + Recent Transactions on Desktop -->
             <div class="${recentHtml ? 'trades-detail-grid' : ''}">

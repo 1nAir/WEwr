@@ -228,7 +228,6 @@ export class ProfitabilityView {
               <span class="mono" style="opacity:0.85">(${this.formatSigned(f24.score, 2)})</span>
             </span>
           </div>
-          <a href="#market/analytics?item=${encodeURIComponent(code)}" class="drawer-analytics-link" data-stop-prop="1">Full Analytics ↗</a>
         </div>
         <div class="factor-bars-list">
           ${barsHtml}
@@ -358,6 +357,7 @@ export class ProfitabilityView {
       <div class="drawer-cross-links">
         <a href="#market/orderbook?item=${encCode}" class="drawer-quick-link" data-stop-prop="1">Order Book ↗</a>
         <a href="#market/trades?item=${encCode}" class="drawer-quick-link" data-stop-prop="1">Trades ↗</a>
+        <a href="#market/analytics?item=${encCode}" class="drawer-quick-link" data-stop-prop="1">Analytics ↗</a>
         <a href="#companies/items?item=${encCode}" class="drawer-quick-link" data-stop-prop="1">Companies ↗</a>
       </div>
     `;
