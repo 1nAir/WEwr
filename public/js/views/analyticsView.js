@@ -1,7 +1,6 @@
 import { store } from '../store.js';
 import {
   formatPrice,
-  formatCompact,
   formatBtcShort,
   formatPct,
   escapeHtml,
@@ -171,11 +170,13 @@ export class AnalyticsView {
     const pulse = this.data.market_pulse || {};
     const counts = this.getFilterCounts();
 
-    const battleX = pulse.battle_intensity_x;
-    const battleBadgeHtml =
-      battleX !== null && battleX !== undefined
-        ? `<span class="pulse-ratio-badge ${battleX >= 1.5 ? 'hot' : ''}">${Number(battleX).toFixed(1)}×</span>`
-        : '';
+    let totalBull24 = 0;
+    let totalBear24 = 0;
+    for (const it of this.getAllItemsList()) {
+      const t24 = Number(it.forecast_24h?.tier || 0);
+      if (t24 >= 1) totalBull24 += 1;
+      else if (t24 <= -1) totalBear24 += 1;
+    }
 
     const hotCodes = pulse.hot_anomalies || [];
     const hotChipsHtml = hotCodes.length
@@ -203,30 +204,20 @@ export class AnalyticsView {
 
     this.mountEl.innerHTML = `
       <div class="analytics-stack">
-      <!-- Top Market Pulse Strip -->
+      <!-- Top Signal & Anomaly Strip -->
       <div class="analytics-pulse-grid">
-        <div class="pulse-card">
-          <div class="pulse-card-label">⚔️ Battle Pulse</div>
-          <div class="pulse-card-main">
-            <span>${pulse.active_battles !== null && pulse.active_battles !== undefined ? `${pulse.active_battles} Active` : '—'}</span>
-            ${battleBadgeHtml}
-          </div>
-          <div class="pulse-card-sub mono">
-            Hits 1h: ${pulse.hits_1h !== null && pulse.hits_1h !== undefined ? formatCompact(pulse.hits_1h) : '—'}
-            ${pulse.hits_24h_avg_hr ? `(${formatCompact(pulse.hits_24h_avg_hr)}/hr)` : ''}
-            ${pulse.active_bounty_pool !== null && pulse.active_bounty_pool !== undefined ? ` • Pool ${formatBtcShort(pulse.active_bounty_pool)} ₿` : ''}
-          </div>
-        </div>
-
         <div class="pulse-card pulse-card-clickable" data-quick-filter="strong" title="Filter Strong Signals">
-          <div class="pulse-card-label">🎯 Strong 24h Setups</div>
+          <div class="pulse-card-label">🎯 Forecast Signals</div>
           <div class="pulse-card-main mono">
             <span class="text-buy">↑↑ ${pulse.strong_bull_24h || 0}</span>
             <span class="text-dim">/</span>
             <span class="text-sell">↓↓ ${pulse.strong_bear_24h || 0}</span>
+            <span class="text-muted" style="font-size:0.72rem;font-weight:500">24h Strong</span>
           </div>
           <div class="pulse-card-sub mono">
-            6h Timing: <span class="text-buy">↑↑ ${pulse.strong_bull_6h || 0}</span> / <span class="text-sell">↓↓ ${pulse.strong_bear_6h || 0}</span>
+            6h Strong: <span class="text-buy">↑↑ ${pulse.strong_bull_6h || 0}</span> / <span class="text-sell">↓↓ ${pulse.strong_bear_6h || 0}</span>
+            <span class="text-dim"> • </span>
+            All 24h: <span class="text-buy">${totalBull24}↑</span> / <span class="text-sell">${totalBear24}↓</span>
           </div>
         </div>
 

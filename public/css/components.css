@@ -1935,10 +1935,10 @@
   gap: 12px;
 }
 
-/* Market Pulse Header Grid (Market -> Analytics) */
+/* Top Signal & Anomaly Grid (Market -> Analytics) */
 .analytics-pulse-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
 }
 
@@ -2433,7 +2433,7 @@
   }
 
   .analytics-pulse-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: 1fr;
     gap: 6px;
   }
 
@@ -2443,10 +2443,6 @@
 
   .pulse-card-main {
     font-size: 0.92rem;
-  }
-
-  .pulse-card-hot {
-    grid-column: 1 / -1;
   }
 
   .analytics-table thead th:nth-child(1) { width: 31% !important; }
