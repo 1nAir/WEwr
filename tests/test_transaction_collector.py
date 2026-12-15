@@ -204,6 +204,38 @@ class AnalyticsIntegrationTests(unittest.TestCase):
                 MarketTradesAnalyzer(self.client).sync_trades(cache, daily)
         self.assertEqual(daily, before)
 
+    def test_stale_checkpoint_beyond_7d_recovers_instead_of_deadlocking(self):
+        stale_boundary = NOW - timedelta(days=10)
+        stale_cp = {"iron": {"createdAt": stale_boundary.isoformat(), "ids": ["ancient"]}}
+        client = TRPCClient(api_keys=["mock-key"])
+        self.addCleanup(client.session.close)
+        response = Mock(status_code=200, text="mock")
+        response.json.return_value = [
+            {"result": {"data": {"items": [trade("iron", "fresh", NOW)], "nextCursor": None}}}
+        ]
+        client.session.post = Mock(return_value=response)
+        with self.assertLogs("src.transaction_collector", level="WARNING"):
+            rows, updated = collect_trades(client, stale_cp)
+        self.assertEqual([r["_id"] for r in rows], ["fresh"])
+        self.assertEqual(updated["iron"], {"createdAt": NOW.isoformat(), "ids": ["fresh"]})
+
+    def test_main_all_isolates_trades_failure(self):
+        import main as app_main
+
+        called = []
+        with (
+            patch.object(app_main, "init_client", return_value=Mock()),
+            patch.object(app_main, "run_orderbook", side_effect=lambda c: called.append("orderbook")),
+            patch.object(app_main, "run_trades", side_effect=RuntimeError("transient trades error")),
+            patch.object(app_main, "run_signals", side_effect=lambda c: called.append("signals")),
+            patch.object(app_main, "run_leaderboards", side_effect=lambda c: called.append("leaderboards")),
+            patch.object(app_main, "run_profitability", side_effect=lambda c: called.append("profitability")),
+            patch.object(app_main, "run_build", side_effect=lambda: called.append("build")),
+            patch("sys.argv", ["main.py", "--task", "all", "--skip-companies"]),
+        ):
+            app_main.main()
+        self.assertEqual(called, ["orderbook", "signals", "leaderboards", "profitability", "build"])
+
 
 if __name__ == "__main__":
     unittest.main()

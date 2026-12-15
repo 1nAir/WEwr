@@ -1,6 +1,6 @@
 """Native Python batched market transaction collector."""
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import logging
 from typing import Any
 
@@ -64,6 +64,7 @@ def build_checkpoints(cache: dict[str, Any], cold_cutoff: datetime) -> dict[str,
 BATCH_SIZE = 50
 PAGE_SIZE = 100
 PROCEDURE = "transaction.getPaginatedTransactions"
+STALE_CHECKPOINT_AGE = timedelta(days=7)
 
 
 @dataclass
@@ -142,6 +143,18 @@ class _Scan:
             return True
 
         if self.known_ids and not self.reached_boundary:
+            age = datetime.now(timezone.utc) - self.boundary
+            if age > STALE_CHECKPOINT_AGE:
+                logger.warning(
+                    "Scan ended before stale checkpoint for %s (age %.1fd > %dd); "
+                    "advancing checkpoint without aborting sync.",
+                    self.item_code,
+                    age.total_seconds() / 86400.0,
+                    STALE_CHECKPOINT_AGE.days,
+                )
+                if self.head_time == self.boundary:
+                    self.head_ids.clear()
+                return False
             raise RuntimeError(f"Scan ended before the saved checkpoint for {self.item_code}")
         return False
 

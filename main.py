@@ -269,8 +269,17 @@ def main() -> None:
         if args.task in ("orderbook", "depth", "all"):
             run_orderbook(client)
 
-        if args.task in ("trades", "all"):
+        if args.task == "trades":
             run_trades(client)
+        elif args.task == "all":
+            try:
+                run_trades(client)
+            except Exception as exc:
+                logger.error(
+                    f"Market trades sync failed during '--task all' ({exc}); "
+                    "preserving previous trades cache and continuing remaining steps.",
+                    exc_info=True,
+                )
 
         if args.task in ("signals", "all"):
             run_signals(client)
