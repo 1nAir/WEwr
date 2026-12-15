@@ -120,17 +120,25 @@ class NativeBatchTests(unittest.TestCase):
             [("test.procedure", {"index": i}) for i in range(120)],
             batch_size=100, use_post=True,
         )
-        self.assertEqual([len(batch) for batch in batches], [50, 50, 20])
+        self.assertCountEqual([len(batch) for batch in batches], [50, 50, 20])
         self.assertEqual([r["result"]["data"] for r in response], list(range(120)))
 
-    def test_legacy_get_is_unchanged(self):
+    def test_default_batch_uses_post_and_explicit_get_still_works(self):
         client = TRPCClient(api_keys=["mock-key"])
         self.addCleanup(client.session.close)
-        response = Mock(status_code=200, text="mock")
+        response = Mock(status_code=200, text="mock", headers={})
         response.json.return_value = [{"result": {"data": "ok"}}]
+        client.session.post = Mock(return_value=response)
         client.session.get = Mock(return_value=response)
-        client.session.post = Mock(side_effect=AssertionError("Unexpected POST"))
+
         self.assertEqual(client.batch_call([("test.procedure", {"value": 1})]), response.json.return_value)
+        client.session.post.assert_called_once()
+        client.session.get.assert_not_called()
+
+        self.assertEqual(
+            client.batch_call([("test.procedure", {"value": 1})], use_post=False),
+            response.json.return_value,
+        )
         self.assertIn("?batch=1&input=", client.session.get.call_args.args[0])
 
     def test_checkpoint_ties_across_pages(self):

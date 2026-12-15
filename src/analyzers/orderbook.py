@@ -201,7 +201,9 @@ class OrderBookAnalyzer:
             order_calls.append(("tradingOrder.getPublicOrdersByOwner", {"userId": uid}))
             owner_lookup.append(("user", uid))
 
-        logger.info(f"Querying public orders across {len(order_calls)} owners in batches of 100...")
+        logger.info(
+            f"Querying public orders across {len(order_calls)} owners in batches of {self.client.BATCH_SIZE}..."
+        )
         responses = self.client.batch_call(
             order_calls, raise_on_error=False, batch_size=self.client.BATCH_SIZE
         )
