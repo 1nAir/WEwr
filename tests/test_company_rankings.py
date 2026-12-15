@@ -1,11 +1,14 @@
 import unittest
 from collections import Counter
+from datetime import datetime, timedelta, timezone
 
 from src.analyzers.companies import CompanyAnalyzer
 
 
-def page(items, cursor=None):
-    data = {"items": items}
+def page(items, cursor=None, updated_at=None):
+    data = {"items": items, "ranking": {
+        "updatedAt": updated_at or (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat(),
+    }}
     if cursor is not None:
         data["nextCursor"] = cursor
     return {"result": {"data": data}}
@@ -38,11 +41,12 @@ class CompanyRankingTests(unittest.TestCase):
     def test_parallel_cursor_chains_and_inclusive_threshold(self):
         client = Client({
             ("ranking.getRankingPage", "a", None): page([rank("top", 8000), rank("tie1", 6300)], "a2"),
-            ("ranking.getRankingPage", "b", None): page([rank("b1", 9000), rank("low", 6299)], "never"),
-            ("ranking.getRankingPage", "a", "a2"): page([rank("tie2", 6300), rank("low2", 5000)], "never"),
+            ("ranking.getRankingPage", "b", None): page([rank("b1", 9000), rank("low", 6299)], "b2"),
+            ("ranking.getRankingPage", "a", "a2"): page([rank("tie2", 6300), rank("near", 3950)]),
+            ("ranking.getRankingPage", "b", "b2"): page([rank("below", 3949)]),
         })
         result = CompanyAnalyzer(client)._fetch_ranked_xp_users(["a", "b"])
-        self.assertEqual(result, {"top", "tie1", "tie2", "b1"})
+        self.assertEqual(result, ({"top", "tie1", "tie2", "b1"}, {"below"}))
         self.assertEqual(len(client.batches), 2)
         self.assertEqual(len(client.batches[0][0]), 2)
         self.assertEqual(client.batches[0][1]["batch_size"], 50)
@@ -65,7 +69,7 @@ class CompanyRankingTests(unittest.TestCase):
         eligible = CompanyAnalyzer(client)._fetch_eligible_level15_users(["a", "b"])
         self.assertEqual(eligible, ["qualified", "newly-qualified", "unranked"])
         lookups = [p["userId"] for method, p in client.calls if method == "user.getUserLite"]
-        self.assertCountEqual(lookups, ["newly-qualified", "unranked", "low"])
+        self.assertCountEqual(lookups, ["newly-qualified", "unranked"])
 
     def test_failed_country_ranking_falls_back_to_profiles(self):
         client = Client({
@@ -78,25 +82,54 @@ class CompanyRankingTests(unittest.TestCase):
         self.assertEqual(CompanyAnalyzer(client)._fetch_eligible_level15_users(["a", "b"]), ["a1", "b1"])
         self.assertEqual([p["userId"] for m, p in client.calls if m == "user.getUserLite"], ["a1"])
 
+    def test_stale_or_missing_ranking_metadata_rechecks_low_scores(self):
+        stale = (datetime.now(timezone.utc) - timedelta(days=2)).isoformat()
+        for ranking_page in [page([rank("u", 1000)], updated_at=stale),
+                             {"result": {"data": {"items": [rank("u", 1000)]}}}]:
+            with self.subTest(ranking_page=ranking_page):
+                client = Client({
+                    ("user.getUsersByCountry", "a", None): page([{"_id": "u"}]),
+                    ("ranking.getRankingPage", "a", None): ranking_page,
+                    ("user.getUserLite", "u", None): profile("u", 6300),
+                })
+                self.assertEqual(CompanyAnalyzer(client)._fetch_eligible_level15_users(["a"]), ["u"])
+
+    def test_low_score_in_one_country_does_not_override_higher_score(self):
+        client = Client({
+            ("ranking.getRankingPage", "a", None): page([rank("moved", 1000)]),
+            ("ranking.getRankingPage", "b", None): page([rank("moved", 3950)]),
+        })
+        self.assertEqual(CompanyAnalyzer(client)._fetch_ranked_xp_users(["a", "b"]), (set(), set()))
+
+    def test_ranking_failure_disables_low_score_exclusion(self):
+        client = Client({
+            ("user.getUsersByCountry", "a", None): page([{"_id": "u"}]),
+            ("user.getUsersByCountry", "b", None): page([{"_id": "v"}]),
+            ("ranking.getRankingPage", "a", None): page([rank("u", 1000)]),
+            ("user.getUserLite", "u", None): profile("u", 6300),
+            ("user.getUserLite", "v", None): profile("v", 7000),
+        })
+        self.assertEqual(CompanyAnalyzer(client)._fetch_eligible_level15_users(["a", "b"]), ["u", "v"])
+
     def test_repeated_cursor_falls_back(self):
         client = Client({
             ("ranking.getRankingPage", "a", None): page([rank("u", 8000)], "repeat"),
             ("ranking.getRankingPage", "a", "repeat"): page([rank("v", 7000)], "repeat"),
         })
-        self.assertEqual(CompanyAnalyzer(client)._fetch_ranked_xp_users(["a"]), set())
+        self.assertEqual(CompanyAnalyzer(client)._fetch_ranked_xp_users(["a"]), (set(), set()))
         self.assertEqual(len(client.batches), 2)
 
     def test_unsorted_response_falls_back(self):
         client = Client({
             ("ranking.getRankingPage", "a", None): page([rank("low", 6000), rank("high", 9000)]),
         })
-        self.assertEqual(CompanyAnalyzer(client)._fetch_ranked_xp_users(["a"]), set())
+        self.assertEqual(CompanyAnalyzer(client)._fetch_ranked_xp_users(["a"]), (set(), set()))
 
     def test_malformed_score_falls_back(self):
         for bad in [None, True, "8000", float("nan"), -2]:
             with self.subTest(score=bad):
                 client = Client({("ranking.getRankingPage", "a", None): page([rank("u", bad)])})
-                self.assertEqual(CompanyAnalyzer(client)._fetch_ranked_xp_users(["a"]), set())
+                self.assertEqual(CompanyAnalyzer(client)._fetch_ranked_xp_users(["a"]), (set(), set()))
 
     def test_failed_unresolved_profile_aborts_snapshot(self):
         client = Client({
