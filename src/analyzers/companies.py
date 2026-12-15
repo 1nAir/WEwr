@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 import logging
+import math
 from typing import Any
 
 from src import config
@@ -32,11 +33,94 @@ class CompanyAnalyzer:
                     f"{cls.MAX_STEP_FAILURE_RATIO * 100:.0f}% limit); aborting incomplete companies snapshot."
                 )
 
+    def _fetch_ranked_xp_users(self, country_ids: list[str]) -> set[str]:
+        """Find users with at least the required XP across independent country ranks.
+
+        The server's userLevel score is total XP, not the displayed level. A
+        qualifying score is positive eligibility evidence, even if the ranking
+        refresh lags. Never use an absent or low rank as evidence of ineligibility.
+        """
+        threshold = config.COMPANY_MIN_USER_XP
+        pending = [
+            ("ranking.getRankingPage", {
+                "rankingType": "userLevel", "countryId": cid, "limit": 50,
+            })
+            for cid in dict.fromkeys(country_ids)
+        ]
+        qualified: dict[str, set[str]] = {cid: set() for cid in country_ids}
+        seen_cursors: dict[str, set[str]] = {cid: set() for cid in country_ids}
+        last_scores: dict[str, float] = {}
+        pages = 0
+        failed = 0
+
+        while pending:
+            pages += len(pending)
+            responses = self.client.batch_call(
+                pending, raise_on_error=False, batch_size=50, use_post=True,
+            )
+            follow_up: list[tuple[str, dict[str, Any]]] = []
+            for idx, (_, params) in enumerate(pending):
+                cid = params["countryId"]
+                resp = responses[idx] if idx < len(responses) else None
+                try:
+                    data = resp["result"]["data"]
+                    items = data["items"]
+                    cursor = data.get("nextCursor")
+                    if not isinstance(items, list) or len(items) > 50:
+                        raise ValueError("invalid ranking page")
+                    if cursor is not None and not isinstance(cursor, str):
+                        raise ValueError("invalid ranking cursor")
+                    if cursor and (not items or cursor in seen_cursors[cid]):
+                        raise ValueError("empty or repeated ranking cursor")
+
+                    page_users: set[str] = set()
+                    below_threshold = False
+                    previous = last_scores.get(cid, math.inf)
+                    for entry in items:
+                        uid = entry["user"]
+                        score = entry["value"]
+                        if (
+                            entry.get("type") != "userLevel"
+                            or not isinstance(uid, str) or not uid
+                            or isinstance(score, bool)
+                            or not isinstance(score, (int, float))
+                            or not math.isfinite(score)
+                            or score < 0 or score > previous
+                        ):
+                            raise ValueError("invalid or unsorted ranking entry")
+                        previous = score
+                        if score < threshold:
+                            below_threshold = True
+                        else:
+                            page_users.add(uid)
+                    last_scores[cid] = previous
+                    qualified[cid].update(page_users)
+
+                    if cursor and not below_threshold:
+                        seen_cursors[cid].add(cursor)
+                        follow_up.append((
+                            "ranking.getRankingPage", {**params, "cursor": cursor},
+                        ))
+                except (KeyError, TypeError, AttributeError, ValueError, OverflowError):
+                    # An invalid ranking partition cannot establish eligibility.
+                    # Direct profile checks cover every active user not confirmed
+                    # by a valid rank.
+                    qualified[cid].clear()
+                    failed += 1
+            pending = follow_up
+
+        confirmed = set().union(*qualified.values()) if qualified else set()
+        logger.info(
+            "Level ranking: %d pages, %d failed partitions, %d qualifying IDs",
+            pages, failed, len(confirmed),
+        )
+        return confirmed
+
     def _fetch_eligible_level15_users(self, country_ids: list[str]) -> list[str]:
         """
         Fetches all active citizens across countries via `user.getUsersByCountry`
-        and filters players with `leveling.totalXp >= config.COMPANY_MIN_USER_XP`
-        via `user.getUserLite`.
+        and uses the userLevel XP rankings to avoid rechecking qualifying players.
+        Directly checks every remaining active user with `user.getUserLite`.
         """
         logger.info(
             f"Step 2/5: Fetching active players across {len(country_ids)} countries "
@@ -50,6 +134,7 @@ class CompanyAnalyzer:
             for cid in country_ids
         ]
         pending_cids: list[str] = list(country_ids)
+        seen_country_cursors: dict[str, set[str]] = {cid: set() for cid in country_ids}
         country_pages_total = 0
         country_pages_failed = 0
 
@@ -58,23 +143,30 @@ class CompanyAnalyzer:
             resps = self.client.batch_call(pending_calls, raise_on_error=False)
             next_calls: list[tuple[str, dict[str, Any]]] = []
             next_cids: list[str] = []
-            for idx, resp in enumerate(resps):
-                if not isinstance(resp, dict) or "result" not in resp:
+            for idx, cid in enumerate(pending_cids):
+                resp = resps[idx] if idx < len(resps) else None
+                try:
+                    d = resp["result"]["data"]
+                    items = d["items"]
+                    nxt = d.get("nextCursor")
+                    if not isinstance(items, list):
+                        raise ValueError("invalid active user page")
+                    if nxt is not None and not isinstance(nxt, str):
+                        raise ValueError("invalid active user cursor")
+                    if nxt and (not items or nxt in seen_country_cursors[cid]):
+                        raise ValueError("empty or repeated active user cursor")
+                    for entry in items:
+                        uid = entry.get("_id") if isinstance(entry, dict) else entry
+                        if not isinstance(uid, str) or not uid:
+                            raise ValueError("invalid active user ID")
+                        if uid not in seen_users:
+                            seen_users.add(uid)
+                            all_user_ids.append(uid)
+                except (KeyError, TypeError, AttributeError, ValueError):
                     country_pages_failed += 1
                     continue
-                d = resp.get("result", {}).get("data", {})
-                if not isinstance(d, dict):
-                    continue
-                for entry in d.get("items") or []:
-                    uid = entry.get("_id") if isinstance(entry, dict) else entry
-                    if uid:
-                        uid_str = str(uid)
-                        if uid_str not in seen_users:
-                            seen_users.add(uid_str)
-                            all_user_ids.append(uid_str)
-                nxt = d.get("nextCursor")
-                if nxt and idx < len(pending_cids):
-                    cid = pending_cids[idx]
+                if nxt:
+                    seen_country_cursors[cid].add(nxt)
                     next_calls.append(
                         (
                             "user.getUsersByCountry",
@@ -85,49 +177,63 @@ class CompanyAnalyzer:
             pending_calls = next_calls
             pending_cids = next_cids
 
-        self._assert_step_completeness(
-            "Step 2a (user.getUsersByCountry)",
-            country_pages_failed,
-            country_pages_total,
-            min_total=20,
-        )
+        if country_pages_failed:
+            raise RuntimeError(
+                f"Step 2a (user.getUsersByCountry): {country_pages_failed}/{country_pages_total} "
+                "active user pages failed; aborting incomplete companies snapshot."
+            )
         logger.info(
-            f"Collected {len(all_user_ids)} active players from user.getUsersByCountry; verifying XP via user.getUserLite..."
+            f"Collected {len(all_user_ids)} active players from user.getUsersByCountry; checking level rankings..."
         )
         if not all_user_ids:
             raise RuntimeError(
                 "user.getUsersByCountry returned 0 users; aborting companies snapshot."
             )
 
-        eligible_users: list[str] = []
-        seen_eligible: set[str] = set()
+        ranked_eligible = self._fetch_ranked_xp_users(country_ids) & seen_users
+        unresolved = [uid for uid in all_user_ids if uid not in ranked_eligible]
+        seen_eligible = set(ranked_eligible)
+        logger.info(
+            "Level ranking confirmed %d active users; directly verifying %d remaining users.",
+            len(ranked_eligible), len(unresolved),
+        )
         failed_user_lites = 0
         chunk_size = 5000
-        for start in range(0, len(all_user_ids), chunk_size):
-            sub_uids = all_user_ids[start : start + chunk_size]
+        for start in range(0, len(unresolved), chunk_size):
+            sub_uids = unresolved[start : start + chunk_size]
             calls = [("user.getUserLite", {"userId": uid}) for uid in sub_uids]
             resps = self.client.batch_call(calls, raise_on_error=False)
-            for idx, resp in enumerate(resps):
-                if not isinstance(resp, dict) or "result" not in resp:
+            for idx, uid in enumerate(sub_uids):
+                resp = resps[idx] if idx < len(resps) else None
+                try:
+                    u_data = resp["result"]["data"]
+                    xp_val = u_data["leveling"]["totalXp"]
+                    if (
+                        str(u_data.get("_id") or uid) != uid
+                        or isinstance(xp_val, bool)
+                        or not isinstance(xp_val, (int, float))
+                        or not math.isfinite(xp_val)
+                        or xp_val < 0
+                    ):
+                        raise ValueError("invalid XP response")
+                except (KeyError, TypeError, AttributeError, ValueError, OverflowError):
                     failed_user_lites += 1
                     continue
-                u_data = resp.get("result", {}).get("data")
-                if not isinstance(u_data, dict):
-                    continue
-                xp_val = float((u_data.get("leveling") or {}).get("totalXp", 0) or 0)
-                uid = str(u_data.get("_id") or sub_uids[idx])
-                if xp_val >= config.COMPANY_MIN_USER_XP and uid not in seen_eligible:
+                if xp_val >= config.COMPANY_MIN_USER_XP:
                     seen_eligible.add(uid)
-                    eligible_users.append(uid)
 
             logger.info(
-                f"  Checked {min(start + chunk_size, len(all_user_ids))}/{len(all_user_ids)} users "
-                f"(Level 15+ eligible: {len(eligible_users)})..."
+                f"  Checked {min(start + chunk_size, len(unresolved))}/{len(unresolved)} unresolved users "
+                f"(Level 15+ eligible: {len(seen_eligible)})..."
             )
 
-        self._assert_step_completeness(
-            "Step 2b (user.getUserLite)", failed_user_lites, len(all_user_ids)
-        )
+        # An absent or erroneous profile must never become a below-threshold user.
+        if failed_user_lites:
+            raise RuntimeError(
+                f"Step 2b (user.getUserLite): {failed_user_lites}/{len(unresolved)} "
+                "unresolved profiles failed; aborting incomplete companies snapshot."
+            )
+        eligible_users = [uid for uid in all_user_ids if uid in seen_eligible]
         if not eligible_users:
             raise RuntimeError(
                 "No Level 15+ players found after user.getUserLite checks; aborting companies snapshot."
