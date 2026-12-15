@@ -357,14 +357,20 @@ export class ForecastHistoryChart {
       legendEl.innerHTML = `
         <span class="fhc-legend-item"><span class="fhc-swatch line-price"></span>Mid Price (₿)</span>
         <span class="fhc-legend-item"><span class="fhc-swatch line-score"></span>${hLabel} Score</span>
-        <span class="fhc-legend-item"><span class="fhc-swatch zone-bull"></span>↑↑ Strong Bull</span>
-        <span class="fhc-legend-item"><span class="fhc-swatch zone-bear"></span>↓↓ Strong Bear</span>
+        <span class="fhc-legend-item"><span class="fhc-swatch zone-strong-bull"></span>↑↑ Strong</span>
+        <span class="fhc-legend-item"><span class="fhc-swatch zone-bull"></span>↑ Bull</span>
+        <span class="fhc-legend-item"><span class="fhc-swatch zone-bear"></span>↓ Bear</span>
+        <span class="fhc-legend-item"><span class="fhc-swatch zone-strong-bear"></span>↓↓ Strong</span>
       `;
     } else {
       legendEl.innerHTML = `
-        <span class="fhc-legend-item"><span class="fhc-swatch line-move"></span>Actual ${hLabel} Price Move (%)</span>
-        <span class="fhc-legend-item"><span class="fhc-swatch line-forecast"></span>Forecast Score (${hLabel} ago)</span>
-        <span class="fhc-legend-note text-muted">Both axes aligned at 0 — same side of 0 = forecast matched direction</span>
+        <span class="fhc-legend-item"><span class="fhc-swatch line-move"></span>Actual ${hLabel} Move (%)</span>
+        <span class="fhc-legend-item"><span class="fhc-swatch line-forecast"></span>Forecast (${hLabel} ago)</span>
+        <span class="fhc-legend-item"><span class="fhc-swatch zone-strong-bull"></span>↑↑</span>
+        <span class="fhc-legend-item"><span class="fhc-swatch zone-bull"></span>↑</span>
+        <span class="fhc-legend-item"><span class="fhc-swatch zone-bear"></span>↓</span>
+        <span class="fhc-legend-item"><span class="fhc-swatch zone-strong-bear"></span>↓↓</span>
+        <span class="fhc-legend-note text-muted">Top strip = past forecast tier • aligned at 0</span>
       `;
     }
   }
@@ -694,22 +700,31 @@ export class ForecastHistoryChart {
           if (!chartArea || !xScale || !yScore) return;
 
           ctx.save();
-          // Vertical shaded bands for Strong ↑↑ / ↓↓
+          // Two-tier vertical shaded bands + crisp 4px top regime ribbon (Strong vs Bull/Bear)
           const nPts = tiersSlice.length;
+          const ribbonH = 4;
           for (let k = 0; k < nPts; k++) {
             const tr = tiersSlice[k];
-            if (tr !== 2 && tr !== -2) continue;
+            if (tr === 0) continue;
             const xC = xScale.getPixelForValue(k);
             const xPrev = k > 0 ? xScale.getPixelForValue(k - 1) : xC - 8;
             const xNext = k < nPts - 1 ? xScale.getPixelForValue(k + 1) : xC + 8;
             const xL = Math.max(chartArea.left, (xPrev + xC) / 2);
             const xR = Math.min(chartArea.right, (xC + xNext) / 2);
-            ctx.fillStyle =
-              tr === 2 ? 'rgba(16, 185, 129, 0.14)' : 'rgba(244, 63, 94, 0.14)';
-            ctx.fillRect(xL, chartArea.top, Math.max(2, xR - xL), chartArea.bottom - chartArea.top);
+            const w = Math.max(2, xR - xL);
+
+            const isBull = tr > 0;
+            const isStrong = Math.abs(tr) === 2;
+            const rgb = isBull ? '16, 185, 129' : '244, 63, 94';
+
+            ctx.fillStyle = `rgba(${rgb}, ${isStrong ? 0.18 : 0.065})`;
+            ctx.fillRect(xL, chartArea.top, w, chartArea.bottom - chartArea.top);
+
+            ctx.fillStyle = `rgba(${rgb}, ${isStrong ? 0.92 : 0.45})`;
+            ctx.fillRect(xL, chartArea.top, w, ribbonH);
           }
 
-          // Subtle horizontal reference lines on yScore (0, q93, q07)
+          // Subtle horizontal reference lines on yScore (0, Bull/Bear q82/q18, Strong q93/q07)
           const drawRef = (val, color, dash) => {
             const y = yScore.getPixelForValue(val);
             if (y < chartArea.top || y > chartArea.bottom) return;
@@ -723,8 +738,10 @@ export class ForecastHistoryChart {
           };
           drawRef(0, 'rgba(148, 163, 184, 0.18)', [3, 3]);
           if (th) {
-            drawRef(th.q93, 'rgba(16, 185, 129, 0.25)', [4, 4]);
-            drawRef(th.q07, 'rgba(244, 63, 94, 0.25)', [4, 4]);
+            drawRef(th.q82, 'rgba(16, 185, 129, 0.14)', [2, 4]);
+            drawRef(th.q18, 'rgba(244, 63, 94, 0.14)', [2, 4]);
+            drawRef(th.q93, 'rgba(16, 185, 129, 0.28)', [4, 4]);
+            drawRef(th.q07, 'rgba(244, 63, 94, 0.28)', [4, 4]);
           }
           ctx.restore();
         },
@@ -890,25 +907,87 @@ export class ForecastHistoryChart {
       canvas.style.visibility = 'visible';
 
       const maxAbsMove = Math.max(1.0, ...moveVals.map((v) => Math.abs(v) * 1.2));
-      const maxAbsScore = Math.max(1.5, ...pastScoreVals.map((v) => Math.abs(v) * 1.2));
+      const maxAbsScore = Math.max(
+        1.5,
+        th ? Math.max(Math.abs(th.q07), Math.abs(th.q93)) * 1.2 : 1.5,
+        ...pastScoreVals.map((v) => Math.abs(v) * 1.2)
+      );
+
+      const pastTiersSlice = viewMeta.map((m) => m.pastTier);
 
       const zeroLinePlugin = {
         id: 'fhcZeroLine',
         beforeDatasetsDraw: (chart) => {
           const { ctx, chartArea, scales } = chart;
+          const xScale = scales.x;
           const yMove = scales.yMove;
-          if (!chartArea || !yMove) return;
-          const y0 = yMove.getPixelForValue(0);
+          const yScore = scales.yScore;
+          if (!chartArea || !yMove || !xScale) return;
+
           ctx.save();
+          // Crisp 4px top regime ribbon showing the tier of the shifted past forecast (↑↑ / ↑ / ↓ / ↓↓)
+          const nPts = pastTiersSlice.length;
+          const ribbonH = 4;
+          for (let k = 0; k < nPts; k++) {
+            const tr = pastTiersSlice[k];
+            if (tr === 0) continue;
+            const xC = xScale.getPixelForValue(k);
+            const xPrev = k > 0 ? xScale.getPixelForValue(k - 1) : xC - 8;
+            const xNext = k < nPts - 1 ? xScale.getPixelForValue(k + 1) : xC + 8;
+            const xL = Math.max(chartArea.left, (xPrev + xC) / 2);
+            const xR = Math.min(chartArea.right, (xC + xNext) / 2);
+            const w = Math.max(2, xR - xL);
+            const rgb = tr > 0 ? '16, 185, 129' : '244, 63, 94';
+            ctx.fillStyle = `rgba(${rgb}, ${Math.abs(tr) === 2 ? 0.92 : 0.45})`;
+            ctx.fillRect(xL, chartArea.top, w, ribbonH);
+          }
+
+          // Center zero line (shared across both axes)
+          const y0 = yMove.getPixelForValue(0);
           ctx.beginPath();
           ctx.moveTo(chartArea.left, y0);
           ctx.lineTo(chartArea.right, y0);
           ctx.lineWidth = 1.2;
           ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
           ctx.stroke();
+
+          // Bull/Bear & Strong threshold guide lines on yScore
+          if (yScore && th) {
+            const drawTh = (val, color, dash) => {
+              const y = yScore.getPixelForValue(val);
+              if (y < chartArea.top + ribbonH || y > chartArea.bottom) return;
+              ctx.beginPath();
+              ctx.moveTo(chartArea.left, y);
+              ctx.lineTo(chartArea.right, y);
+              ctx.lineWidth = 1;
+              ctx.strokeStyle = color;
+              ctx.setLineDash(dash);
+              ctx.stroke();
+            };
+            drawTh(th.q82, 'rgba(16, 185, 129, 0.16)', [2, 4]);
+            drawTh(th.q18, 'rgba(244, 63, 94, 0.16)', [2, 4]);
+            drawTh(th.q93, 'rgba(16, 185, 129, 0.30)', [4, 4]);
+            drawTh(th.q07, 'rgba(244, 63, 94, 0.30)', [4, 4]);
+          }
           ctx.restore();
         },
       };
+
+      const fcPointRadii = pastTiersSlice.map((t) => {
+        if (slicedTs.length > 160 || t === 0) return 0;
+        return Math.abs(t) === 2 ? 3.2 : 2.0;
+      });
+      const fcPointColors = pastTiersSlice.map((t) =>
+        t === 2
+          ? '#10b981'
+          : t === 1
+            ? 'rgba(52, 211, 153, 0.85)'
+            : t === -2
+              ? '#f43f5e'
+              : t === -1
+                ? 'rgba(251, 113, 133, 0.85)'
+                : '#fbbf24'
+      );
 
       this.chartInstance = new window.Chart(canvas.getContext('2d'), {
         type: 'line',
@@ -942,8 +1021,10 @@ export class ForecastHistoryChart {
               borderColor: '#fbbf24',
               backgroundColor: '#fbbf24',
               borderWidth: 2,
-              pointRadius: 0,
-              pointHoverRadius: 4,
+              pointRadius: fcPointRadii,
+              pointBackgroundColor: fcPointColors,
+              pointBorderColor: fcPointColors,
+              pointHoverRadius: 4.5,
               tension: 0.25,
               order: 1,
             },

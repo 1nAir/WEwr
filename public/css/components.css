@@ -1546,20 +1546,36 @@
   border-top: 2px dashed #818cf8;
 }
 
+.fhc-swatch.zone-strong-bull {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: rgba(16, 185, 129, 0.34);
+  border: 1px solid rgba(16, 185, 129, 0.9);
+}
+
 .fhc-swatch.zone-bull {
   width: 10px;
   height: 10px;
   border-radius: 2px;
-  background: rgba(16, 185, 129, 0.28);
-  border: 1px solid rgba(16, 185, 129, 0.55);
+  background: rgba(16, 185, 129, 0.13);
+  border: 1px solid rgba(16, 185, 129, 0.45);
 }
 
 .fhc-swatch.zone-bear {
   width: 10px;
   height: 10px;
   border-radius: 2px;
-  background: rgba(244, 63, 94, 0.28);
-  border: 1px solid rgba(244, 63, 94, 0.55);
+  background: rgba(244, 63, 94, 0.13);
+  border: 1px solid rgba(244, 63, 94, 0.45);
+}
+
+.fhc-swatch.zone-strong-bear {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: rgba(244, 63, 94, 0.34);
+  border: 1px solid rgba(244, 63, 94, 0.9);
 }
 
 .fhc-swatch.line-move {
