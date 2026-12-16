@@ -127,12 +127,14 @@ class CompanyPipelineTests(unittest.TestCase):
             ("company.getById", "disabled", None): details("disabled", disabled=True),
             ("company.getById", "no-room", None): details("no-room", room=0),
             ("company.getById", "empty-region", None): details("empty-region", region="empty"),
-            ("employee.getCompanyEstimate", "c1", None): result({
-                "production": 5, "wageCost": 6, "managerCost": 7,
-            }),
-            ("employee.getCompanyEstimate", "c2", None): result({
-                "production": 8, "wageCost": 9, "managerCost": 10,
-            }),
+            ("employee.getCompanyRosters", ("c1", "c2"), None): result([
+                {"companyId": "c2", "employees": [], "hourly": {
+                    "production": 8, "wageCost": 9, "managerCost": 10,
+                }},
+                {"companyId": "c1", "employees": [], "hourly": {
+                    "production": 5, "wageCost": 6, "managerCost": 7,
+                }},
+            ]),
         }
         calls = Counter()
 
@@ -141,7 +143,12 @@ class CompanyPipelineTests(unittest.TestCase):
             payload = []
             for i, m in enumerate(methods):
                 p = json[str(i)]
-                key = (m, p.get("userId", p.get("companyId")), p.get("cursor"))
+                key = (
+                    m,
+                    tuple(sorted(p["companyIds"])) if m == "employee.getCompanyRosters"
+                    else p.get("userId", p.get("companyId")),
+                    p.get("cursor"),
+                )
                 calls[key] += 1
                 payload.append(answers[key])
             response = Mock(status_code=200, text="ok", headers={})
@@ -163,6 +170,116 @@ class CompanyPipelineTests(unittest.TestCase):
         self.assertEqual(active["no-room"]["emp_pp_hr"], 0)
         self.assertEqual(active["c1"]["ae_pp_hr"], 3)
         self.assertEqual(calls, Counter({k: 1 for k in answers}))
+
+    def test_rosters_group_twelve_and_flush_tail_without_losing_ids(self):
+        ids = [f"c{i}" for i in range(605)]
+        roster_sizes = []
+        seen = Counter()
+        batch_sizes = []
+
+        def execute(chunk, *_):
+            batch_sizes.append(len(chunk))
+            responses = []
+            for method, p in chunk:
+                if method == "company.getCompanies":
+                    start = int(p.get("cursor", "0"))
+                    page_ids = ids[start:start+100]
+                    page = {"items": page_ids}
+                    if start + 100 < len(ids):
+                        page["nextCursor"] = str(start + 100)
+                    responses.append(result(page))
+                elif method == "company.getById":
+                    responses.append(result({
+                        "_id": p["companyId"], "itemCode": "iron",
+                        "activeUpgradeLevels": {"breakRoom": 1},
+                    }))
+                elif method == "employee.getCompanyRosters":
+                    requested = p["companyIds"]
+                    roster_sizes.append(len(requested))
+                    seen.update(requested)
+                    responses.append(result([
+                        {"companyId": cid, "hourly": {
+                            "production": int(cid[1:]), "wageCost": 2, "managerCost": 3,
+                        }}
+                        for cid in reversed(requested)
+                    ]))
+                else:
+                    self.fail(f"Unexpected fallback: {method}")
+            return responses
+
+        self.client._execute_batch_chunk = execute
+        active, _ = CompanyAnalyzer(self.client)._fetch_company_pipeline(["owner"], {})
+        self.assertEqual(set(active), set(ids))
+        self.assertEqual(seen, Counter(ids))
+        self.assertCountEqual(roster_sizes, [12] * 50 + [5])
+        self.assertTrue(all(n <= 50 for n in batch_sizes))
+        self.assertEqual(active["c604"]["emp_pp_hr"], 604)
+
+    def test_missing_duplicate_invalid_and_failed_rosters_fall_back_by_id(self):
+        ids = [f"c{i:02d}" for i in range(25)]
+        requested_fallbacks = []
+        hourly = {"production": 5, "wageCost": 2, "managerCost": 1}
+
+        def execute(chunk, *_):
+            responses = []
+            for method, p in chunk:
+                if method == "company.getCompanies":
+                    responses.append(result({"items": ids}))
+                elif method == "company.getById":
+                    responses.append(result({
+                        "_id": p["companyId"], "itemCode": "iron",
+                        "activeUpgradeLevels": {"breakRoom": 1},
+                    }))
+                elif method == "employee.getCompanyRosters":
+                    requested = p["companyIds"]
+                    if len(requested) == 1:
+                        responses.append({})  # failed tail must be recovered
+                        continue
+                    rows = [
+                        {"companyId": cid, "hourly": hourly}
+                        for cid in requested if cid != "c00"
+                    ]
+                    if "c01" in requested:
+                        rows.append({"companyId": "c01", "hourly": hourly})
+                    for row in rows:
+                        if row["companyId"] == "c02":
+                            row["hourly"] = {"production": 100}
+                        elif row["companyId"] == "c03":
+                            row["hourly"] = {**hourly, "wageCost": float("nan")}
+                    rows.append({"companyId": "unexpected", "hourly": hourly})
+                    responses.append(result(rows[::-1]))
+                elif method == "employee.getCompanyEstimate":
+                    requested_fallbacks.append(p["companyId"])
+                    responses.append(result(hourly))
+            return responses
+
+        self.client._execute_batch_chunk = execute
+        active, _ = CompanyAnalyzer(self.client)._fetch_company_pipeline(["owner"], {})
+        self.assertCountEqual(requested_fallbacks, ["c00", "c01", "c02", "c03", "c24"])
+        self.assertEqual(set(active), set(ids))
+        self.assertTrue(all(c["emp_pp_hr"] == 5 and c["emp_wages_hr"] == 2
+                            and c["mgr_wages_hr"] == 1 for c in active.values()))
+
+    def test_estimate_completeness_counts_companies_after_fallback(self):
+        ids = [f"c{i}" for i in range(100)]
+
+        def execute(chunk, *_):
+            responses = []
+            for method, p in chunk:
+                if method == "company.getCompanies":
+                    responses.append(result({"items": ids}))
+                elif method == "company.getById":
+                    responses.append(result({
+                        "_id": p["companyId"], "itemCode": "iron",
+                        "activeUpgradeLevels": {"breakRoom": 1},
+                    }))
+                else:
+                    responses.append({})  # fail the roster AND individual recovery
+            return responses
+
+        self.client._execute_batch_chunk = execute
+        with self.assertRaisesRegex(RuntimeError, r"Step 5 .*100/100 failed"):
+            CompanyAnalyzer(self.client)._fetch_company_pipeline(["owner"], {})
 
     def test_failed_followup_pages_count_toward_completeness(self):
         def execute(chunk, *_):
