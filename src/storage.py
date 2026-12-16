@@ -1824,6 +1824,27 @@ class Storage:
     # =========================================================================
 
     @staticmethod
+    def load_company_owner_cache() -> dict[str, Any]:
+        payload = Storage._read_json_gz(config.COMPANY_OWNER_CACHE_FILE, {})
+        if isinstance(payload, dict) and payload.get("version") == 1:
+            owners = payload.get("owners")
+            if isinstance(owners, dict):
+                return owners
+        return {}
+
+    @staticmethod
+    def save_company_owner_cache(owners: dict[str, Any]) -> None:
+        path = config.COMPANY_OWNER_CACHE_FILE
+        # A failed write must not replace the previous complete cache.
+        temp_path = path + ".tmp"
+        try:
+            Storage._write_json_gz(temp_path, {"version": 1, "owners": owners})
+            os.replace(temp_path, path)
+        finally:
+            if os.path.exists(temp_path):
+                os.remove(temp_path)
+
+    @staticmethod
     def save_latest_companies(snapshot: dict[str, Any]) -> None:
         if "timestamp" not in snapshot:
             snapshot["timestamp"] = int(datetime.now(timezone.utc).timestamp())

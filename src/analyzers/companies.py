@@ -22,8 +22,51 @@ class CompanyAnalyzer:
     RANKING_MAX_AGE_SECONDS = 86400
     ROSTER_COMPANY_LIMIT = 12  # Enforced by employee.getCompanyRosters
 
-    def __init__(self, client: TRPCClient):
+    def __init__(
+        self, client: TRPCClient, owner_cache: dict[str, Any] | None = None,
+    ):
         self.client = client
+        self.owner_cache = owner_cache
+        # In-run only: reuse profile calls from the XP verification step.
+        self._owner_activity: dict[str, float | None] = {}
+
+    @staticmethod
+    def _last_connection(data: Any, uid: str) -> float | None:
+        try:
+            if data["_id"] != uid:
+                return None
+            stamp = datetime.fromisoformat(
+                data["dates"]["lastConnectionAt"].replace("Z", "+00:00")
+            )
+            if stamp.tzinfo is None:
+                return None
+            return stamp.timestamp()
+        except (KeyError, TypeError, AttributeError, ValueError, OverflowError, OSError):
+            return None
+
+    @staticmethod
+    def _valid_cached_owner(entry: Any, now: float) -> bool:
+        if not isinstance(entry, dict):
+            return False
+        refreshed = entry.get("refreshed_at")
+        if (
+            type(refreshed) not in (int, float)
+            or not 0 <= now - refreshed < config.COMPANY_OWNER_CACHE_TTL_SECONDS
+        ):
+            return False
+        rows = entry.get("companies")
+        if not isinstance(rows, dict):
+            return False
+        return all(
+            isinstance(cid, str) and cid
+            and isinstance(row, dict)
+            and type(row.get("disabled")) is bool
+            and isinstance(row.get("item_code"), str)
+            and isinstance(row.get("region_id"), str)
+            and type(row.get("ae_level")) is int and row["ae_level"] >= 0
+            and type(row.get("break_room")) is int and row["break_room"] >= 0
+            for cid, row in rows.items()
+        )
 
     @classmethod
     def _assert_step_completeness(
@@ -151,6 +194,7 @@ class CompanyAnalyzer:
             f"(filtering totalXp >= {config.COMPANY_MIN_USER_XP}, Level 15+)..."
         )
 
+        self._owner_activity.clear()
         all_user_ids: list[str] = []
         seen_users: set[str] = set()
         pending_calls: list[tuple[str, dict[str, Any]]] = [
@@ -261,6 +305,7 @@ class CompanyAnalyzer:
                     continue
                 if xp_val >= config.COMPANY_MIN_USER_XP:
                     seen_eligible.add(uid)
+                    self._owner_activity[uid] = self._last_connection(u_data, uid)
 
             logger.info(
                 f"  Checked {min(start + chunk_size, len(unresolved))}/{len(unresolved)} unresolved users "
@@ -302,10 +347,17 @@ class CompanyAnalyzer:
             "Steps 3-5: Streaming company IDs, details, and estimates for %d eligible players...",
             len(eligible_users),
         )
+        scan_started = datetime.now(timezone.utc).timestamp()
+        cache = self.owner_cache
+        cached_owners: set[str] = set()
+        owner_company_ids: dict[str, set[str]] = {}
+        failed_owners: set[str] = set()
+        fresh_details: dict[str, dict[str, Any]] = {}
         seen_companies: set[str] = set()
         active_companies: dict[str, dict[str, Any]] = {}
         seen_cursors: dict[str, set[str]] = {}
         totals = {
+            "user.getUserLite": 0,
             "company.getCompanies": 0,
             "company.getById": 0,
             "employee.getCompanyRosters": 0,
@@ -337,6 +389,70 @@ class CompanyAnalyzer:
             completed_estimates += 1
             return True
 
+        def register_company(cid: str, row: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+            nonlocal disabled_skipped, estimate_candidates
+            if row["disabled"]:
+                disabled_skipped += 1
+                return []
+            item_code = row["item_code"]
+            if item_code not in config.ITEM_PRETTY_NAMES:
+                return []
+            region_id = row["region_id"]
+            ae_level = row["ae_level"]
+            break_room = row["break_room"]
+            active_companies[cid] = {
+                "id": cid,
+                "item_code": item_code,
+                "region_id": region_id,
+                "ae_level": ae_level,
+                "break_room": break_room,
+                "ae_pp_hr": float(ae_level),
+                "emp_pp_hr": 0.0,
+                "emp_wages_hr": 0.0,
+                "mgr_wages_hr": 0.0,
+            }
+            if break_room > 0:
+                reg_info = regions_by_id.get(region_id)
+                if (
+                    not reg_info
+                    or reg_info["raw_employee_count"] > 0
+                    or reg_info["income"]["employee_tax"] > 0
+                    or reg_info["income"]["manager_tax"] > 0
+                ):
+                    estimate_candidates += 1
+                    pending_estimates.append(cid)
+                    if len(pending_estimates) == self.ROSTER_COMPANY_LIMIT:
+                        ids = pending_estimates.copy()
+                        pending_estimates.clear()
+                        return [("employee.getCompanyRosters", {"companyIds": ids})]
+            return []
+
+        def refresh_owner(uid: str) -> list[tuple[str, dict[str, Any]]]:
+            owner_company_ids.setdefault(uid, set())
+            return [("company.getCompanies", {"userId": uid, "perPage": 100})]
+
+        def select_owner(uid: str, last_connection: float | None):
+            # An invalid/future timestamp must never be interpreted as offline.
+            # Use the previous scan start, not a fixed one-hour cutoff, so a
+            # delayed or failed run cannot silently miss a player's activity.
+            cutoff = min(
+                cache[uid]["refreshed_at"],
+                scan_started - config.COMPANY_OWNER_ACTIVITY_WINDOW_SECONDS,
+            )
+            if last_connection is None or not 0 <= last_connection < cutoff:
+                return refresh_owner(uid)
+            cached_owners.add(uid)
+            return []
+
+        def initial_calls():
+            for uid in dict.fromkeys(eligible_users):
+                if cache is None or not self._valid_cached_owner(cache.get(uid), scan_started):
+                    yield from refresh_owner(uid)
+                elif uid in self._owner_activity:
+                    yield from select_owner(uid, self._owner_activity[uid])
+                else:
+                    yield ("user.getUserLite", {"userId": uid})
+
         def on_result(
             call: tuple[str, dict[str, Any]], response: Any,
         ) -> list[tuple[str, dict[str, Any]]]:
@@ -351,6 +467,17 @@ class CompanyAnalyzer:
                     completed_estimates, len(active_companies),
                     disabled_skipped,
                 )
+            if method == "user.getUserLite":
+                uid = params["userId"]
+                try:
+                    data = response["result"]["data"]
+                except (KeyError, TypeError):
+                    data = None
+                last_connection = self._last_connection(data, uid)
+                if last_connection is None:
+                    failures[method] += 1
+                return select_owner(uid, last_connection)
+
             # Roster responses are lists keyed by companyId, not positional.
             # Retry only missing, duplicate or malformed entries individually.
             if method == "employee.getCompanyRosters":
@@ -388,6 +515,8 @@ class CompanyAnalyzer:
                     raise ValueError("invalid response data")
             except (KeyError, TypeError, ValueError):
                 failures[method] += 1
+                if method == "company.getCompanies":
+                    failed_owners.add(params["userId"])
                 return []
 
             if method == "company.getCompanies":
@@ -402,8 +531,10 @@ class CompanyAnalyzer:
                     or (cursor and (not items or cursor in cursors))
                 ):
                     failures[method] += 1
+                    failed_owners.add(uid)
                     return []
                 follow_up = []
+                owner_company_ids[uid].update(items)
                 for cid in items:
                     if cid not in seen_companies:
                         seen_companies.add(cid)
@@ -420,54 +551,46 @@ class CompanyAnalyzer:
                 if data.get("_id") != cid:
                     failures[method] += 1
                     return []
-                if data.get("disabledAt"):
-                    disabled_skipped += 1
+                try:
+                    upgrades = data.get("activeUpgradeLevels") or {}
+                    row = {
+                        "disabled": bool(data.get("disabledAt")),
+                        "item_code": str(data.get("itemCode") or ""),
+                        "region_id": str(data.get("region") or ""),
+                        "ae_level": int(upgrades.get("automatedEngine", 0) or 0),
+                        "break_room": int(upgrades.get("breakRoom", 0) or 0),
+                    }
+                    if min(row["ae_level"], row["break_room"]) < 0:
+                        raise ValueError("negative company upgrade")
+                except (AttributeError, TypeError, ValueError, OverflowError):
+                    failures[method] += 1
                     return []
-                item_code = str(data.get("itemCode") or "")
-                if item_code not in config.ITEM_PRETTY_NAMES:
-                    return []
-
-                region_id = str(data.get("region") or "")
-                upgrades = data.get("activeUpgradeLevels") or {}
-                ae_level = int(upgrades.get("automatedEngine", 0) or 0)
-                break_room = int(upgrades.get("breakRoom", 0) or 0)
-                active_companies[cid] = {
-                    "id": cid,
-                    "item_code": item_code,
-                    "region_id": region_id,
-                    "ae_level": ae_level,
-                    "break_room": break_room,
-                    "ae_pp_hr": float(ae_level),
-                    "emp_pp_hr": 0.0,
-                    "emp_wages_hr": 0.0,
-                    "mgr_wages_hr": 0.0,
-                }
-                if break_room > 0:
-                    reg_info = regions_by_id.get(region_id)
-                    if (
-                        not reg_info
-                        or reg_info["raw_employee_count"] > 0
-                        or reg_info["income"]["employee_tax"] > 0
-                        or reg_info["income"]["manager_tax"] > 0
-                    ):
-                        estimate_candidates += 1
-                        pending_estimates.append(cid)
-                        if len(pending_estimates) == self.ROSTER_COMPANY_LIMIT:
-                            ids = pending_estimates.copy()
-                            pending_estimates.clear()
-                            return [("employee.getCompanyRosters", {"companyIds": ids})]
-                return []
+                fresh_details[cid] = row
+                return register_company(cid, row)
 
             if not apply_estimate(cid, data):
                 failures[method] += 1
             return []
 
-        self.client.run_pipeline(
-            (("company.getCompanies", {"userId": uid, "perPage": 100})
-             for uid in eligible_users),
-            on_result,
-            raise_on_error=False,
-        )
+        self.client.run_pipeline(initial_calls(), on_result, raise_on_error=False)
+
+        # Merge cached companies after refreshed owners' results. A fresh
+        # listing wins over duplicate/stale cached IDs, including a company
+        # that now belongs to a different owner. Employee totals are never cached.
+        cached_details_count = 0
+        duplicate_cache_owners: set[str] = set()
+        cached_roster_calls = []
+        if cache is not None:
+            for uid in sorted(cached_owners):
+                for cid, row in cache[uid]["companies"].items():
+                    if cid in seen_companies:
+                        duplicate_cache_owners.add(uid)
+                        continue
+                    seen_companies.add(cid)
+                    cached_details_count += 1
+                    cached_roster_calls.extend(register_company(cid, row))
+            if cached_roster_calls:
+                self.client.run_pipeline(cached_roster_calls, on_result, raise_on_error=False)
 
         # Once all details have arrived, flush the last (at most 11) IDs
         # through the same scheduler, including any individual fallbacks.
@@ -502,6 +625,29 @@ class CompanyAnalyzer:
             failures["employee.getCompanyRosters"], fallback_count, failed_estimates,
         )
         self._assert_step_completeness("Step 5 (company estimates)", failed_estimates, estimate_candidates)
+
+        if cache is not None:
+            # Keep only complete owner snapshots. A failed owner page or
+            # detail invalidates that owner; next run must retry it. Cache
+            # updates happen only after the existing completeness guards.
+            next_cache = {
+                uid: cache[uid] for uid in cached_owners - duplicate_cache_owners
+            }
+            for uid, ids in owner_company_ids.items():
+                if uid not in failed_owners and ids <= fresh_details.keys():
+                    next_cache[uid] = {
+                        "refreshed_at": scan_started,
+                        "companies": {cid: fresh_details[cid] for cid in sorted(ids)},
+                    }
+            cache.clear()
+            cache.update(next_cache)
+            logger.info(
+                "Activity cache: %d eligible owners, %d activity checks (%d missing/invalid), "
+                "%d owner refreshes, %d cache hits, %d cached company details reused; "
+                "%d complete owners retained.",
+                len(eligible_users), totals["user.getUserLite"], failures["user.getUserLite"],
+                len(owner_company_ids), len(cached_owners), cached_details_count, len(cache),
+            )
 
         logger.info(
             "Collected %d unique company IDs (%d active, %d disabled).",

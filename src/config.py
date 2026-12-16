@@ -25,6 +25,7 @@ DAILY_STATS_RETENTION_DAYS = 31
 
 MARKET_LEADERBOARDS_FILE = os.path.join(DATA_STORE_DIR, "market_leaderboards.json")
 LATEST_COMPANIES_FILE = os.path.join(DATA_STORE_DIR, "latest_companies.json")
+COMPANY_OWNER_CACHE_FILE = os.path.join(DATA_STORE_DIR, "company_owner_cache.json.gz")
 HISTORY_COMPANIES_FILE = os.path.join(DATA_STORE_DIR, "history_companies.json")
 KNOWN_PLAYERS_FILE = os.path.join(DATA_STORE_DIR, "known_players.json")
 PLAYER_META_CACHE_FILE = os.path.join(DATA_STORE_DIR, "player_meta_cache.json")
@@ -44,6 +45,8 @@ FE_ANALYTICS_FILE = os.path.join(PUBLIC_DATA_DIR, "analytics.json")
 FE_ANALYTICS_HISTORY_FILE = os.path.join(PUBLIC_DATA_DIR, "analytics_history.json")
 
 # --- Company Analyzer Configuration ---
+COMPANY_OWNER_CACHE_TTL_SECONDS = 24 * 60 * 60
+COMPANY_OWNER_ACTIVITY_WINDOW_SECONDS = 60 * 60
 COMPANY_MIN_USER_XP = 6300  # Level 15+ threshold (14 * 15 * 30 = 6300 XP)
 
 # --- API Configuration ---
