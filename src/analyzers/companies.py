@@ -20,6 +20,7 @@ class CompanyAnalyzer:
     STEP2_MAX_FAILURE_RATIO = 0.01  # 1% tolerance for deleted/transient single-profile errors
     XP_RECHECK_BUFFER = 100 + 50 + 200 + 1000 + 1000  # 2,350 XP; heuristic, not a hard cap
     RANKING_MAX_AGE_SECONDS = 86400
+    ROSTER_COMPANY_LIMIT = 12  # Enforced by employee.getCompanyRosters
 
     def __init__(self, client: TRPCClient):
         self.client = client
@@ -307,15 +308,39 @@ class CompanyAnalyzer:
         totals = {
             "company.getCompanies": 0,
             "company.getById": 0,
+            "employee.getCompanyRosters": 0,
             "employee.getCompanyEstimate": 0,
         }
         failures = dict.fromkeys(totals, 0)
         disabled_skipped = 0
+        pending_estimates: list[str] = []
+        estimate_candidates = 0
+        completed_estimates = 0
+        fallback_count = 0
+
+        def apply_estimate(cid: str, data: Any) -> bool:
+            """Only accept complete, finite hourly totals; never zero-fill a bad roster."""
+            nonlocal completed_estimates
+            if not isinstance(data, dict):
+                return False
+            values = [data.get(key) for key in ("production", "wageCost", "managerCost")]
+            if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in values):
+                return False
+            try:
+                numeric = tuple(float(v) for v in values)
+            except (OverflowError, ValueError):
+                return False
+            if not all(math.isfinite(v) for v in numeric):
+                return False
+            comp = active_companies[cid]
+            comp["emp_pp_hr"], comp["emp_wages_hr"], comp["mgr_wages_hr"] = numeric
+            completed_estimates += 1
+            return True
 
         def on_result(
             call: tuple[str, dict[str, Any]], response: Any,
         ) -> list[tuple[str, dict[str, Any]]]:
-            nonlocal disabled_skipped
+            nonlocal disabled_skipped, estimate_candidates, fallback_count
             method, params = call
             totals[method] += 1
             if totals[method] % 5000 == 0:
@@ -323,9 +348,40 @@ class CompanyAnalyzer:
                     "Company pipeline: %d owner pages, %d details, %d estimates completed "
                     "(%d active, %d disabled).",
                     totals["company.getCompanies"], totals["company.getById"],
-                    totals["employee.getCompanyEstimate"], len(active_companies),
+                    completed_estimates, len(active_companies),
                     disabled_skipped,
                 )
+            # Roster responses are lists keyed by companyId, not positional.
+            # Retry only missing, duplicate or malformed entries individually.
+            if method == "employee.getCompanyRosters":
+                requested = params["companyIds"]
+                rows_by_id = {}
+                duplicates = set()
+                try:
+                    rows = response["result"]["data"]
+                except (KeyError, TypeError):
+                    rows = None
+                if isinstance(rows, list):
+                    expected_ids = set(requested)
+                    for row in rows:
+                        if not isinstance(row, dict):
+                            continue
+                        cid = row.get("companyId")
+                        if not isinstance(cid, str) or cid not in expected_ids:
+                            continue
+                        if cid in rows_by_id:
+                            duplicates.add(cid)
+                        rows_by_id[cid] = row.get("hourly")
+                retry = []
+                for cid in requested:
+                    if cid not in duplicates and apply_estimate(cid, rows_by_id.get(cid)):
+                        continue
+                    retry.append(("employee.getCompanyEstimate", {"companyId": cid}))
+                if retry:
+                    failures[method] += 1
+                    fallback_count += len(retry)
+                return retry
+
             try:
                 data = response["result"]["data"]
                 if not isinstance(data, dict):
@@ -394,13 +450,16 @@ class CompanyAnalyzer:
                         or reg_info["income"]["employee_tax"] > 0
                         or reg_info["income"]["manager_tax"] > 0
                     ):
-                        return [("employee.getCompanyEstimate", {"companyId": cid})]
+                        estimate_candidates += 1
+                        pending_estimates.append(cid)
+                        if len(pending_estimates) == self.ROSTER_COMPANY_LIMIT:
+                            ids = pending_estimates.copy()
+                            pending_estimates.clear()
+                            return [("employee.getCompanyRosters", {"companyIds": ids})]
                 return []
 
-            comp = active_companies[cid]
-            comp["emp_pp_hr"] = float(data.get("production", 0.0) or 0.0)
-            comp["emp_wages_hr"] = float(data.get("wageCost", 0.0) or 0.0)
-            comp["mgr_wages_hr"] = float(data.get("managerCost", 0.0) or 0.0)
+            if not apply_estimate(cid, data):
+                failures[method] += 1
             return []
 
         self.client.run_pipeline(
@@ -410,12 +469,22 @@ class CompanyAnalyzer:
             raise_on_error=False,
         )
 
+        # Once all details have arrived, flush the last (at most 11) IDs
+        # through the same scheduler, including any individual fallbacks.
+        if pending_estimates:
+            tail = pending_estimates.copy()
+            pending_estimates.clear()
+            self.client.run_pipeline(
+                [("employee.getCompanyRosters", {"companyIds": tail})],
+                on_result,
+                raise_on_error=False,
+            )
+
         # Preserve the existing per-step failure thresholds, including failures
         # on subsequent owner pages (previously these were silently ignored).
         for step, method in (
             (3, "company.getCompanies"),
             (4, "company.getById"),
-            (5, "employee.getCompanyEstimate"),
         ):
             logger.info(
                 "Step %d (%s): %d completed operations, %d failures",
@@ -424,6 +493,15 @@ class CompanyAnalyzer:
             self._assert_step_completeness(
                 f"Step {step} ({method})", failures[method], totals[method]
             )
+
+        failed_estimates = estimate_candidates - completed_estimates
+        logger.info(
+            "Step 5: %d/%d company estimates completed, %d roster procedures, "
+            "%d roster procedures required fallback, %d individual fallbacks, %d failures.",
+            completed_estimates, estimate_candidates, totals["employee.getCompanyRosters"],
+            failures["employee.getCompanyRosters"], fallback_count, failed_estimates,
+        )
+        self._assert_step_completeness("Step 5 (company estimates)", failed_estimates, estimate_candidates)
 
         logger.info(
             "Collected %d unique company IDs (%d active, %d disabled).",
