@@ -1,5 +1,6 @@
 from collections import deque
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from collections.abc import Callable, Iterable
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 import http.cookiejar
 from itertools import cycle
 import json
@@ -322,6 +323,70 @@ class TRPCClient:
             if out is not None:
                 results.extend(out)
         return results
+
+    def run_pipeline(
+        self,
+        initial_calls: Iterable[tuple[str, dict[str, Any]]],
+        on_result: Callable[
+            [tuple[str, dict[str, Any]], Any],
+            Iterable[tuple[str, dict[str, Any]]],
+        ],
+        *,
+        raise_on_error: bool = True,
+        batch_size: int | None = None,
+        max_retries: int | None = None,
+    ) -> None:
+        """Continuously execute ready POST batches and enqueue dependent calls.
+
+        The callback runs on the coordinating thread, not in the HTTP workers,
+        so it can safely update aggregate state and return follow-up operations.
+        Keep at most max_workers HTTP batches in flight. Prefer newly unlocked
+        work and full batches. Flush a partial batch only when no requests are
+        in flight and no full batch is ready, so independent completions can
+        fill it first. Shares the transport, retries and rate limiter.
+        """
+        size = self.POST_BATCH_SIZE if batch_size is None else min(
+            batch_size, self.POST_BATCH_SIZE
+        )
+        if size < 1:
+            raise ValueError("batch_size must be positive")
+        retries = self.MAX_RETRIES if max_retries is None else max_retries
+        ready = deque(initial_calls)
+
+        with ThreadPoolExecutor(max_workers=self.max_workers) as pool:
+            in_flight = {}
+            try:
+                while ready or in_flight:
+                    while ready and len(in_flight) < self.max_workers:
+                        if len(ready) < size and in_flight:
+                            # Preserve rate-limit slots by letting completed
+                            # requests fill the partial batch first.
+                            break
+                        chunk = [ready.popleft() for _ in range(min(size, len(ready)))]
+                        future = pool.submit(
+                            self._execute_batch_chunk, chunk, retries, raise_on_error, True
+                        )
+                        in_flight[future] = chunk
+                    if not in_flight:
+                        break
+
+                    done, _ = wait(in_flight, return_when=FIRST_COMPLETED)
+                    follow_up = []
+                    for future in done:
+                        chunk = in_flight.pop(future)
+                        responses = future.result()
+                        if not isinstance(responses, list) or len(responses) != len(chunk):
+                            raise RuntimeError("Incomplete pipeline batch response")
+                        for call, response in zip(chunk, responses):
+                            follow_up.extend(on_result(call, response))
+
+                    # Unlock downstream work without waiting for the other
+                    # owner pages or company details already in flight.
+                    ready.extendleft(reversed(follow_up))
+            except BaseException:
+                for future in in_flight:
+                    future.cancel()
+                raise
 
     def get_game_config(self) -> Any:
         if self._game_config_cache is None:
