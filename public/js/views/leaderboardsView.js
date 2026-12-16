@@ -356,7 +356,8 @@ export class LeaderboardsView {
   }
 
   renderLeaderboardRows(board) {
-    const colSpan = this.scope === 'all' ? 4 : 3;
+    const isMobile = typeof window !== 'undefined' && window.innerWidth <= 768;
+    const colSpan = this.scope === 'all' && !isMobile ? 4 : 3;
     const list = board.list || [];
     if (!list.length) {
       return `

@@ -249,10 +249,13 @@ export class ProfitabilityView {
     const itemsMap = this.data.items || {};
     const codes = this.getSortedCodes();
 
+    const isMobile = typeof window !== 'undefined' && window.innerWidth <= 768;
+    const colSpan = isMobile ? 4 : 5;
+
     if (!codes.length) {
       tbody.innerHTML = `
         <tr>
-          <td colspan="5" class="text-center text-muted" style="padding:28px">
+          <td colspan="${colSpan}" class="text-center text-muted" style="padding:28px">
             No items available.
           </td>
         </tr>
@@ -379,9 +382,12 @@ export class ProfitabilityView {
       </div>
     `;
 
+    const isMobile = typeof window !== 'undefined' && window.innerWidth <= 768;
+    const colSpan = isMobile ? 4 : 5;
+
     return `
       <tr class="drawer-row">
-        <td colspan="5">
+        <td colspan="${colSpan}">
           <div class="drawer-container">
             <div class="drawer-top-strip">
               <div class="drawer-meta-info">
