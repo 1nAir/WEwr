@@ -57,8 +57,22 @@ API_KEYS = [
     if key
 ]
 
-# --- History Retention & Spike Cleaner ---
-MAX_HISTORY_POINTS = 12288
+# --- History Retention, Multi-Resolution Downsampling & Spike Cleaner ---
+HISTORY_RETENTION_DAYS = 180            # 6 months rolling retention across all histories
+DATA_STORE_RAW_DAYS = 35                # Keep >=35 raw days in data_store for 30d analytics calibration
+DATA_STORE_ARCHIVE_BUCKET_SEC = 6 * 3600  # Compact 35-180d data_store tail to 6h clock-aligned buckets
+
+# Frontend chart export tiers (public/data/*_history.json)
+FE_HISTORY_RAW_DAYS = 7                 # 0-7d: 100% raw (24H, 3D, 7D buttons)
+FE_HISTORY_MID_DAYS = 30                # 7-30d: 2h averaged buckets (30D button)
+FE_HISTORY_MID_BUCKET_SEC = 2 * 3600
+FE_HISTORY_ARCHIVE_BUCKET_SEC = 6 * 3600  # 30-180d: 6h averaged buckets (All Time)
+
+# Frontend Forecast History tiers (public/data/analytics_history.json)
+FE_ANALYTICS_RAW_DAYS = 31              # 0-31d raw (30D view + 24h lookback buffer for Compare mode)
+FE_ANALYTICS_ARCHIVE_BUCKET_SEC = 3 * 3600  # 31-180d: nearest real snapshot every 3h (no averaging)
+
+MAX_HISTORY_POINTS = 12288              # Legacy constant kept for backwards compatibility
 SPARKLINE_POINTS = 42  # ~7 days of 4-hour intervals or last 42 snapshots
 THRESHOLD_MULTIPLIER = 1.3
 GLOBAL_COEF_MIN = 0.45

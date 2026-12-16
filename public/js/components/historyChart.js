@@ -1,5 +1,5 @@
 import { store } from '../store.js';
-import { escapeHtml, renderItemName } from '../utils/format.js';
+import { buildLinearTimeTicks, escapeHtml, renderItemName } from '../utils/format.js';
 
 const CANONICAL_LINE_ORDER = [
   'fish', 'cookedFish',
@@ -59,6 +59,7 @@ export class HistoryChartWidget {
       { key: '24h', label: '24H', hours: 24 },
       { key: '3d', label: '3D', hours: 72 },
       { key: '7d', label: '7D', hours: 168 },
+      { key: '30d', label: '30D', hours: 720 },
       { key: 'all', label: 'All Time', hours: 0 },
     ],
     metrics = [],
@@ -445,8 +446,10 @@ export class HistoryChartWidget {
         const meta = this.getEntityMeta(ds.itemCode);
         let lastVal = null;
         for (let i = ds.data.length - 1; i >= 0; i--) {
-          if (ds.data[i] !== null && ds.data[i] !== undefined) {
-            lastVal = ds.data[i];
+          const pt = ds.data[i];
+          const v = pt && typeof pt === 'object' ? pt.y : pt;
+          if (v !== null && v !== undefined) {
+            lastVal = v;
             break;
           }
         }
@@ -464,7 +467,8 @@ export class HistoryChartWidget {
       const valEl = this.mountEl.querySelector(`[data-chip-val="${ds.itemCode}"]`);
       if (!valEl) continue;
       const meta = this.getEntityMeta(ds.itemCode);
-      const v = ds.data[dataIndex];
+      const pt = ds.data[dataIndex];
+      const v = pt && typeof pt === 'object' ? pt.y : pt;
       valEl.textContent = v !== null && v !== undefined ? this.formatItemVal(v, meta) : '—';
     }
   }
@@ -491,9 +495,15 @@ export class HistoryChartWidget {
     this.updateChipValues(dataIndex);
 
     const isMobile = window.innerWidth <= 768;
+    const extractY = (dp) => {
+      if (dp.raw && typeof dp.raw === 'object') return dp.raw.y;
+      if (dp.parsed && dp.parsed.y !== undefined) return dp.parsed.y;
+      return dp.raw;
+    };
     const visiblePoints = tooltip.dataPoints
-      .filter((dp) => dp.raw !== null && dp.raw !== undefined)
-      .sort((a, b) => Number(b.raw) - Number(a.raw));
+      .map((dp) => ({ dp, val: extractY(dp) }))
+      .filter((entry) => entry.val !== null && entry.val !== undefined && Number.isFinite(Number(entry.val)))
+      .sort((a, b) => Number(b.val) - Number(a.val));
 
     // On mobile, if more than 4 lines are active, don't cover the chart with a big box —
     // the live values update directly in the commodity chips below and header badge above!
@@ -502,9 +512,9 @@ export class HistoryChartWidget {
       return;
     }
 
-    const title = tooltip.title?.[0] || '';
+    const title = this.currentSlicedLabels[dataIndex] || '';
     const rowsHtml = visiblePoints
-      .map((dp) => {
+      .map(({ dp, val }) => {
         const code = dp.dataset.itemCode;
         const meta = this.getEntityMeta(code);
         return `
@@ -513,7 +523,7 @@ export class HistoryChartWidget {
               <span class="chart-tt-dot" style="background:${escapeHtml(meta.color)}"></span>
               <span class="chart-tt-name">${escapeHtml(meta.short || meta.name)}</span>
             </span>
-            <span class="chart-tt-val mono">${escapeHtml(this.formatItemVal(dp.raw, meta))}</span>
+            <span class="chart-tt-val mono">${escapeHtml(this.formatItemVal(val, meta))}</span>
           </div>
         `;
       })
@@ -568,11 +578,14 @@ export class HistoryChartWidget {
       startIdx = found >= 0 ? found : Math.max(0, rawLabels.length - 48);
     }
 
-    const slicedTimestamps = rawLabels.slice(startIdx);
+    const slicedTimestamps = rawLabels.slice(startIdx).map((ts) => Number(ts));
+    const xMin = slicedTimestamps[0];
+    const xMax = slicedTimestamps[slicedTimestamps.length - 1];
+    const spanHrs = (xMax - xMin) / 3600;
     const slicedLabels = slicedTimestamps.map((ts) => {
       const d = new Date(ts * 1000);
       const timeStr = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
-      if (pObj.hours > 0 && pObj.hours <= 24) {
+      if (spanHrs <= 26) {
         return timeStr;
       }
       const dateStr = d.toLocaleDateString([], { month: 'short', day: 'numeric' });
@@ -580,11 +593,11 @@ export class HistoryChartWidget {
     });
 
     const isMobile = typeof window !== 'undefined' && window.innerWidth <= 768;
-    const formatTick = (val) => {
-      const ts = slicedTimestamps[val];
-      if (!ts) return '';
-      const d = new Date(ts * 1000);
-      if (pObj.hours > 0 && pObj.hours <= 24) {
+    const maxXTicks = isMobile ? 4 : 7;
+    const formatTick = (tsVal) => {
+      if (!Number.isFinite(tsVal)) return '';
+      const d = new Date(tsVal * 1000);
+      if (spanHrs <= 26) {
         return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
       }
       return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
@@ -600,14 +613,15 @@ export class HistoryChartWidget {
       const rawSeries = this.resolveItemSeries(seriesObj, meta);
       if (!rawSeries.length) continue;
 
-      const slicedValues = rawSeries
-        .slice(startIdx)
-        .map((v) => (v === 0 || v === null || v === undefined ? null : Number(v)));
+      const slicedPoints = rawSeries.slice(startIdx).map((v, k) => ({
+        x: slicedTimestamps[k],
+        y: v === 0 || v === null || v === undefined ? null : Number(v),
+      }));
 
       datasets.push({
         label: meta.name,
         itemCode: code,
-        data: slicedValues,
+        data: slicedPoints,
         borderColor: meta.color,
         backgroundColor: meta.color,
         borderWidth: 1.8,
@@ -632,9 +646,13 @@ export class HistoryChartWidget {
     const yStepSize = mDef && mDef.yStepSize !== undefined ? mDef.yStepSize : undefined;
 
     if (this.chartInstance) {
-      this.chartInstance.data.labels = slicedLabels;
       this.chartInstance.data.datasets = datasets;
-      this.chartInstance.options.scales.x.ticks.maxTicksLimit = isMobile ? 4 : 7;
+      this.chartInstance.options.scales.x.min = xMin;
+      this.chartInstance.options.scales.x.max = xMax;
+      this.chartInstance.options.scales.x.afterBuildTicks = (axis) => {
+        axis.ticks = buildLinearTimeTicks(axis.min, axis.max, maxXTicks);
+      };
+      this.chartInstance.options.scales.x.ticks.maxTicksLimit = maxXTicks;
       this.chartInstance.options.scales.x.ticks.callback = (val) => formatTick(val);
       this.chartInstance.options.scales.y.min = yMin;
       this.chartInstance.options.scales.y.max = yMax;
@@ -693,7 +711,6 @@ export class HistoryChartWidget {
     this.chartInstance = new window.Chart(canvas.getContext('2d'), {
       type: 'line',
       data: {
-        labels: slicedLabels,
         datasets,
       },
       plugins: [refLinePlugin, crosshairPlugin],
@@ -702,6 +719,7 @@ export class HistoryChartWidget {
         maintainAspectRatio: false,
         interaction: {
           mode: 'index',
+          axis: 'x',
           intersect: false,
         },
         plugins: {
@@ -713,13 +731,19 @@ export class HistoryChartWidget {
         },
         scales: {
           x: {
+            type: 'linear',
+            min: xMin,
+            max: xMax,
+            afterBuildTicks: (axis) => {
+              axis.ticks = buildLinearTimeTicks(axis.min, axis.max, maxXTicks);
+            },
             grid: { color: 'rgba(255, 255, 255, 0.04)' },
             ticks: {
               color: '#64748b',
               maxRotation: 0,
               minRotation: 0,
               autoSkip: true,
-              maxTicksLimit: isMobile ? 4 : 7,
+              maxTicksLimit: maxXTicks,
               font: { family: 'JetBrains Mono', size: 10 },
               callback: (val) => formatTick(val),
             },

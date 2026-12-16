@@ -127,3 +127,51 @@ export function formatDateRange(startStr, endStr) {
   }
   return `${s}–${e}`;
 }
+
+/**
+ * Generates clean, human-aligned Unix-second ticks for a linear Chart.js X-axis
+ * snapped to local clock hours (<1d) or local midnights (>=1d).
+ */
+export function buildLinearTimeTicks(xMin, xMax, maxTicks = 7) {
+  if (!Number.isFinite(xMin) || !Number.isFinite(xMax)) return [];
+  if (xMax <= xMin) return [{ value: xMin }];
+
+  const span = xMax - xMin;
+  const targetMax = Math.max(2, maxTicks);
+  const steps =
+    span <= 26 * 3600
+      ? [1800, 3600, 2 * 3600, 3 * 3600, 4 * 3600, 6 * 3600, 12 * 3600]
+      : [86400, 2 * 86400, 3 * 86400, 5 * 86400, 7 * 86400, 14 * 86400, 30 * 86400];
+  const step =
+    steps.find((s) => span / s <= targetMax) ||
+    Math.ceil(span / targetMax / 86400) * 86400;
+
+  const ticks = [];
+  if (step < 86400) {
+    // Snap to local timezone clock multiples of `step` seconds
+    const d0 = new Date(xMin * 1000);
+    const localMidnight = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate()).getTime() / 1000;
+    const offset = xMin - localMidnight;
+    let cur = localMidnight + Math.ceil(offset / step) * step;
+    while (cur <= xMax + 1) {
+      if (cur >= xMin - 1) ticks.push({ value: cur });
+      cur += step;
+    }
+  } else {
+    const stepDays = Math.max(1, Math.round(step / 86400));
+    const d0 = new Date(xMin * 1000);
+    const cur = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate());
+    if (cur.getTime() / 1000 < xMin) {
+      cur.setDate(cur.getDate() + 1);
+    }
+    while (cur.getTime() / 1000 <= xMax + 1) {
+      ticks.push({ value: Math.floor(cur.getTime() / 1000) });
+      cur.setDate(cur.getDate() + stepDays);
+    }
+  }
+
+  if (ticks.length < 2) {
+    return [{ value: xMin }, { value: xMax }];
+  }
+  return ticks;
+}

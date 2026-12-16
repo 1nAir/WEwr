@@ -901,18 +901,5 @@ class MarketTradesAnalyzer:
             item_hist["hourly_vwap"].append(item_data.get("vwap", 0.0))
             item_hist["hourly_tx"].append(item_data.get("tx_count", 0))
 
-            if len(item_hist["hourly_units"]) > config.MAX_HISTORY_POINTS:
-                for k in (
-                    "hourly_units",
-                    "hourly_pp",
-                    "hourly_money",
-                    "hourly_vwap",
-                    "hourly_tx",
-                ):
-                    item_hist[k] = item_hist[k][-config.MAX_HISTORY_POINTS :]
-
-        if len(labels) > config.MAX_HISTORY_POINTS:
-            labels = labels[-config.MAX_HISTORY_POINTS :]
-
-        return {"labels": labels, "items": items}
+        return Storage.compact_history_archive({"labels": labels, "items": items})
 

@@ -180,7 +180,7 @@ export class AnalyticsView {
             Market Analytics is initializing
           </div>
           <div class="text-muted" style="font-size:0.82rem;max-width:480px;margin:0 auto">
-            Forecast &amp; order-flow analytics will appear automatically after the next scheduled 15-minute data build.
+            Forecast &amp; order-flow analytics will appear automatically after the next scheduled 10-minute data build.
           </div>
         </div>
       `;

@@ -1,5 +1,5 @@
 import { store } from '../store.js';
-import { escapeHtml, formatPrice, renderItemName } from '../utils/format.js';
+import { buildLinearTimeTicks, escapeHtml, formatPrice, renderItemName } from '../utils/format.js';
 
 const CANONICAL_LINE_ORDER = [
   'fish', 'cookedFish',
@@ -66,6 +66,7 @@ export class ForecastHistoryChart {
       { key: '24h', label: '24H', hours: 24 },
       { key: '3d', label: '3D', hours: 72 },
       { key: '7d', label: '7D', hours: 168 },
+      { key: '30d', label: '30D', hours: 720 },
       { key: 'all', label: 'All Time', hours: 0 },
     ];
 
@@ -264,7 +265,7 @@ export class ForecastHistoryChart {
             Live Forecast History
           </div>
           <div class="text-muted" style="font-size:0.78rem">
-            Live history chart will appear automatically once the next 15-minute data update publishes <code>analytics_history.json</code>.
+            Live history chart will appear automatically once the next 10-minute data update publishes <code>analytics_history.json</code>.
           </div>
         </div>
       `;
@@ -682,19 +683,17 @@ export class ForecastHistoryChart {
     const tierArr = this.activeHorizon === '6h' ? itemObj.t6 || [] : itemObj.t24 || [];
     const th = this.getThresholdsForItem(this.selectedItem);
 
-    const fmtLabel = (ts) => {
+    const fmtLabel = (ts, spanHrs) => {
       const d = new Date(ts * 1000);
       const timeStr = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
-      const spanHrs = (rawLabels[rawLabels.length - 1] - rawLabels[startIdx]) / 3600;
       if (spanHrs <= 26) return timeStr;
       const dateStr = d.toLocaleDateString([], { month: 'short', day: 'numeric' });
       return `${dateStr}, ${timeStr}`;
     };
 
-    const fmtTick = (ts) => {
-      if (!ts) return '';
-      const d = new Date(ts * 1000);
-      const spanHrs = (rawLabels[rawLabels.length - 1] - rawLabels[startIdx]) / 3600;
+    const fmtTick = (tsVal, spanHrs) => {
+      if (!Number.isFinite(tsVal)) return '';
+      const d = new Date(tsVal * 1000);
       if (spanHrs <= 26) {
         return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
       }
@@ -702,6 +701,7 @@ export class ForecastHistoryChart {
     };
 
     const isMobile = typeof window !== 'undefined' && window.innerWidth <= 768;
+    const maxXTicks = isMobile ? 4 : 7;
 
     // Destroy old chart instance before switching modes/axes cleanly
     if (this.chartInstance) {
@@ -733,8 +733,13 @@ export class ForecastHistoryChart {
       if (emptyOverlay) emptyOverlay.hidden = true;
       canvas.style.visibility = 'visible';
 
-      const slicedTs = rawLabels.slice(startIdx);
-      const slicedLabels = slicedTs.map(fmtLabel);
+      const slicedTs = rawLabels.slice(startIdx).map((ts) => Number(ts));
+      const xMin = slicedTs[0];
+      const xMax = slicedTs[slicedTs.length - 1];
+      const spanHrs = (xMax - xMin) / 3600;
+      const slicedLabels = slicedTs.map((ts) => fmtLabel(ts, spanHrs));
+      const pricePts = [];
+      const scorePts = [];
       const priceVals = [];
       const scoreVals = [];
       const tiersSlice = [];
@@ -743,11 +748,13 @@ export class ForecastHistoryChart {
       const latestMid = midArr[rawLabels.length - 1];
 
       for (let i = startIdx; i < rawLabels.length; i++) {
-        const ts = rawLabels[i];
+        const ts = Number(rawLabels[i]);
         const m = midArr[i] !== null && midArr[i] !== undefined ? Number(midArr[i]) : null;
         const s = scoreArr[i] !== null && scoreArr[i] !== undefined ? Number(scoreArr[i]) : null;
         const t = tierArr[i] !== null && tierArr[i] !== undefined ? Number(tierArr[i]) : 0;
 
+        pricePts.push({ x: ts, y: m });
+        scorePts.push({ x: ts, y: s });
         priceVals.push(m);
         scoreVals.push(s);
         tiersSlice.push(t);
@@ -821,19 +828,39 @@ export class ForecastHistoryChart {
           if (!chartArea || !xScale || !yScore) return;
 
           ctx.save();
-          // Two-tier vertical shaded bands + crisp 4px top regime ribbon (Strong vs Bull/Bear)
+          // Merge contiguous runs of the same non-zero tier into single bands
+          // (crisp edges, zero overlapping alpha, fast rendering up to 180d).
           const nPts = tiersSlice.length;
           const ribbonH = 4;
-          for (let k = 0; k < nPts; k++) {
+          let k = 0;
+          while (k < nPts) {
             const tr = tiersSlice[k];
-            if (tr === 0) continue;
-            const xC = xScale.getPixelForValue(k);
-            const xPrev = k > 0 ? xScale.getPixelForValue(k - 1) : xC - 8;
-            const xNext = k < nPts - 1 ? xScale.getPixelForValue(k + 1) : xC + 8;
-            const xL = Math.max(chartArea.left, (xPrev + xC) / 2);
-            const xR = Math.min(chartArea.right, (xC + xNext) / 2);
-            const w = Math.max(2, xR - xL);
+            if (tr === 0) {
+              k++;
+              continue;
+            }
+            const runStart = k;
+            while (k + 1 < nPts && tiersSlice[k + 1] === tr) {
+              k++;
+            }
+            const runEnd = k;
+            k++;
 
+            const xStart = xScale.getPixelForValue(slicedTs[runStart]);
+            const xPrev = runStart > 0 ? xScale.getPixelForValue(slicedTs[runStart - 1]) : xStart;
+            const xL =
+              runStart > 0
+                ? Math.max(chartArea.left, 0.5 * (xPrev + xStart))
+                : Math.max(chartArea.left, xStart);
+
+            const xEnd = xScale.getPixelForValue(slicedTs[runEnd]);
+            const xNext = runEnd < nPts - 1 ? xScale.getPixelForValue(slicedTs[runEnd + 1]) : xEnd;
+            const xR =
+              runEnd < nPts - 1
+                ? Math.min(chartArea.right, 0.5 * (xEnd + xNext))
+                : Math.min(chartArea.right, xEnd);
+
+            const w = Math.max(1.5, xR - xL);
             const isBull = tr > 0;
             const isStrong = Math.abs(tr) === 2;
             const rgb = isBull ? '16, 185, 129' : '244, 63, 94';
@@ -881,12 +908,11 @@ export class ForecastHistoryChart {
       this.chartInstance = new window.Chart(canvas.getContext('2d'), {
         type: 'line',
         data: {
-          labels: slicedLabels,
           datasets: [
             {
               label: 'Mid Price',
               yAxisID: 'yPrice',
-              data: priceVals,
+              data: pricePts,
               borderColor: '#f8fafc',
               backgroundColor: '#f8fafc',
               borderWidth: 2.1,
@@ -902,7 +928,7 @@ export class ForecastHistoryChart {
             {
               label: `${this.activeHorizon} Score`,
               yAxisID: 'yScore',
-              data: scoreVals,
+              data: scorePts,
               borderColor: 'rgba(129, 140, 248, 0.78)',
               backgroundColor: 'rgba(129, 140, 248, 0.15)',
               borderWidth: 1.5,
@@ -919,7 +945,7 @@ export class ForecastHistoryChart {
         options: {
           responsive: true,
           maintainAspectRatio: false,
-          interaction: { mode: 'index', intersect: false },
+          interaction: { mode: 'index', axis: 'x', intersect: false },
           plugins: {
             legend: { display: false },
             tooltip: {
@@ -929,15 +955,21 @@ export class ForecastHistoryChart {
           },
           scales: {
             x: {
+              type: 'linear',
+              min: xMin,
+              max: xMax,
+              afterBuildTicks: (axis) => {
+                axis.ticks = buildLinearTimeTicks(axis.min, axis.max, maxXTicks);
+              },
               grid: { color: 'rgba(255, 255, 255, 0.04)' },
               ticks: {
                 color: '#64748b',
                 maxRotation: 0,
                 minRotation: 0,
                 autoSkip: true,
-                maxTicksLimit: isMobile ? 4 : 7,
+                maxTicksLimit: maxXTicks,
                 font: { family: 'JetBrains Mono', size: 10 },
-                callback: (val) => fmtTick(slicedTs[val]),
+                callback: (val) => fmtTick(val, spanHrs),
               },
             },
             yPrice: {
@@ -973,13 +1005,14 @@ export class ForecastHistoryChart {
     } else {
       // Mode 2: Forecast (H ago) vs Actual H-hour Price Move (%)
       const slicedTs = [];
-      const slicedLabels = [];
       const moveVals = [];
       const pastScoreVals = [];
+      const movePts = [];
+      const pastScorePts = [];
       const viewMeta = [];
 
       for (let i = startIdx; i < rawLabels.length; i++) {
-        const ts = rawLabels[i];
+        const ts = Number(rawLabels[i]);
         const pastIdx = this.findNearestByTime(rawLabels, ts - horizonSec, 2400);
         if (pastIdx < 0 || pastIdx >= i) continue;
 
@@ -995,11 +1028,13 @@ export class ForecastHistoryChart {
 
         if (mNow === null || mPast === null || mPast <= 0 || sPast === null) continue;
         const actualMovePct = ((mNow - mPast) / mPast) * 100;
+        const moveRounded = Number(actualMovePct.toFixed(3));
 
         slicedTs.push(ts);
-        slicedLabels.push(fmtLabel(ts));
-        moveVals.push(Number(actualMovePct.toFixed(3)));
+        moveVals.push(moveRounded);
         pastScoreVals.push(sPast);
+        movePts.push({ x: ts, y: moveRounded });
+        pastScorePts.push({ x: ts, y: sPast });
         viewMeta.push({
           mid: mNow,
           pastMid: mPast,
@@ -1008,6 +1043,11 @@ export class ForecastHistoryChart {
           pastTier: tPast,
         });
       }
+
+      const xMin = slicedTs.length ? slicedTs[0] : 0;
+      const xMax = slicedTs.length ? slicedTs[slicedTs.length - 1] : 0;
+      const spanHrs = (xMax - xMin) / 3600;
+      const slicedLabels = slicedTs.map((ts) => fmtLabel(ts, spanHrs));
 
       this.currentSlicedLabels = slicedLabels;
       this.currentViewMeta = viewMeta;
@@ -1060,18 +1100,38 @@ export class ForecastHistoryChart {
           if (!chartArea || !yMove || !xScale) return;
 
           ctx.save();
-          // Crisp 4px top regime ribbon showing the tier of the shifted past forecast (↑↑ / ↑ / ↓ / ↓↓)
+          // Crisp 4px top regime ribbon merged by contiguous runs of shifted past forecast tier
           const nPts = pastTiersSlice.length;
           const ribbonH = 4;
-          for (let k = 0; k < nPts; k++) {
+          let k = 0;
+          while (k < nPts) {
             const tr = pastTiersSlice[k];
-            if (tr === 0) continue;
-            const xC = xScale.getPixelForValue(k);
-            const xPrev = k > 0 ? xScale.getPixelForValue(k - 1) : xC - 8;
-            const xNext = k < nPts - 1 ? xScale.getPixelForValue(k + 1) : xC + 8;
-            const xL = Math.max(chartArea.left, (xPrev + xC) / 2);
-            const xR = Math.min(chartArea.right, (xC + xNext) / 2);
-            const w = Math.max(2, xR - xL);
+            if (tr === 0) {
+              k++;
+              continue;
+            }
+            const runStart = k;
+            while (k + 1 < nPts && pastTiersSlice[k + 1] === tr) {
+              k++;
+            }
+            const runEnd = k;
+            k++;
+
+            const xStart = xScale.getPixelForValue(slicedTs[runStart]);
+            const xPrev = runStart > 0 ? xScale.getPixelForValue(slicedTs[runStart - 1]) : xStart;
+            const xL =
+              runStart > 0
+                ? Math.max(chartArea.left, 0.5 * (xPrev + xStart))
+                : Math.max(chartArea.left, xStart);
+
+            const xEnd = xScale.getPixelForValue(slicedTs[runEnd]);
+            const xNext = runEnd < nPts - 1 ? xScale.getPixelForValue(slicedTs[runEnd + 1]) : xEnd;
+            const xR =
+              runEnd < nPts - 1
+                ? Math.min(chartArea.right, 0.5 * (xEnd + xNext))
+                : Math.min(chartArea.right, xEnd);
+
+            const w = Math.max(1.5, xR - xL);
             const rgb = tr > 0 ? '16, 185, 129' : '244, 63, 94';
             ctx.fillStyle = `rgba(${rgb}, ${Math.abs(tr) === 2 ? 0.92 : 0.45})`;
             ctx.fillRect(xL, chartArea.top, w, ribbonH);
@@ -1121,12 +1181,11 @@ export class ForecastHistoryChart {
       this.chartInstance = new window.Chart(canvas.getContext('2d'), {
         type: 'line',
         data: {
-          labels: slicedLabels,
           datasets: [
             {
               label: `Actual ${this.activeHorizon} Move (%)`,
               yAxisID: 'yMove',
-              data: moveVals,
+              data: movePts,
               borderColor: '#10b981',
               borderWidth: 2,
               segment: {
@@ -1146,7 +1205,7 @@ export class ForecastHistoryChart {
             {
               label: `Forecast (${this.activeHorizon} ago)`,
               yAxisID: 'yScore',
-              data: pastScoreVals,
+              data: pastScorePts,
               borderColor: '#fbbf24',
               backgroundColor: '#fbbf24',
               borderWidth: 2,
@@ -1163,7 +1222,7 @@ export class ForecastHistoryChart {
         options: {
           responsive: true,
           maintainAspectRatio: false,
-          interaction: { mode: 'index', intersect: false },
+          interaction: { mode: 'index', axis: 'x', intersect: false },
           plugins: {
             legend: { display: false },
             tooltip: {
@@ -1173,15 +1232,21 @@ export class ForecastHistoryChart {
           },
           scales: {
             x: {
+              type: 'linear',
+              min: xMin,
+              max: xMax,
+              afterBuildTicks: (axis) => {
+                axis.ticks = buildLinearTimeTicks(axis.min, axis.max, maxXTicks);
+              },
               grid: { color: 'rgba(255, 255, 255, 0.04)' },
               ticks: {
                 color: '#64748b',
                 maxRotation: 0,
                 minRotation: 0,
                 autoSkip: true,
-                maxTicksLimit: isMobile ? 4 : 7,
+                maxTicksLimit: maxXTicks,
                 font: { family: 'JetBrains Mono', size: 10 },
-                callback: (val) => fmtTick(slicedTs[val]),
+                callback: (val) => fmtTick(val, spanHrs),
               },
             },
             yMove: {

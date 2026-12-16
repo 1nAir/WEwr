@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 import gzip
 import json
 import logging
+import math
 import os
 import statistics
 from typing import Any
@@ -57,6 +58,285 @@ class Storage:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with gzip.open(path, "wt", encoding="utf-8", compresslevel=compresslevel) as f:
             json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+
+    # =========================================================================
+    # 0. TIME-BASED RETENTION & MULTI-RESOLUTION HISTORY DOWNSAMPLING
+    # =========================================================================
+
+    _INT_HISTORY_METRICS: frozenset[str] = frozenset(
+        {
+            "companies",
+            "total_units",
+            "total_pp",
+            "buy_total_units",
+            "buy_total_pp",
+            "sell_supply",
+            "hourly_units",
+            "hourly_pp",
+            "hourly_tx",
+        }
+    )
+    _POSITIVE_ONLY_HISTORY_METRICS: frozenset[str] = frozenset(
+        {
+            "bid",
+            "ask",
+            "hourly_vwap",
+        }
+    )
+    _PREC4_HISTORY_METRICS: frozenset[str] = frozenset(
+        {
+            "min_pp",
+            "max_pp",
+            "bid",
+            "ask",
+            "hourly_vwap",
+            "wages_hr",
+            "tax_total_hr",
+        }
+    )
+
+    @staticmethod
+    def _align_series_to_len(series: list[Any], n: int) -> list[Any]:
+        cur_len = len(series)
+        if cur_len == n:
+            return series
+        if cur_len < n:
+            return [None] * (n - cur_len) + series
+        return series[-n:]
+
+    @classmethod
+    def trim_history_by_age(
+        cls,
+        history: dict[str, Any],
+        max_days: int = config.HISTORY_RETENTION_DAYS,
+    ) -> dict[str, Any]:
+        """
+        Trims a timestamp-indexed history dict in-place to keep at most `max_days`
+        relative to the latest timestamp, preserving 100% raw points within the window.
+        Works across `items`, `countries`, `global`, and `battles` series containers.
+        """
+        labels = history.get("labels")
+        if not isinstance(labels, list) or not labels:
+            return history
+        n = len(labels)
+        latest_ts = int(labels[-1])
+        cutoff_ts = latest_ts - max(1, int(max_days)) * 86400
+        start_idx = bisect.bisect_left(labels, cutoff_ts)
+        if start_idx <= 0:
+            return history
+
+        history["labels"] = labels[start_idx:]
+        for flat_key in ("global", "battles"):
+            container = history.get(flat_key)
+            if isinstance(container, dict):
+                for mk, arr in container.items():
+                    if isinstance(arr, list):
+                        container[mk] = cls._align_series_to_len(arr, n)[start_idx:]
+
+        for nested_key in ("items", "countries"):
+            container = history.get(nested_key)
+            if isinstance(container, dict):
+                for entity_map in container.values():
+                    if isinstance(entity_map, dict):
+                        for mk, arr in entity_map.items():
+                            if isinstance(arr, list):
+                                entity_map[mk] = cls._align_series_to_len(arr, n)[start_idx:]
+        return history
+
+    @classmethod
+    def _average_metric_bucket(
+        cls, series: list[Any], indices: list[int], metric_key: str
+    ) -> Any:
+        if len(indices) == 1:
+            return series[indices[0]]
+        positive_only = metric_key in cls._POSITIVE_ONLY_HISTORY_METRICS
+        vals: list[float] = []
+        for idx in indices:
+            v = series[idx]
+            if v is None or isinstance(v, bool) or not isinstance(v, (int, float)):
+                continue
+            fv = float(v)
+            if not math.isfinite(fv):
+                continue
+            if positive_only and fv <= 0.0:
+                continue
+            vals.append(fv)
+        if not vals:
+            return None
+        avg = sum(vals) / len(vals)
+        if metric_key in cls._INT_HISTORY_METRICS:
+            return int(round(avg))
+        if metric_key in cls._PREC4_HISTORY_METRICS:
+            return round(avg, 4)
+        return round(avg, 2)
+
+    @classmethod
+    def downsample_history_averaging(
+        cls,
+        history: dict[str, Any],
+        *,
+        max_days: int,
+        tiers: tuple[tuple[int, int], ...],
+    ) -> dict[str, Any]:
+        """
+        Returns a NEW history dict retained up to `max_days` with clock-aligned
+        multi-resolution averaging across `tiers` (ordered newest -> oldest,
+        each `(max_age_days, bucket_sec)` with `bucket_sec=0` meaning raw).
+
+        Tier boundaries are snapped down to the next coarser tier's clock boundary
+        so no bucket is ever split across tiers, making repeated compaction idempotent.
+        """
+        if not isinstance(history, dict):
+            return history
+        raw_labels = history.get("labels")
+        if not isinstance(raw_labels, list) or not raw_labels:
+            return dict(history)
+
+        n = len(raw_labels)
+        int_labels = [int(ts) for ts in raw_labels]
+        latest_ts = int_labels[-1]
+        min_ts = latest_ts - max(1, int(max_days)) * 86400
+
+        # Compute clock-aligned lower timestamp cutoffs for each tier (except oldest)
+        # Example tiers: ((7, 0), (30, 7200), (180, 21600))
+        #   tier 0 lower bound snapped to 7200s; tier 1 lower bound snapped to 21600s.
+        tier_bounds: list[tuple[int, int]] = []
+        num_tiers = len(tiers)
+        for idx, (age_days, bucket_sec) in enumerate(tiers):
+            if idx < num_tiers - 1:
+                next_bucket = max(1, int(tiers[idx + 1][1]))
+                raw_cut = latest_ts - int(age_days) * 86400
+                aligned_cut = (raw_cut // next_bucket) * next_bucket
+                tier_bounds.append((aligned_cut, int(bucket_sec)))
+            else:
+                tier_bounds.append((min_ts, int(bucket_sec)))
+
+        # Group indices into ordered contiguous buckets
+        groups: list[list[int]] = []
+        group_labels: list[int] = []
+        current_key: tuple[int, int] | None = None
+        current_indices: list[int] = []
+
+        def _flush() -> None:
+            nonlocal current_indices
+            if not current_indices:
+                return
+            groups.append(current_indices)
+            if len(current_indices) == 1:
+                group_labels.append(int_labels[current_indices[0]])
+            else:
+                avg_ts = sum(int_labels[i] for i in current_indices) / len(current_indices)
+                group_labels.append(int(round(avg_ts)))
+            current_indices = []
+
+        start_idx = bisect.bisect_left(int_labels, min_ts)
+        for i in range(start_idx, n):
+            ts = int_labels[i]
+            # Find the finest (newest) tier whose lower bound <= ts
+            chosen_tier = num_tiers - 1
+            chosen_bucket = tier_bounds[-1][1]
+            for t_idx, (lower_cut, b_sec) in enumerate(tier_bounds):
+                if ts >= lower_cut:
+                    chosen_tier = t_idx
+                    chosen_bucket = b_sec
+                    break
+
+            if chosen_bucket <= 0:
+                _flush()
+                current_key = None
+                groups.append([i])
+                group_labels.append(ts)
+            else:
+                key = (chosen_tier, ts // chosen_bucket)
+                if key != current_key:
+                    _flush()
+                    current_key = key
+                current_indices.append(i)
+        _flush()
+
+        # Fast-path: if nothing was dropped or collapsed, return a shallow copy
+        if len(groups) == n and all(len(g) == 1 for g in groups):
+            return {
+                k: (
+                    list(v)
+                    if k == "labels"
+                    else (
+                        {
+                            ek: (
+                                {mk: list(arr) if isinstance(arr, list) else arr for mk, arr in ev.items()}
+                                if isinstance(ev, dict)
+                                else (list(ev) if isinstance(ev, list) else ev)
+                            )
+                            for ek, ev in v.items()
+                        }
+                        if isinstance(v, dict) and k in ("items", "countries", "global", "battles")
+                        else v
+                    )
+                )
+                for k, v in history.items()
+            }
+
+        def _collapse_flat_dict(src: dict[str, Any]) -> dict[str, Any]:
+            out: dict[str, Any] = {}
+            for mk, arr in src.items():
+                if isinstance(arr, list):
+                    aligned = cls._align_series_to_len(arr, n)
+                    out[mk] = [
+                        cls._average_metric_bucket(aligned, idxs, mk)
+                        for idxs in groups
+                    ]
+                else:
+                    out[mk] = arr
+            return out
+
+        result: dict[str, Any] = {}
+        for k, v in history.items():
+            if k == "labels":
+                result["labels"] = group_labels
+            elif k in ("global", "battles") and isinstance(v, dict):
+                result[k] = _collapse_flat_dict(v)
+            elif k in ("items", "countries") and isinstance(v, dict):
+                result[k] = {
+                    ek: (_collapse_flat_dict(ev) if isinstance(ev, dict) else ev)
+                    for ek, ev in v.items()
+                }
+            else:
+                result[k] = v
+        return result
+
+    @classmethod
+    def compact_history_archive(cls, history: dict[str, Any]) -> dict[str, Any]:
+        """
+        Maintains data_store history up to 180 days:
+        - 0..35d: 100% raw (preserves full precision for 30d analytics calibration)
+        - 35..180d: clock-aligned 6h averaged buckets
+        """
+        return cls.downsample_history_averaging(
+            history,
+            max_days=config.HISTORY_RETENTION_DAYS,
+            tiers=(
+                (config.DATA_STORE_RAW_DAYS, 0),
+                (config.HISTORY_RETENTION_DAYS, config.DATA_STORE_ARCHIVE_BUCKET_SEC),
+            ),
+        )
+
+    @classmethod
+    def export_frontend_history(cls, history: dict[str, Any]) -> dict[str, Any]:
+        """
+        Builds a lightweight browser history slice up to 180 days without mutating `history`:
+        - 0..7d: 100% raw (24H, 3D, 7D buttons)
+        - 7..30d: clock-aligned 2h averages (30D button)
+        - 30..180d: clock-aligned 6h averages (All Time button)
+        """
+        return cls.downsample_history_averaging(
+            history,
+            max_days=config.HISTORY_RETENTION_DAYS,
+            tiers=(
+                (config.FE_HISTORY_RAW_DAYS, 0),
+                (config.FE_HISTORY_MID_DAYS, config.FE_HISTORY_MID_BUCKET_SEC),
+                (config.HISTORY_RETENTION_DAYS, config.FE_HISTORY_ARCHIVE_BUCKET_SEC),
+            ),
+        )
 
     # =========================================================================
     # 1. PROFITABILITY STORAGE
@@ -114,13 +394,8 @@ class Storage:
                 val = metrics.get(k) if metrics else None
                 item_hist[k].append(val)
 
-        # Trim to MAX_HISTORY_POINTS
-        if len(history["labels"]) > config.MAX_HISTORY_POINTS:
-            history["labels"] = history["labels"][-config.MAX_HISTORY_POINTS :]
-            for item_data in history["items"].values():
-                for k in item_data:
-                    if isinstance(item_data[k], list):
-                        item_data[k] = item_data[k][-config.MAX_HISTORY_POINTS :]
+        # Retain 180d (0-35d raw, 35-180d 6h archive)
+        history = Storage.compact_history_archive(history)
 
         return Storage.clean_profitability_history(history)
 
@@ -645,14 +920,7 @@ class Storage:
             item_hist["buy_total_pp"].append(b_pp)
             item_hist["sell_value_btc"].append(round(s_btc, 2))
 
-        if len(history["labels"]) > config.MAX_HISTORY_POINTS:
-            history["labels"] = history["labels"][-config.MAX_HISTORY_POINTS :]
-            for item_data in history["items"].values():
-                for k in item_data:
-                    if isinstance(item_data[k], list):
-                        item_data[k] = item_data[k][-config.MAX_HISTORY_POINTS :]
-
-        return history
+        return Storage.compact_history_archive(history)
 
     @staticmethod
     def save_orderbook_history(history: dict[str, Any]) -> None:
@@ -1102,17 +1370,7 @@ class Storage:
             item_hist["org_buy_vol_15m"].append(round(org_buy_vol, 2))
             item_hist["org_sell_vol_15m"].append(round(org_sell_vol, 2))
 
-        if len(labels) > config.MAX_HISTORY_POINTS:
-            history["labels"] = labels[-config.MAX_HISTORY_POINTS :]
-            for bk in Storage.SIGNAL_BATTLE_METRICS:
-                if isinstance(battles_hist.get(bk), list):
-                    battles_hist[bk] = battles_hist[bk][-config.MAX_HISTORY_POINTS :]
-            for item_data in items_map.values():
-                for k in item_data:
-                    if isinstance(item_data[k], list):
-                        item_data[k] = item_data[k][-config.MAX_HISTORY_POINTS :]
-
-        return history
+        return Storage.trim_history_by_age(history, max_days=config.HISTORY_RETENTION_DAYS)
 
     @staticmethod
     def save_signal_history(history: dict[str, Any]) -> None:
@@ -1223,12 +1481,7 @@ class Storage:
             ih["score_24h"].append(f24.get("score"))
             ih["tier_24h"].append(f24.get("tier") if f24.get("score") is not None else None)
 
-        if len(labels) > config.MAX_HISTORY_POINTS:
-            log_data["labels"] = labels[-config.MAX_HISTORY_POINTS :]
-            for ih in items_map.values():
-                for k in ih:
-                    if isinstance(ih[k], list):
-                        ih[k] = ih[k][-config.MAX_HISTORY_POINTS :]
+        Storage.trim_history_by_age(log_data, max_days=config.HISTORY_RETENTION_DAYS)
 
         return log_data, True
 
@@ -1236,12 +1489,18 @@ class Storage:
     def build_analytics_history_slice(
         forecast_log: dict[str, Any] | None,
         analytics_payload: dict[str, Any] | None = None,
-        max_days: int = 30,
+        max_days: int = config.HISTORY_RETENTION_DAYS,
+        raw_days: int = config.FE_ANALYTICS_RAW_DAYS,
+        archive_bucket_sec: int = config.FE_ANALYTICS_ARCHIVE_BUCKET_SEC,
     ) -> dict[str, Any]:
         """
         Exports a compact frontend slice (`public/data/analytics_history.json`)
         strictly from live emitted records in `data_store/forecast_log.json.gz`
-        (no retroactive recalculation). Keeps up to `max_days` rolling days.
+        (no retroactive recalculation and no averaging of mid/score/tier):
+        - 0..`raw_days` (30d): 100% raw live snapshots (zero missed short signals).
+        - `raw_days`..`max_days` (30-180d): nearest real live snapshot to each
+          clock-aligned `archive_bucket_sec` (3h: 00/03/06/09/12/15/18/21 UTC)
+          boundary, strictly dividing both 6h and 24h horizons for exact forward checks.
         """
         fl = forecast_log if isinstance(forecast_log, dict) else {}
         raw_labels = [int(x) for x in (fl.get("labels") or []) if x is not None]
@@ -1263,25 +1522,53 @@ class Storage:
                 "items": {},
             }
 
-        cutoff_ts = raw_labels[-1] - max_days * 86400
-        start_idx = bisect.bisect_left(raw_labels, cutoff_ts)
-        sliced_labels = raw_labels[start_idx:]
+        latest_ts = raw_labels[-1]
+        min_ts = latest_ts - max(1, int(max_days)) * 86400
+        start_idx = bisect.bisect_left(raw_labels, min_ts)
+
+        bucket = max(0, int(archive_bucket_sec))
+        if bucket > 0 and raw_days < max_days:
+            raw_cutoff = ((latest_ts - max(0, int(raw_days)) * 86400) // bucket) * bucket
+        else:
+            raw_cutoff = min_ts
+
+        # Pick authentic snapshots: nearest real record per 3h boundary in [min_ts, raw_cutoff),
+        # plus 100% of raw records for ts >= raw_cutoff.
+        archive_best: dict[int, tuple[int, int]] = {}  # target_ts -> (abs_diff, idx)
+        raw_indices: list[int] = []
+        for i in range(start_idx, n):
+            ts = raw_labels[i]
+            if ts >= raw_cutoff or bucket <= 0:
+                raw_indices.append(i)
+            else:
+                target = int(round(ts / bucket)) * bucket
+                if target >= raw_cutoff:
+                    # Boundary slot already covered by raw zone; snap down to previous slot
+                    target = (ts // bucket) * bucket
+                diff = abs(ts - target)
+                prev = archive_best.get(target)
+                if prev is None or diff < prev[0]:
+                    archive_best[target] = (diff, i)
+
+        selected_indices = sorted(
+            {idx for _, idx in archive_best.values()}
+        ) + raw_indices
+        sliced_labels = [raw_labels[i] for i in selected_indices]
         m = len(sliced_labels)
 
-        def _slice_round(arr: Any, decimals: int | None) -> list[Any]:
+        def _pick_round(arr: Any, decimals: int | None) -> list[Any]:
             if not isinstance(arr, list):
                 return [None] * m
-            seg = arr[start_idx : start_idx + m]
+            aligned = Storage._align_series_to_len(arr, n)
             out: list[Any] = []
-            for v in seg:
+            for idx in selected_indices:
+                v = aligned[idx]
                 if v is None:
                     out.append(None)
                 elif decimals is None:
                     out.append(int(v))
                 else:
                     out.append(round(float(v), decimals))
-            while len(out) < m:
-                out.append(None)
             return out
 
         fl_items = fl.get("items") or {}
@@ -1291,11 +1578,11 @@ class Storage:
             if not isinstance(ih, dict):
                 continue
             items_out[code] = {
-                "mid": _slice_round(ih.get("mid"), 4),
-                "s6": _slice_round(ih.get("score_6h"), 2),
-                "t6": _slice_round(ih.get("tier_6h"), None),
-                "s24": _slice_round(ih.get("score_24h"), 2),
-                "t24": _slice_round(ih.get("tier_24h"), None),
+                "mid": _pick_round(ih.get("mid"), 4),
+                "s6": _pick_round(ih.get("score_6h"), 2),
+                "t6": _pick_round(ih.get("tier_6h"), None),
+                "s24": _pick_round(ih.get("score_24h"), 2),
+                "t24": _pick_round(ih.get("tier_24h"), None),
             }
 
         return {
@@ -1767,24 +2054,8 @@ class Storage:
                     ch[k].insert(0, 0)
                 ch[k].append(val)
 
-        # Trim to MAX_HISTORY_POINTS
-        if len(history["labels"]) > config.MAX_HISTORY_POINTS:
-            history["labels"] = history["labels"][-config.MAX_HISTORY_POINTS :]
-            for gk in history["global"]:
-                if isinstance(history["global"][gk], list):
-                    history["global"][gk] = history["global"][gk][
-                        -config.MAX_HISTORY_POINTS :
-                    ]
-            for ih in history["items"].values():
-                for k in ih:
-                    if isinstance(ih[k], list):
-                        ih[k] = ih[k][-config.MAX_HISTORY_POINTS :]
-            for ch in history["countries"].values():
-                for k in ch:
-                    if isinstance(ch[k], list):
-                        ch[k] = ch[k][-config.MAX_HISTORY_POINTS :]
-
-        return history
+        # Retain 180d (0-35d raw, 35-180d 6h archive)
+        return Storage.compact_history_archive(history)
 
     @staticmethod
     def save_companies_history(history: dict[str, Any]) -> None:
@@ -1977,7 +2248,11 @@ class Storage:
             if log_changed:
                 Storage.save_forecast_log(forecast_log)
         analytics_history_payload = Storage.build_analytics_history_slice(
-            forecast_log, analytics_payload, max_days=30
+            forecast_log,
+            analytics_payload,
+            max_days=config.HISTORY_RETENTION_DAYS,
+            raw_days=config.FE_ANALYTICS_RAW_DAYS,
+            archive_bucket_sec=config.FE_ANALYTICS_ARCHIVE_BUCKET_SEC,
         )
 
         allowed_market_items = set(config.ALL_MARKET_ITEMS.keys())
@@ -2121,7 +2396,11 @@ class Storage:
             {"timestamp": prof_ts or now_ts, "items": prof_items_out},
             compact=True,
         )
-        Storage._write_json(config.FE_PROFITABILITY_HISTORY_FILE, prof_hist, compact=True)
+        Storage._write_json(
+            config.FE_PROFITABILITY_HISTORY_FILE,
+            Storage.export_frontend_history(prof_hist),
+            compact=True,
+        )
 
         # 3. Build orderbook.json & orderbook_history.json
         ob_items_out = {}
@@ -2194,7 +2473,11 @@ class Storage:
             {"timestamp": ob_ts or now_ts, "items": ob_items_out},
             compact=True,
         )
-        Storage._write_json(config.FE_ORDERBOOK_HISTORY_FILE, ob_hist, compact=True)
+        Storage._write_json(
+            config.FE_ORDERBOOK_HISTORY_FILE,
+            Storage.export_frontend_history(ob_hist),
+            compact=True,
+        )
 
         # 4. Build trades.json & trades_history.json
         t_labels = trades_hist.get("labels", [])
@@ -2276,7 +2559,11 @@ class Storage:
         frontend_trades["sparklines_7d"] = trades_sparklines
 
         Storage._write_json(config.FE_TRADES_FILE, frontend_trades, compact=True)
-        Storage._write_json(config.FE_TRADES_HISTORY_FILE, trades_hist, compact=True)
+        Storage._write_json(
+            config.FE_TRADES_HISTORY_FILE,
+            Storage.export_frontend_history(trades_hist),
+            compact=True,
+        )
 
         # 5. Build leaderboards.json
         fe_leaderboards = dict(leaderboards)
@@ -2502,7 +2789,11 @@ class Storage:
             },
             compact=True,
         )
-        Storage._write_json(config.FE_COMPANIES_HISTORY_FILE, comp_hist, compact=True)
+        Storage._write_json(
+            config.FE_COMPANIES_HISTORY_FILE,
+            Storage.export_frontend_history(comp_hist),
+            compact=True,
+        )
         Storage.save_companies_history(comp_hist)
 
         logger.info(f"Exported 11 static frontend JSON slices to {config.PUBLIC_DATA_DIR}")
