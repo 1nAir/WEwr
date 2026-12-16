@@ -58,11 +58,66 @@ class APIClientPostTransportTests(unittest.TestCase):
         resp_ok.json.return_value = [{"result": {"data": "done"}}]
         client.session.post = Mock(side_effect=[resp_429, resp_ok])
 
-        with patch("src.api_client.time.sleep") as mock_sleep:
+        clock = [100.0]
+        def sleep(seconds):
+            clock[0] += seconds
+        with patch("src.api_client.time.monotonic", side_effect=lambda: clock[0]), \
+             patch("src.api_client.time.sleep", side_effect=sleep) as mock_sleep:
             out = client.call("itemTrading.getPrices", {})
         self.assertEqual(out, {"result": {"data": "done"}})
         self.assertTrue(mock_sleep.called)
-        self.assertGreater(client._server_pause_until, 0.0)
+        self.assertGreaterEqual(clock[0], 101.25)
+        self.assertGreater(client._key_pause_until["k1"], clock[0])
+
+    def test_default_per_key_rate_and_global_ceiling(self):
+        client = TRPCClient(["k1", "k2", "k3", "k1"])
+        self.addCleanup(client.session.close)
+        clock = [100.0]
+        timestamps = {k: [] for k in client.api_keys}
+        def sleep(seconds):
+            clock[0] += seconds
+        with patch("src.api_client.time.monotonic", side_effect=lambda: clock[0]), \
+             patch("src.api_client.time.sleep", side_effect=sleep):
+            for _ in range(451):
+                key = client._get_valid_key()
+                timestamps[key].append(clock[0])
+        self.assertEqual(len(client.api_keys), 3)
+        for times in timestamps.values():
+            self.assertEqual(len([t for t in times if t < 160]), 150)
+            self.assertTrue(all(b - a >= 0.4 - 1e-8 for a, b in zip(times, times[1:])))
+        self.assertGreaterEqual(clock[0], 160.0)
+
+    def test_global_ceiling_still_applies_with_extra_keys(self):
+        client = TRPCClient(["k1", "k2", "k3", "k4"], rate_limit=3)
+        self.addCleanup(client.session.close)
+        clock = [100.0]
+        def sleep(seconds):
+            clock[0] += seconds
+        with patch("src.api_client.time.monotonic", side_effect=lambda: clock[0]), \
+             patch("src.api_client.time.sleep", side_effect=sleep):
+            for _ in range(3):
+                client._get_valid_key()
+            self.assertEqual(clock[0], 100.0)
+            client._get_valid_key()
+            self.assertGreaterEqual(clock[0], 160.0)
+
+    def test_429_retries_on_another_key_without_blocking_it(self):
+        client = TRPCClient(["k1", "k2"])
+        self.addCleanup(client.session.close)
+        rejected = Mock(status_code=429, text="limited", headers={"retry-after": "120"})
+        success = Mock(status_code=200, text="ok", headers={})
+        success.json.return_value = [{"result": {"data": "done"}}]
+        client.session.post = Mock(side_effect=[rejected, success])
+        with patch("src.api_client.time.monotonic", return_value=100.0), \
+             patch("src.api_client.time.sleep") as sleep:
+            client.call("itemTrading.getPrices", {})
+        self.assertEqual(
+            [c.kwargs["headers"]["X-API-Key"] for c in client.session.post.call_args_list],
+            ["k1", "k2"],
+        )
+        self.assertEqual(client._key_pause_until["k1"], 220.25)
+        self.assertEqual(client._key_pause_until["k2"], 0.0)
+        sleep.assert_not_called()
 
 
 if __name__ == "__main__":

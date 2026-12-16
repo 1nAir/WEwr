@@ -1,9 +1,11 @@
 from collections import deque
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from collections.abc import Callable, Iterable
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 import http.cookiejar
 from itertools import cycle
 import json
 import logging
+import math
 import threading
 import time
 from typing import Any
@@ -31,13 +33,15 @@ class TRPCClient:
     - Uses POST ?batch=1 (capped at 50 operations per request) across all calls
       so zero GET requests are sent to the tRPC endpoint.
     - Executes multi-chunk batch_call() workloads concurrently via ThreadPoolExecutor
-      while enforcing a shared rolling rate limit and server ratelimit-* headers.
+      while enforcing per-key pacing, a shared rolling rate limit and server
+      ratelimit-* headers.
     """
 
     BATCH_SIZE = 50
     POST_BATCH_SIZE = 50
     DEFAULT_MAX_WORKERS = 8
     DEFAULT_RATE_LIMIT = 450
+    DEFAULT_PER_KEY_RATE_LIMIT = 150
     RETRYABLE_STATUS_CODES = {408, 429, 500, 502, 503, 504}
     MAX_RETRIES = 4
 
@@ -46,15 +50,23 @@ class TRPCClient:
         api_keys: list[str],
         rate_limit: int = DEFAULT_RATE_LIMIT,
         max_workers: int = DEFAULT_MAX_WORKERS,
+        *,
+        per_key_rate_limit: int = DEFAULT_PER_KEY_RATE_LIMIT,
     ):
         if not api_keys:
             raise ValueError("No API keys provided.")
-        self.api_keys = list(api_keys)
+        # Duplicate secrets must not multiply the quota of the same key.
+        self.api_keys = list(dict.fromkeys(api_keys))
         self.rate_limit = max(1, int(rate_limit))
+        self.per_key_rate_limit = max(1, int(per_key_rate_limit))
         self.max_workers = max(1, int(max_workers))
         self._rate_lock = threading.Lock()
         self._request_times: deque[float] = deque()
-        self._server_pause_until: float = 0.0
+        self._key_request_times: dict[str, deque[float]] = {
+            key: deque() for key in self.api_keys
+        }
+        self._key_next_at = dict.fromkeys(self.api_keys, 0.0)
+        self._key_pause_until = dict.fromkeys(self.api_keys, 0.0)
         self._key_cycle = cycle(self.api_keys)
         self.base_url = "https://api2.warera.io/trpc"
         self._game_config_cache = None
@@ -68,43 +80,52 @@ class TRPCClient:
         self.session.headers.update({"accept": "*/*"})
 
     def _get_valid_key(self) -> str:
-        """Thread-safely acquires a rate-limit slot and rotates API keys."""
+        """Reserve one HTTP request slot, including retries, on a ready key.
+
+        Each distinct key is paced at 150 requests/minute by default (400 ms
+        between starts), with both per-key and aggregate rolling-window caps.
+        The lock is released during sleeps and HTTP I/O.
+        """
         while True:
-            sleep_for = 0.0
             with self._rate_lock:
                 now = time.monotonic()
-                if now < self._server_pause_until:
-                    sleep_for = self._server_pause_until - now
+                cutoff = now - 60.0
+                while self._request_times and self._request_times[0] <= cutoff:
+                    self._request_times.popleft()
+
+                if len(self._request_times) >= self.rate_limit:
+                    sleep_for = self._request_times[0] + 60.001 - now
                 else:
-                    cutoff = now - 60.0
-                    while self._request_times and self._request_times[0] <= cutoff:
-                        self._request_times.popleft()
+                    sleep_for = math.inf
+                    for _ in self.api_keys:
+                        key = next(self._key_cycle)
+                        times = self._key_request_times[key]
+                        while times and times[0] <= cutoff:
+                            times.popleft()
+                        available_at = max(
+                            self._key_next_at[key], self._key_pause_until[key],
+                        )
+                        if len(times) >= self.per_key_rate_limit:
+                            available_at = max(available_at, times[0] + 60.001)
+                        if available_at <= now:
+                            times.append(now)
+                            self._request_times.append(now)
+                            self._key_next_at[key] = now + 60.0 / self.per_key_rate_limit
+                            return key
+                        sleep_for = min(sleep_for, available_at - now)
 
-                    if len(self._request_times) < self.rate_limit:
-                        self._request_times.append(now)
-                        return next(self._key_cycle)
+            time.sleep(max(0.001, sleep_for))
 
-                    sleep_for = max(0.05, 60.05 - (now - self._request_times[0]))
-
-            if sleep_for > 0:
-                time.sleep(sleep_for)
-
-    def _observe_rate_limit_headers(self, resp: Any) -> float | None:
-        """
-        Reads server `ratelimit-remaining`, `ratelimit-reset`, and `retry-after`
-        headers to smoothly pause all workers before hitting 429s.
-        Returns a recommended retry sleep duration on HTTP 429, or None.
-        """
-        headers = getattr(resp, "headers", None)
-        if not headers or not hasattr(headers, "get"):
-            return None
+    def _observe_rate_limit_headers(self, key: str, resp: Any) -> float | None:
+        """Respect server cooldowns on the key that made the request."""
+        headers = getattr(resp, "headers", None) or {}
 
         def _parse_float(raw: Any) -> float | None:
             if raw is None or isinstance(raw, bool):
                 return None
             try:
                 val = float(str(raw).strip())
-                return val if val >= 0 else None
+                return val if math.isfinite(val) and val >= 0 else None
             except (TypeError, ValueError):
                 return None
 
@@ -114,22 +135,21 @@ class TRPCClient:
         retry_after = _parse_float(headers.get("retry-after"))
 
         if status == 429:
-            wait = retry_after if retry_after is not None else (
+            wait_for = retry_after if retry_after is not None else (
                 reset_sec if reset_sec is not None else 5.0
             )
-            wait = min(max(wait, 1.0), 65.0) + 0.25
+            wait_for = max(wait_for, 1.0) + 0.25
             with self._rate_lock:
-                self._server_pause_until = max(
-                    self._server_pause_until, time.monotonic() + wait
+                self._key_pause_until[key] = max(
+                    self._key_pause_until[key], time.monotonic() + wait_for
                 )
-            return wait
+            return wait_for
 
         if remaining is not None and remaining <= 5:
-            wait = reset_sec if reset_sec is not None else 2.0
-            wait = min(max(wait, 0.5), 65.0) + 0.25
+            wait_for = max(reset_sec if reset_sec is not None else 2.0, 0.5) + 0.25
             with self._rate_lock:
-                self._server_pause_until = max(
-                    self._server_pause_until, time.monotonic() + wait
+                self._key_pause_until[key] = max(
+                    self._key_pause_until[key], time.monotonic() + wait_for
                 )
         return None
 
@@ -153,18 +173,21 @@ class TRPCClient:
                 resp = self.session.post(
                     url, json=body, headers={"X-API-Key": key}, timeout=20
                 )
-                rate_wait = self._observe_rate_limit_headers(resp)
+                rate_wait = self._observe_rate_limit_headers(key, resp)
                 if resp.status_code in self.RETRYABLE_STATUS_CODES:
                     last_exc = requests.HTTPError(
                         f"HTTP {resp.status_code} on {method}", response=resp
                     )
                     if attempt < retries:
-                        backoff = rate_wait if rate_wait is not None else min(2.0 * (2**attempt), 10.0)
+                        # On 429 the key allocator enforces the cooldown. A
+                        # different available key can retry immediately.
+                        backoff = 0.0 if rate_wait is not None else min(2.0 * (2**attempt), 10.0)
                         logger.warning(
                             f"Transient HTTP {resp.status_code} on {method} "
                             f"(attempt {attempt + 1}/{retries + 1}); retrying in {backoff:.1f}s..."
                         )
-                        time.sleep(backoff)
+                        if backoff:
+                            time.sleep(backoff)
                         continue
                 if raise_on_error:
                     resp.raise_for_status()
@@ -212,19 +235,22 @@ class TRPCClient:
                 else:
                     resp = self.session.get(url, headers={"X-API-Key": key}, timeout=25)
 
-                rate_wait = self._observe_rate_limit_headers(resp)
+                rate_wait = self._observe_rate_limit_headers(key, resp)
                 if resp.status_code in self.RETRYABLE_STATUS_CODES:
                     last_exc = requests.HTTPError(
                         f"HTTP {resp.status_code} on batch ({methods[0]} x{len(chunk)})",
                         response=resp,
                     )
                     if attempt < retries:
-                        backoff = rate_wait if rate_wait is not None else min(2.0 * (2**attempt), 10.0)
+                        # On 429 the key allocator enforces the cooldown. A
+                        # different available key can retry immediately.
+                        backoff = 0.0 if rate_wait is not None else min(2.0 * (2**attempt), 10.0)
                         logger.warning(
                             f"Transient HTTP {resp.status_code} on batch {methods[0]} x{len(chunk)} "
                             f"(attempt {attempt + 1}/{retries + 1}); retrying in {backoff:.1f}s..."
                         )
-                        time.sleep(backoff)
+                        if backoff:
+                            time.sleep(backoff)
                         continue
                 if raise_on_error:
                     resp.raise_for_status()
@@ -322,6 +348,70 @@ class TRPCClient:
             if out is not None:
                 results.extend(out)
         return results
+
+    def run_pipeline(
+        self,
+        initial_calls: Iterable[tuple[str, dict[str, Any]]],
+        on_result: Callable[
+            [tuple[str, dict[str, Any]], Any],
+            Iterable[tuple[str, dict[str, Any]]],
+        ],
+        *,
+        raise_on_error: bool = True,
+        batch_size: int | None = None,
+        max_retries: int | None = None,
+    ) -> None:
+        """Continuously execute ready POST batches and enqueue dependent calls.
+
+        The callback runs on the coordinating thread, not in the HTTP workers,
+        so it can safely update aggregate state and return follow-up operations.
+        Keep at most max_workers HTTP batches in flight. Prefer newly unlocked
+        work and full batches. Flush a partial batch only when no requests are
+        in flight and no full batch is ready, so independent completions can
+        fill it first. Shares the transport, retries and rate limiter.
+        """
+        size = self.POST_BATCH_SIZE if batch_size is None else min(
+            batch_size, self.POST_BATCH_SIZE
+        )
+        if size < 1:
+            raise ValueError("batch_size must be positive")
+        retries = self.MAX_RETRIES if max_retries is None else max_retries
+        ready = deque(initial_calls)
+
+        with ThreadPoolExecutor(max_workers=self.max_workers) as pool:
+            in_flight = {}
+            try:
+                while ready or in_flight:
+                    while ready and len(in_flight) < self.max_workers:
+                        if len(ready) < size and in_flight:
+                            # Preserve rate-limit slots by letting completed
+                            # requests fill the partial batch first.
+                            break
+                        chunk = [ready.popleft() for _ in range(min(size, len(ready)))]
+                        future = pool.submit(
+                            self._execute_batch_chunk, chunk, retries, raise_on_error, True
+                        )
+                        in_flight[future] = chunk
+                    if not in_flight:
+                        break
+
+                    done, _ = wait(in_flight, return_when=FIRST_COMPLETED)
+                    follow_up = []
+                    for future in done:
+                        chunk = in_flight.pop(future)
+                        responses = future.result()
+                        if not isinstance(responses, list) or len(responses) != len(chunk):
+                            raise RuntimeError("Incomplete pipeline batch response")
+                        for call, response in zip(chunk, responses):
+                            follow_up.extend(on_result(call, response))
+
+                    # Unlock downstream work without waiting for the other
+                    # owner pages or company details already in flight.
+                    ready.extendleft(reversed(follow_up))
+            except BaseException:
+                for future in in_flight:
+                    future.cancel()
+                raise
 
     def get_game_config(self) -> Any:
         if self._game_config_cache is None:
