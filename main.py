@@ -134,7 +134,8 @@ def run_companies(client: TRPCClient) -> None:
     """Collects global Level 15+ company production, wages, and country/region tax revenues."""
     logger.info("--- Starting Global Companies & Regional Tax Analysis (Level 15+) ---")
     prev_snapshot, _ = Storage.load_latest_companies()
-    analyzer = CompanyAnalyzer(client)
+    owner_cache = Storage.load_company_owner_cache()
+    analyzer = CompanyAnalyzer(client, owner_cache=owner_cache)
     snapshot = analyzer.analyze()
 
     # Guard against partial API outage overwriting valid prod data or polluting history
@@ -163,6 +164,7 @@ def run_companies(client: TRPCClient) -> None:
     history = Storage.load_companies_history()
     history = Storage.append_companies_snapshot(history, snapshot)
     Storage.save_companies_history(history)
+    Storage.save_company_owner_cache(owner_cache)
     logger.info("Companies history updated successfully.")
 
 
