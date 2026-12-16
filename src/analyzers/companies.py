@@ -293,6 +293,144 @@ class CompanyAnalyzer:
         )
         return eligible_users
 
+    def _fetch_company_pipeline(
+        self, eligible_users: list[str], regions_by_id: dict[str, dict[str, Any]]
+    ) -> tuple[dict[str, dict[str, Any]], int]:
+        """Fetch owner pages, company details and estimates in a single work queue."""
+        logger.info(
+            "Steps 3-5: Streaming company IDs, details, and estimates for %d eligible players...",
+            len(eligible_users),
+        )
+        seen_companies: set[str] = set()
+        active_companies: dict[str, dict[str, Any]] = {}
+        seen_cursors: dict[str, set[str]] = {}
+        totals = {
+            "company.getCompanies": 0,
+            "company.getById": 0,
+            "employee.getCompanyEstimate": 0,
+        }
+        failures = dict.fromkeys(totals, 0)
+        disabled_skipped = 0
+
+        def on_result(
+            call: tuple[str, dict[str, Any]], response: Any,
+        ) -> list[tuple[str, dict[str, Any]]]:
+            nonlocal disabled_skipped
+            method, params = call
+            totals[method] += 1
+            if totals[method] % 5000 == 0:
+                logger.info(
+                    "Company pipeline: %d owner pages, %d details, %d estimates completed "
+                    "(%d active, %d disabled).",
+                    totals["company.getCompanies"], totals["company.getById"],
+                    totals["employee.getCompanyEstimate"], len(active_companies),
+                    disabled_skipped,
+                )
+            try:
+                data = response["result"]["data"]
+                if not isinstance(data, dict):
+                    raise ValueError("invalid response data")
+            except (KeyError, TypeError, ValueError):
+                failures[method] += 1
+                return []
+
+            if method == "company.getCompanies":
+                uid = params["userId"]
+                items = data.get("items")
+                cursor = data.get("nextCursor")
+                cursors = seen_cursors.setdefault(uid, set())
+                if (
+                    not isinstance(items, list)
+                    or any(not isinstance(cid, str) or not cid for cid in items)
+                    or (cursor is not None and not isinstance(cursor, str))
+                    or (cursor and (not items or cursor in cursors))
+                ):
+                    failures[method] += 1
+                    return []
+                follow_up = []
+                for cid in items:
+                    if cid not in seen_companies:
+                        seen_companies.add(cid)
+                        follow_up.append(("company.getById", {"companyId": cid}))
+                if cursor:
+                    cursors.add(cursor)
+                    follow_up.append(("company.getCompanies", {
+                        "userId": uid, "perPage": 100, "cursor": cursor,
+                    }))
+                return follow_up
+
+            cid = params["companyId"]
+            if method == "company.getById":
+                if data.get("_id") != cid:
+                    failures[method] += 1
+                    return []
+                if data.get("disabledAt"):
+                    disabled_skipped += 1
+                    return []
+                item_code = str(data.get("itemCode") or "")
+                if item_code not in config.ITEM_PRETTY_NAMES:
+                    return []
+
+                region_id = str(data.get("region") or "")
+                upgrades = data.get("activeUpgradeLevels") or {}
+                ae_level = int(upgrades.get("automatedEngine", 0) or 0)
+                break_room = int(upgrades.get("breakRoom", 0) or 0)
+                active_companies[cid] = {
+                    "id": cid,
+                    "item_code": item_code,
+                    "region_id": region_id,
+                    "ae_level": ae_level,
+                    "break_room": break_room,
+                    "ae_pp_hr": float(ae_level),
+                    "emp_pp_hr": 0.0,
+                    "emp_wages_hr": 0.0,
+                    "mgr_wages_hr": 0.0,
+                }
+                if break_room > 0:
+                    reg_info = regions_by_id.get(region_id)
+                    if (
+                        not reg_info
+                        or reg_info["raw_employee_count"] > 0
+                        or reg_info["income"]["employee_tax"] > 0
+                        or reg_info["income"]["manager_tax"] > 0
+                    ):
+                        return [("employee.getCompanyEstimate", {"companyId": cid})]
+                return []
+
+            comp = active_companies[cid]
+            comp["emp_pp_hr"] = float(data.get("production", 0.0) or 0.0)
+            comp["emp_wages_hr"] = float(data.get("wageCost", 0.0) or 0.0)
+            comp["mgr_wages_hr"] = float(data.get("managerCost", 0.0) or 0.0)
+            return []
+
+        self.client.run_pipeline(
+            (("company.getCompanies", {"userId": uid, "perPage": 100})
+             for uid in eligible_users),
+            on_result,
+            raise_on_error=False,
+        )
+
+        # Preserve the existing per-step failure thresholds, including failures
+        # on subsequent owner pages (previously these were silently ignored).
+        for step, method in (
+            (3, "company.getCompanies"),
+            (4, "company.getById"),
+            (5, "employee.getCompanyEstimate"),
+        ):
+            logger.info(
+                "Step %d (%s): %d completed operations, %d failures",
+                step, method, totals[method], failures[method],
+            )
+            self._assert_step_completeness(
+                f"Step {step} ({method})", failures[method], totals[method]
+            )
+
+        logger.info(
+            "Collected %d unique company IDs (%d active, %d disabled).",
+            len(seen_companies), len(active_companies), disabled_skipped,
+        )
+        return active_companies, disabled_skipped
+
     def analyze(self) -> dict[str, Any]:
         # ---------------------------------------------------------------------
         # 1. Fetch Countries & Regions (Taxes & Real Treasury Income)
@@ -378,190 +516,10 @@ class CompanyAnalyzer:
         eligible_users = self._fetch_eligible_level15_users(list(countries_by_id.keys()))
 
         # ---------------------------------------------------------------------
-        # 3. Fetch Company IDs for Eligible Players
+        # 3-5. Stream company pages, details and estimates through one queue
         # ---------------------------------------------------------------------
-        logger.info("Step 3/5: Fetching company IDs for Level 15+ players...")
-        company_ids: list[str] = []
-        seen_companies: set[str] = set()
-
-        user_calls = [
-            ("company.getCompanies", {"userId": uid, "perPage": 100})
-            for uid in eligible_users
-        ]
-        user_responses = self.client.batch_call(user_calls, raise_on_error=False)
-
-        failed_comp_lists = 0
-        next_page_calls: list[tuple[str, dict[str, Any]]] = []
-        for idx, resp in enumerate(user_responses):
-            if not isinstance(resp, dict) or "result" not in resp:
-                failed_comp_lists += 1
-                continue
-            d = resp.get("result", {}).get("data", {})
-            if not isinstance(d, dict):
-                continue
-            for cid in d.get("items") or []:
-                if cid and cid not in seen_companies:
-                    seen_companies.add(cid)
-                    company_ids.append(str(cid))
-            nxt = d.get("nextCursor")
-            if nxt and idx < len(eligible_users):
-                next_page_calls.append(
-                    (
-                        "company.getCompanies",
-                        {
-                            "userId": eligible_users[idx],
-                            "perPage": 100,
-                            "cursor": nxt,
-                        },
-                    )
-                )
-
-        self._assert_step_completeness(
-            "Step 3 (company.getCompanies)", failed_comp_lists, len(eligible_users)
-        )
-
-        while next_page_calls:
-            extra_resps = self.client.batch_call(next_page_calls, raise_on_error=False)
-            follow_up: list[tuple[str, dict[str, Any]]] = []
-            for idx, resp in enumerate(extra_resps):
-                if not isinstance(resp, dict) or "result" not in resp:
-                    continue
-                d = resp.get("result", {}).get("data", {})
-                if not isinstance(d, dict):
-                    continue
-                for cid in d.get("items") or []:
-                    if cid and cid not in seen_companies:
-                        seen_companies.add(cid)
-                        company_ids.append(str(cid))
-                nxt = d.get("nextCursor")
-                if nxt:
-                    orig_uid = next_page_calls[idx][1]["userId"]
-                    follow_up.append(
-                        (
-                            "company.getCompanies",
-                            {"userId": orig_uid, "perPage": 100, "cursor": nxt},
-                        )
-                    )
-            next_page_calls = follow_up
-
-        logger.info(f"Collected {len(company_ids)} total companies owned by Level 15+ players.")
-
-        # ---------------------------------------------------------------------
-        # 4. Fetch Company Details (company.getById) & Filter Active Ones
-        # ---------------------------------------------------------------------
-        logger.info("Step 4/5: Fetching company details (company.getById)...")
-        active_companies: dict[str, dict[str, Any]] = {}
-        estimate_candidates: list[str] = []
-        disabled_skipped = 0
-        failed_company_details = 0
-
-        chunk_size = 5000
-        for start in range(0, len(company_ids), chunk_size):
-            sub_ids = company_ids[start : start + chunk_size]
-            calls = [("company.getById", {"companyId": cid}) for cid in sub_ids]
-            resps = self.client.batch_call(calls, raise_on_error=False)
-
-            for resp in resps:
-                if not isinstance(resp, dict) or "result" not in resp:
-                    failed_company_details += 1
-                    continue
-                c_data = resp.get("result", {}).get("data")
-                if not isinstance(c_data, dict):
-                    continue
-
-                cid = str(c_data.get("_id") or "")
-                if not cid:
-                    continue
-
-                # Completely ignore disabled companies
-                if c_data.get("disabledAt"):
-                    disabled_skipped += 1
-                    continue
-
-                item_code = str(c_data.get("itemCode") or "")
-                if item_code not in config.ITEM_PRETTY_NAMES:
-                    continue
-
-                region_id = str(c_data.get("region") or "")
-                upgrades = c_data.get("activeUpgradeLevels") or {}
-                ae_level = int(upgrades.get("automatedEngine", 0) or 0)
-                break_room = int(upgrades.get("breakRoom", 0) or 0)
-
-                # Each Automated Engine level yields 1 PP/hr (24 PP/day)
-                ae_pp_hr = float(ae_level) * 1.0
-
-                active_companies[cid] = {
-                    "id": cid,
-                    "item_code": item_code,
-                    "region_id": region_id,
-                    "ae_level": ae_level,
-                    "break_room": break_room,
-                    "ae_pp_hr": ae_pp_hr,
-                    "emp_pp_hr": 0.0,
-                    "emp_wages_hr": 0.0,
-                    "mgr_wages_hr": 0.0,
-                }
-
-                # A company can have employees/managers if it has Break Room >= 1
-                # (or if the region has any employees / manager tax)
-                if break_room > 0:
-                    reg_info = regions_by_id.get(region_id)
-                    if (
-                        not reg_info
-                        or reg_info["raw_employee_count"] > 0
-                        or reg_info["income"]["employee_tax"] > 0
-                        or reg_info["income"]["manager_tax"] > 0
-                    ):
-                        estimate_candidates.append(cid)
-
-            logger.info(
-                f"  Processed {min(start + chunk_size, len(company_ids))}/{len(company_ids)} companies "
-                f"(active: {len(active_companies)}, disabled skipped: {disabled_skipped})..."
-            )
-
-        self._assert_step_completeness(
-            "Step 4 (company.getById)", failed_company_details, len(company_ids)
-        )
-
-        # ---------------------------------------------------------------------
-        # 5. Fetch Employee & Manager Estimates (employee.getCompanyEstimate)
-        # ---------------------------------------------------------------------
-        logger.info(
-            f"Step 5/5: Fetching live employee/manager estimates for {len(estimate_candidates)} companies with Break Rooms..."
-        )
-        failed_estimates = 0
-        for start in range(0, len(estimate_candidates), chunk_size):
-            sub_ids = estimate_candidates[start : start + chunk_size]
-            calls = [
-                ("employee.getCompanyEstimate", {"companyId": cid}) for cid in sub_ids
-            ]
-            resps = self.client.batch_call(calls, raise_on_error=False)
-
-            for idx, resp in enumerate(resps):
-                if not isinstance(resp, dict) or "result" not in resp:
-                    failed_estimates += 1
-                    continue
-                est = resp.get("result", {}).get("data")
-                if not isinstance(est, dict):
-                    continue
-                cid = sub_ids[idx]
-                comp = active_companies.get(cid)
-                if not comp:
-                    continue
-
-                comp["emp_pp_hr"] = float(est.get("production", 0.0) or 0.0)
-                comp["emp_wages_hr"] = float(est.get("wageCost", 0.0) or 0.0)
-                comp["mgr_wages_hr"] = float(est.get("managerCost", 0.0) or 0.0)
-
-            if len(estimate_candidates) > chunk_size:
-                logger.info(
-                    f"  Estimated {min(start + chunk_size, len(estimate_candidates))}/{len(estimate_candidates)} companies..."
-                )
-
-        self._assert_step_completeness(
-            "Step 5 (employee.getCompanyEstimate)",
-            failed_estimates,
-            len(estimate_candidates),
+        active_companies, disabled_skipped = self._fetch_company_pipeline(
+            eligible_users, regions_by_id
         )
 
         # ---------------------------------------------------------------------
