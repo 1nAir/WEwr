@@ -1,0 +1,728 @@
+import { ForecastHistoryChart } from '../components/forecastHistoryChart.js';
+import { store } from '../store.js';
+import {
+  formatPrice,
+  formatBtcShort,
+  formatPct,
+  escapeHtml,
+  renderItemName,
+} from '../utils/format.js';
+
+/**
+ * View Module: Market Subtab 4 — Market Analytics & Price Outlook Screener.
+ * Displays all 23 WarEra market items with audited 6h tactical timing, 24h
+ * directional outlook, volume-anomaly radar, near-book wall depth (in ₿ + clear time),
+ * 3-day company production shifts, and full per-factor decomposition drawers.
+ */
+export class AnalyticsView {
+  constructor(mountEl) {
+    this.mountEl = mountEl;
+    this.data = null;
+    this.historyData = null;
+    this.loadError = null;
+    this.filter = 'all'; // 'all' | 'strong' | 'hot'
+    this.sortField = 'abs_24h'; // 'abs_24h' | 'score_24h' | 'score_6h' | 'vol_spike_x'
+    this.sortDesc = true;
+    this.expandedItems = new Set();
+    this.historyChart = null;
+    this.chartState = {
+      item: null,
+      period: '7d',
+      horizon: '24h',
+      mode: 'price',
+    };
+  }
+
+  async init(forceRefresh = false) {
+    await store.ensureMeta(forceRefresh);
+    this.loadError = null;
+    const [anRes, histRes] = await Promise.allSettled([
+      store.fetchSlice('analytics.json', forceRefresh),
+      store.fetchSlice('analytics_history.json', forceRefresh),
+    ]);
+
+    if (anRes.status === 'fulfilled') {
+      this.data = anRes.value;
+    } else {
+      this.data = null;
+      this.loadError = anRes.reason?.message || 'Analytics data unavailable';
+    }
+
+    this.historyData = histRes.status === 'fulfilled' ? histRes.value : null;
+    this.render();
+  }
+
+  focusItem(code) {
+    if (!code || !this.data?.items?.[code]) return;
+    this.chartState.item = code;
+    if (this.filter !== 'all') {
+      this.filter = 'all';
+      this.expandedItems.add(code);
+      this.render();
+    } else {
+      this.expandedItems.add(code);
+      this.renderTableRows();
+      if (this.historyChart) this.historyChart.selectItem(code);
+    }
+    const row = this.mountEl?.querySelector(`[data-an-row="${CSS.escape(code)}"]`);
+    if (row) {
+      row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }
+
+  getTierMeta(tier) {
+    switch (Number(tier)) {
+      case 2:
+        return { arrows: '↑↑', short: 'Strong', cls: 'tier-2' };
+      case 1:
+        return { arrows: '↑', short: 'Bull', cls: 'tier-1' };
+      case -1:
+        return { arrows: '↓', short: 'Bear', cls: 'tier--1' };
+      case -2:
+        return { arrows: '↓↓', short: 'Strong', cls: 'tier--2' };
+      default:
+        return { arrows: '•', short: 'Neutral', cls: 'tier-0' };
+    }
+  }
+
+  formatSigned(val, decimals = 1, suffix = '') {
+    if (val === null || val === undefined || !Number.isFinite(Number(val))) return '—';
+    const raw = Number(val);
+    const eps = 0.5 * Math.pow(10, -decimals);
+    const n = Math.abs(raw) < eps ? 0 : raw;
+    return `${n > 0 ? '+' : ''}${n.toFixed(decimals)}${suffix}`;
+  }
+
+  formatClearHrs(hrs) {
+    if (hrs === null || hrs === undefined || !Number.isFinite(Number(hrs))) return '—';
+    const h = Number(hrs);
+    if (h >= 100) return '>99h';
+    return `~${h.toFixed(1)}h`;
+  }
+
+  renderSortArrow(field) {
+    if (this.sortField !== field) return '';
+    return `<span class="sort-arrow">${this.sortDesc ? '↓' : '↑'}</span>`;
+  }
+
+  getAllItemsList() {
+    const itemsMap = (this.data && this.data.items) || {};
+    return Object.values(itemsMap);
+  }
+
+  getFilterCounts() {
+    const all = this.getAllItemsList();
+    let strong = 0;
+    let hot = 0;
+    for (const it of all) {
+      const t24 = Math.abs(Number(it.forecast_24h?.tier || 0));
+      const t6 = Math.abs(Number(it.forecast_6h?.tier || 0));
+      if (t24 === 2 || t6 === 2) strong += 1;
+      if (it.is_hot_anomaly) hot += 1;
+    }
+    return { all: all.length, strong, hot };
+  }
+
+  getFilteredSortedItems() {
+    const all = this.getAllItemsList();
+    const filtered = all.filter((it) => {
+      if (this.filter === 'strong') {
+        return (
+          Math.abs(Number(it.forecast_24h?.tier || 0)) === 2 ||
+          Math.abs(Number(it.forecast_6h?.tier || 0)) === 2
+        );
+      }
+      if (this.filter === 'hot') return Boolean(it.is_hot_anomaly);
+      return true;
+    });
+
+    const numOr = (val, fallback) =>
+      val !== null && val !== undefined && Number.isFinite(Number(val))
+        ? Number(val)
+        : fallback;
+
+    return filtered.sort((a, b) => {
+      let cmp = 0;
+      if (this.sortField === 'abs_24h') {
+        const a24 = Math.abs(numOr(a.forecast_24h?.score, -1));
+        const b24 = Math.abs(numOr(b.forecast_24h?.score, -1));
+        cmp = a24 - b24;
+        if (cmp === 0) {
+          cmp =
+            Math.abs(numOr(a.forecast_6h?.score, -1)) -
+            Math.abs(numOr(b.forecast_6h?.score, -1));
+        }
+      } else if (this.sortField === 'score_24h') {
+        cmp = numOr(a.forecast_24h?.score, -999) - numOr(b.forecast_24h?.score, -999);
+      } else if (this.sortField === 'score_6h') {
+        cmp = numOr(a.forecast_6h?.score, -999) - numOr(b.forecast_6h?.score, -999);
+      } else if (this.sortField === 'vol_spike_x') {
+        cmp = numOr(a.vol_spike_x, -1) - numOr(b.vol_spike_x, -1);
+      }
+
+      if (cmp === 0) {
+        const metaA = store.getItemMeta(a.code);
+        const metaB = store.getItemMeta(b.code);
+        return (metaA?.name || a.code).localeCompare(metaB?.name || b.code);
+      }
+      return this.sortDesc ? -cmp : cmp;
+    });
+  }
+
+  render() {
+    if (!this.mountEl) return;
+
+    const itemsCount = Object.keys(this.data?.items || {}).length;
+    if (this.loadError || !this.data || itemsCount === 0) {
+      this.mountEl.innerHTML = `
+        <div class="table-card" style="padding:28px 20px;text-align:center">
+          <div style="font-size:0.95rem;font-weight:600;color:var(--text-primary);margin-bottom:6px">
+            Market Analytics is initializing
+          </div>
+          <div class="text-muted" style="font-size:0.82rem;max-width:480px;margin:0 auto">
+            Forecast &amp; order-flow analytics will appear automatically after the next scheduled 10-minute data build.
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    const pulse = this.data.market_pulse || {};
+    const counts = this.getFilterCounts();
+
+    let totalBull24 = 0;
+    let totalBear24 = 0;
+    for (const it of this.getAllItemsList()) {
+      const t24 = Number(it.forecast_24h?.tier || 0);
+      if (t24 >= 1) totalBull24 += 1;
+      else if (t24 <= -1) totalBear24 += 1;
+    }
+
+    const hotCodes = pulse.hot_anomalies || [];
+    const hotChipsHtml = hotCodes.length
+      ? hotCodes
+          .slice(0, 6)
+          .map((code) => {
+            const it = this.data.items[code];
+            const meta = store.getItemMeta(code);
+            if (!it) return '';
+            const takerStr =
+              it.taker_buy_pct_1h !== null && it.taker_buy_pct_1h !== undefined
+                ? ` · ${Math.round(it.taker_buy_pct_1h)}% Buy`
+                : '';
+            return `
+              <button type="button" class="hot-anomaly-chip" data-jump-item="${escapeHtml(code)}" title="Click to inspect ${escapeHtml(meta.name)} (${formatBtcShort(it.vol_1h_btc)} ₿ in last 1h)">
+                <img src="assets/${escapeHtml(code)}.webp" alt="" class="hot-chip-icon" />
+                <span>${escapeHtml(meta.short || meta.name)}</span>
+                <span class="mono text-btc">${Number(it.vol_spike_x).toFixed(1)}×</span>
+                <span class="mono text-muted desktop-only">${takerStr}</span>
+              </button>
+            `;
+          })
+          .join('')
+      : `<div class="text-muted" style="font-size:0.76rem">Quiet tape — no item ≥ 3.0× hourly vol</div>`;
+
+    this.mountEl.innerHTML = `
+      <div class="analytics-stack">
+      <!-- Top Signal & Anomaly Strip -->
+      <div class="analytics-pulse-grid">
+        <div class="pulse-card pulse-card-clickable" data-quick-filter="strong" title="Filter Strong Signals">
+          <div class="pulse-card-label">🎯 Forecast Signals</div>
+          <div class="pulse-card-main mono">
+            <span class="text-buy">↑↑ ${pulse.strong_bull_24h || 0}</span>
+            <span class="text-dim">/</span>
+            <span class="text-sell">↓↓ ${pulse.strong_bear_24h || 0}</span>
+            <span class="text-muted" style="font-size:0.72rem;font-weight:500">24h Strong</span>
+          </div>
+          <div class="pulse-card-sub mono">
+            6h Strong: <span class="text-buy">↑↑ ${pulse.strong_bull_6h || 0}</span> / <span class="text-sell">↓↓ ${pulse.strong_bear_6h || 0}</span>
+            <span class="text-dim"> • </span>
+            All 24h: <span class="text-buy">${totalBull24}↑</span> / <span class="text-sell">${totalBear24}↓</span>
+          </div>
+        </div>
+
+        <div class="pulse-card pulse-card-hot">
+          <div class="pulse-card-label">🔥 Volume Anomalies (Vol 1h ≥ 3.0×)</div>
+          <div class="hot-anomalies-row">
+            ${hotChipsHtml}
+          </div>
+        </div>
+      </div>
+
+      <!-- Compact Filter Pills -->
+      <div class="analytics-filter-bar analytics-filter-row" role="tablist">
+        <div class="analytics-filter-left">
+          ${this.renderFilterPill('all', 'All', counts.all)}
+          ${this.renderFilterPill('strong', 'Strong', counts.strong)}
+          ${this.renderFilterPill('hot', '🔥 Hot Vol', counts.hot)}
+        </div>
+        <button type="button" class="filter-pill quick-jump-pill" data-action="jump-analytics-history" title="Jump to Live Forecast History chart">
+          📈 History ↓
+        </button>
+      </div>
+
+      <!-- Main Analytics Screener Table (4 lock-aligned columns on all screens) -->
+      <div class="table-card">
+        <table class="terminal-table analytics-table">
+          <thead>
+            <tr>
+              <th style="width:32%;text-align:left">
+                Item
+              </th>
+              <th class="sortable ${this.sortField === 'score_6h' ? 'sorted' : ''}" data-sort="score_6h" style="width:18%;text-align:center" title="6h Tactical Timing score (Buy Pressure H=1%, Slope, 72h Z, 6h OFI)">
+                6h ${this.renderSortArrow('score_6h')}
+              </th>
+              <th class="sortable ${this.sortField === 'score_24h' ? 'sorted' : ''}" data-sort="score_24h" style="width:20%;text-align:center" title="24h Primary Price Forecast (Order Book + Production Fundamentals)">
+                24h ${this.renderSortArrow('score_24h')}
+              </th>
+              <th class="sortable ${this.sortField === 'vol_spike_x' ? 'sorted' : ''}" data-sort="vol_spike_x" style="width:30%;text-align:right" title="Sort by 1h Volume Spike vs 24h hourly average; subline shows near-book wall depth (₿) and time to clear">
+                <span class="desktop-only">Vol 1h &amp; Wall</span>
+                <span class="mobile-only">Vol &amp; Wall</span>
+                ${this.renderSortArrow('vol_spike_x')}
+              </th>
+            </tr>
+          </thead>
+          <tbody data-role="analytics-tbody"></tbody>
+        </table>
+      </div>
+
+      <!-- Live Forecast History Chart (Single-Item Dual-Mode from forecast_log) -->
+      <div id="analytics-history-chart-mount"></div>
+      </div>
+    `;
+
+    this.renderTableRows();
+    this.bindToolbarEvents();
+    this.mountHistoryChart();
+  }
+
+  mountHistoryChart() {
+    if (this.historyChart) {
+      this.historyChart.destroy();
+      this.historyChart = null;
+    }
+    const chartMount = this.mountEl.querySelector('#analytics-history-chart-mount');
+    if (!chartMount) return;
+
+    const topItem = this.getFilteredSortedItems()[0]?.code || this.getAllItemsList()[0]?.code || null;
+    this.historyChart = new ForecastHistoryChart({
+      mountEl: chartMount,
+      initialItem: this.chartState.item || topItem,
+      initialPeriod: this.chartState.period,
+      initialHorizon: this.chartState.horizon,
+      initialMode: this.chartState.mode,
+      onStateChange: (st) => {
+        this.chartState = { ...this.chartState, ...st };
+      },
+    });
+    this.historyChart.setData(this.historyData, topItem);
+  }
+
+  renderFilterPill(id, label, count) {
+    const active = this.filter === id ? 'active' : '';
+    return `
+      <button type="button" class="filter-pill ${active}" data-filter="${id}">
+        <span>${label}</span>
+        <span class="count-tag">${count}</span>
+      </button>
+    `;
+  }
+
+  renderSignalCell(forecast, showWordOnDesktop = false) {
+    if (!forecast || forecast.score === null || forecast.score === undefined) {
+      return `<span class="text-muted mono">—</span>`;
+    }
+    const t = this.getTierMeta(forecast.tier);
+    return `
+      <div class="analytics-signal-cell">
+        <span class="forecast-badge ${t.cls}">
+          <span class="forecast-arrows">${t.arrows}</span>
+          ${showWordOnDesktop ? `<span class="forecast-word desktop-only">${t.short}</span>` : ''}
+        </span>
+        <span class="analytics-score-sub mono">${this.formatSigned(forecast.score, 2)}</span>
+      </div>
+    `;
+  }
+
+  renderTableRows() {
+    const tbody = this.mountEl.querySelector('[data-role="analytics-tbody"]');
+    if (!tbody) return;
+
+    const items = this.getFilteredSortedItems();
+    if (!items.length) {
+      tbody.innerHTML = `
+        <tr>
+          <td colspan="4" class="text-center text-muted" style="padding:28px">
+            No items match the selected filter.
+          </td>
+        </tr>
+      `;
+      return;
+    }
+
+    const rowsHtml = [];
+    for (const it of items) {
+      const code = it.code;
+      const meta = store.getItemMeta(code);
+      const isExpanded = this.expandedItems.has(code);
+      const f6 = it.forecast_6h || {};
+      const f24 = it.forecast_24h || {};
+
+      // Flow line: 1h Vol · spike ratio · Taker Buy %
+      const vol1hStr = `${formatBtcShort(it.vol_1h_btc || 0)} ₿`;
+      const spikeX = Number(it.vol_spike_x || 0);
+      const spikeCls = it.is_hot_anomaly ? 'text-btc' : spikeX >= 1.5 ? 'text-primary' : 'text-muted';
+      const takerVal = it.taker_buy_pct_1h;
+      const takerHtml =
+        takerVal !== null && takerVal !== undefined
+          ? `<span class="desktop-only"> <span class="text-dim">·</span> <span class="${takerVal >= 60 ? 'text-buy' : takerVal <= 40 ? 'text-sell' : 'text-muted'}" style="font-size:0.75rem">${Math.round(takerVal)}% Buy</span></span>`
+          : '';
+
+      // Wall line: show near-book wall in ₿ + clear time on the side opposing the 24h direction
+      const isBearish24 = Number(f24.tier || 0) < 0;
+      const wallLabel = isBearish24 ? 'Bid' : 'Ask';
+      const wallSideCls = isBearish24 ? 'text-buy' : 'text-sell';
+      const wallBtc = isBearish24 ? Number(it.buy_w2_btc || 0) : Number(it.sell_w2_btc || 0);
+      const wallHrs = isBearish24 ? it.clear_buy_hrs : it.clear_sell_hrs;
+      const wallTip = `1h Vol: ${formatBtcShort(it.vol_1h_btc || 0)} ₿ (${spikeX.toFixed(1)}× avg)${takerVal !== null && takerVal !== undefined ? ` • Taker Buy: ${Math.round(takerVal)}%` : ''} • Walls (H=2%): Bid ${formatBtcShort(it.buy_w2_btc)} ₿ (${this.formatClearHrs(it.clear_buy_hrs)}) / Ask ${formatBtcShort(it.sell_w2_btc)} ₿ (${this.formatClearHrs(it.clear_sell_hrs)})`;
+
+      const hotTag = it.is_hot_anomaly
+        ? `<span class="hot-vol-pill" title="1h volume spike: ${spikeX.toFixed(1)}× normal hourly volume">🔥 ${spikeX.toFixed(1)}×</span>`
+        : '';
+
+      const bp6h = it.bp_h1_6h !== null && it.bp_h1_6h !== undefined ? it.bp_h1_6h : it.bp_h1;
+      const z726h =
+        it.bp_h1_z72_6h !== null && it.bp_h1_z72_6h !== undefined ? it.bp_h1_z72_6h : it.bp_h1_z72;
+      const tip6h = `6h Timing (${this.formatSigned(f6.score, 2)}) • BP H=1%: ${bp6h !== null && bp6h !== undefined ? `${Number(bp6h).toFixed(1)}%` : '—'} • Slope: ${this.formatSigned(it.bp_slope, 1, 'pp')} • 72h Z: ${this.formatSigned(z726h, 2)} • 6h OFI: ${this.formatSigned(it.ofi_6h, 2)}`;
+      const tip24hParts = [
+        `24h Forecast (${this.formatSigned(f24.score, 2)})`,
+        `72h Z: ${this.formatSigned(it.bp_h1_z72, 2)}`,
+        `24h OFI: ${this.formatSigned(it.ofi_24h, 2)}`,
+        `vs 7d Avg: ${this.formatSigned(it.dist_ma_7d_pct, 1, '%')}`,
+      ];
+      if (f24.model_type !== 'book+7d') {
+        tip24hParts.push(
+          `3d Supply: ${this.formatSigned(it.pp_chg_72h_pct, 1, '%')}`,
+          `Rel Margin: ${this.formatSigned(it.rel_max_pp_pct, 1, '%')}`
+        );
+      }
+
+      rowsHtml.push(`
+        <tr class="item-row ${isExpanded ? 'expanded' : ''}" data-an-row="${escapeHtml(code)}">
+          <td>
+            <div class="product-cell">
+              <span class="expand-caret">▶</span>
+              <img src="assets/${escapeHtml(code)}.webp" alt="" class="item-icon" loading="lazy" />
+              <div class="item-title-group">
+                <div class="item-name-line">
+                  ${renderItemName(meta)}
+                </div>
+                ${hotTag ? `<div class="item-sub-line">${hotTag}</div>` : ''}
+              </div>
+            </div>
+          </td>
+          <td class="text-center" title="${escapeHtml(tip6h)}">
+            ${this.renderSignalCell(f6, true)}
+          </td>
+          <td class="text-center" title="${escapeHtml(tip24hParts.join(' • '))}">
+            ${this.renderSignalCell(f24, true)}
+          </td>
+          <td class="text-right" title="${escapeHtml(wallTip)}">
+            <span class="metric-primary mono" style="font-size:0.82rem">
+              ${escapeHtml(vol1hStr)} <span class="text-dim">·</span> <span class="${spikeCls}" style="font-size:0.75rem">${spikeX.toFixed(1)}×</span>${takerHtml}
+            </span>
+            <span class="metric-sub mono">
+              <span class="${wallSideCls}">${wallLabel}</span> ${escapeHtml(formatBtcShort(wallBtc))} ₿ · ${escapeHtml(this.formatClearHrs(wallHrs))}
+            </span>
+          </td>
+        </tr>
+      `);
+
+      if (isExpanded) {
+        rowsHtml.push(this.renderExpandedDrawer(code, it, meta));
+      }
+    }
+
+    tbody.innerHTML = rowsHtml.join('');
+    tbody.querySelectorAll('[data-an-row]').forEach((row) => {
+      row.addEventListener('click', () => {
+        const code = row.dataset.anRow;
+        if (this.expandedItems.has(code)) {
+          this.expandedItems.delete(code);
+        } else {
+          this.expandedItems.add(code);
+          this.chartState.item = code;
+          if (this.historyChart) this.historyChart.selectItem(code);
+        }
+        this.renderTableRows();
+      });
+    });
+
+    tbody.querySelectorAll('[data-stop-prop]').forEach((el) => {
+      el.addEventListener('click', (e) => e.stopPropagation());
+    });
+  }
+
+  renderFactorBars(factors) {
+    return factors
+      .map((f) => {
+        const c = Number(f.contrib || 0);
+        const pct = Math.min(100, Math.round((Math.abs(c) / 0.65) * 100));
+        const dirCls = c > 0.005 ? 'pos' : c < -0.005 ? 'neg' : 'neu';
+        const valCls = c > 0.005 ? 'text-buy' : c < -0.005 ? 'text-sell' : 'text-muted';
+        return `
+          <div class="factor-bar-row has-popover" tabindex="0" data-stop-prop="1">
+            <div class="factor-bar-label">
+              <span>${escapeHtml(f.label)}</span>
+              <span class="mono text-muted">${escapeHtml(f.raw)}</span>
+            </div>
+            <div class="factor-bar-track">
+              <div class="factor-bar-mid"></div>
+              <div class="factor-bar-fill ${dirCls}" style="width:${pct / 2}%"></div>
+            </div>
+            <div class="factor-bar-contrib mono ${valCls}">${this.formatSigned(c, 2)}</div>
+            <div class="factor-popover" role="tooltip">${escapeHtml(f.tip || '')}</div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  renderExpandedDrawer(code, it, meta) {
+    const f6 = it.forecast_6h || {};
+    const f24 = it.forecast_24h || {};
+    const t6 = this.getTierMeta(f6.tier);
+    const t24 = this.getTierMeta(f24.tier);
+    const c6 = f6.components || {};
+    const c24 = f24.components || {};
+
+    const fmtEffect = (c) => {
+      const n = Number(c || 0);
+      if (n > 0.005) return `Net score effect: ${this.formatSigned(n, 2)} (bullish vs 30d group norm).`;
+      if (n < -0.005) return `Net score effect: ${this.formatSigned(n, 2)} (bearish vs 30d group norm).`;
+      return 'Net score effect: 0.00 (neutral vs 30d group norm).';
+    };
+
+    const bp6h = it.bp_h1_6h !== null && it.bp_h1_6h !== undefined ? it.bp_h1_6h : it.bp_h1;
+    const z726h =
+      it.bp_h1_z72_6h !== null && it.bp_h1_z72_6h !== undefined ? it.bp_h1_z72_6h : it.bp_h1_z72;
+
+    const factors6h = [
+      {
+        label: 'Buy Pressure (45m)',
+        raw: bp6h !== null && bp6h !== undefined ? `${Number(bp6h).toFixed(1)}%` : '—',
+        contrib: c6.bp_h1,
+        tip: `45m-smoothed near-spread Buy Pressure (H=1%), standardized vs 30d group baseline. Higher buy share leans bullish. ${fmtEffect(c6.bp_h1)}`,
+      },
+      {
+        label: 'Book Slope (45m)',
+        raw: this.formatSigned(it.bp_slope, 1, 'pp'),
+        contrib: c6.slope,
+        tip: `45m-smoothed gap between immediate (H=1%) and deeper (H=5%) Buy Pressure, standardized vs 30d group baseline. Steeper spread demand leans bullish. ${fmtEffect(c6.slope)}`,
+      },
+      {
+        label: '72h Pressure Z (45m)',
+        raw: this.formatSigned(z726h, 2),
+        contrib: c6.z72,
+        tip: `45m-smoothed Buy Pressure (H=1%) vs its own 72h baseline. Higher Z = stronger buying demand than usual. ${fmtEffect(c6.z72)}`,
+      },
+      {
+        label: '6h Order Flow (45m)',
+        raw: this.formatSigned(it.ofi_6h, 2),
+        contrib: c6.ofi6,
+        tip: `Net 6h shift in near-book Buy vs Sell depth (45m-smoothed), standardized vs 30d group baseline. Positive = bids built faster than asks. ${fmtEffect(c6.ofi6)}`,
+      },
+    ];
+
+    const factors24h = [
+      {
+        label: '72h Pressure Z (1.5h)',
+        raw: this.formatSigned(it.bp_h1_z72, 2),
+        contrib: c24.z72,
+        tip: `1.5h-smoothed Buy Pressure (H=1%) vs its own 72h baseline. Higher Z = stronger buying demand than usual. ${fmtEffect(c24.z72)}`,
+      },
+      {
+        label: '24h Order Flow (1.5h)',
+        raw: this.formatSigned(it.ofi_24h, 2),
+        contrib: c24.ofi24,
+        tip: `Net 24h change in near-book Buy vs Sell depth (1.5h-smoothed), standardized vs 30d group baseline. Positive = bids built faster than asks. ${fmtEffect(c24.ofi24)}`,
+      },
+      {
+        label: 'vs 7d Avg (Reversion)',
+        raw: this.formatSigned(it.dist_ma_7d_pct, 1, '%'),
+        contrib: c24.neg_d7,
+        tip: `Mean-reversion factor vs 7-day average price, standardized vs 30d group mean. Far above avg leans bearish; far below leans bullish. ${fmtEffect(c24.neg_d7)}`,
+      },
+    ];
+
+    if (f24.model_type !== 'book+7d') {
+      factors24h.push(
+        {
+          label: '3d Supply ΔPP/hr',
+          raw: this.formatSigned(it.pp_chg_72h_pct, 1, '%'),
+          contrib: c24.neg_pp3,
+          tip: `3-day global company production change, standardized vs 30d group trend. Falling output tightens supply (bullish); rising output adds supply (bearish). ${fmtEffect(c24.neg_pp3)}`,
+        },
+        {
+          label: 'Relative Margin',
+          raw: this.formatSigned(it.rel_max_pp_pct, 1, '%'),
+          contrib: c24.neg_rel,
+          tip: `Profitability vs market median, standardized vs 30d group mean. Higher margin attracts producers (bearish); lower margin trims supply (bullish). ${fmtEffect(c24.neg_rel)}`,
+        }
+      );
+    }
+
+    const noProdNote =
+      f24.model_type === 'book+7d'
+        ? ' • <span class="text-muted" title="No company production data — 24h forecast uses order book + 7d average only">Book + 7d Avg (no production data)</span>'
+        : '';
+
+    const encCode = encodeURIComponent(code);
+    const crossLinksHtml = `
+      <div class="drawer-cross-links drawer-top-actions">
+        ${meta.pp > 0 ? `<a href="#profitability?item=${encCode}" class="drawer-quick-link" data-stop-prop="1">Profitability ↗</a>` : ''}
+        <a href="#market/orderbook?item=${encCode}" class="drawer-quick-link" data-stop-prop="1">Order Book ↗</a>
+        <a href="#market/trades?item=${encCode}" class="drawer-quick-link" data-stop-prop="1">Trades ↗</a>
+        ${meta.pp > 0 ? `<a href="#companies/items?item=${encCode}" class="drawer-quick-link" data-stop-prop="1">Companies ↗</a>` : ''}
+      </div>
+    `;
+
+    return `
+      <tr class="drawer-row">
+        <td colspan="4">
+          <div class="drawer-container">
+            <div class="drawer-top-strip">
+              <div class="drawer-meta-info">
+                <div class="drawer-meta-title">
+                  <span>${escapeHtml(meta.name)} Analytics</span>
+                  <span class="pp-badge">Bid: ${formatPrice(it.best_bid)} ₿</span>
+                  <span class="pp-badge">Ask: ${formatPrice(it.best_ask)} ₿</span>
+                  <span class="pp-badge">Spread: ${it.spread_pct !== null && it.spread_pct !== undefined ? formatPct(it.spread_pct, 1) : '—'}</span>
+                </div>
+                <div class="drawer-meta-subtitle">
+                  Live Buy Pressure (H=1%): <span class="${(it.bp_h1 || 50) >= 50 ? 'text-buy' : 'text-sell'} mono nowrap">${it.bp_h1 !== null && it.bp_h1 !== undefined ? `${Number(it.bp_h1).toFixed(1)}%` : '—'}</span>${noProdNote}
+                </div>
+              </div>
+              ${crossLinksHtml}
+            </div>
+
+            <!-- Wall Depth & Order Flow Diagnostics -->
+            <div class="analytics-diag-grid">
+              <div class="analytics-diag-box">
+                <div class="analytics-diag-label">Buy Wall (H=2%)</div>
+                <div class="analytics-diag-val text-buy mono">${formatBtcShort(it.buy_w2_btc || 0)} ₿</div>
+                <div class="analytics-diag-sub mono">Clear: ${escapeHtml(this.formatClearHrs(it.clear_buy_hrs))}</div>
+              </div>
+              <div class="analytics-diag-box">
+                <div class="analytics-diag-label">Sell Wall (H=2%)</div>
+                <div class="analytics-diag-val text-sell mono">${formatBtcShort(it.sell_w2_btc || 0)} ₿</div>
+                <div class="analytics-diag-sub mono">Clear: ${escapeHtml(this.formatClearHrs(it.clear_sell_hrs))}</div>
+              </div>
+              <div class="analytics-diag-box">
+                <div class="analytics-diag-label">1h Volume &amp; Taker</div>
+                <div class="analytics-diag-val text-btc mono">${formatBtcShort(it.vol_1h_btc || 0)} ₿ (${Number(it.vol_spike_x || 0).toFixed(1)}×)</div>
+                <div class="analytics-diag-sub mono">Taker Buy: ${it.taker_buy_pct_1h !== null && it.taker_buy_pct_1h !== undefined ? `${Number(it.taker_buy_pct_1h).toFixed(0)}%` : '—'} • Avg ${formatBtcShort(it.vol_24h_avg_hr || 0)}/hr</div>
+              </div>
+              <div class="analytics-diag-box">
+                <div class="analytics-diag-label">Order Flow (OFI)</div>
+                <div class="analytics-diag-val mono">
+                  <span class="${(it.ofi_6h || 0) >= 0 ? 'text-buy' : 'text-sell'}">6h: ${this.formatSigned(it.ofi_6h, 2)}</span>
+                </div>
+                <div class="analytics-diag-sub mono">
+                  24h: <span class="${(it.ofi_24h || 0) >= 0 ? 'text-buy' : 'text-sell'}">${this.formatSigned(it.ofi_24h, 2)}</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Factor Contribution Breakdown -->
+            <div class="analytics-factors-grid">
+              <div class="drawer-forecast-card">
+                <div class="drawer-forecast-header">
+                  <div class="drawer-forecast-title">
+                    <span>6h Timing</span>
+                    <span class="forecast-badge ${t6.cls}">
+                      <span class="forecast-arrows">${t6.arrows}</span>
+                      <span>${escapeHtml(f6.label || t6.short)}</span>
+                      <span class="mono" style="opacity:0.85">(${this.formatSigned(f6.score, 2)})</span>
+                    </span>
+                  </div>
+                </div>
+                <div class="factor-bars-list">
+                  ${this.renderFactorBars(factors6h)}
+                </div>
+              </div>
+
+              <div class="drawer-forecast-card">
+                <div class="drawer-forecast-header">
+                  <div class="drawer-forecast-title">
+                    <span>24h Forecast</span>
+                    <span class="forecast-badge ${t24.cls}">
+                      <span class="forecast-arrows">${t24.arrows}</span>
+                      <span>${escapeHtml(f24.label || t24.short)}</span>
+                      <span class="mono" style="opacity:0.85">(${this.formatSigned(f24.score, 2)})</span>
+                    </span>
+                  </div>
+                </div>
+                <div class="factor-bars-list">
+                  ${this.renderFactorBars(factors24h)}
+                </div>
+              </div>
+            </div>
+          </div>
+        </td>
+      </tr>
+    `;
+  }
+
+  bindToolbarEvents() {
+    this.mountEl.querySelectorAll('[data-filter]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.filter = btn.dataset.filter;
+        this.render();
+      });
+    });
+
+    this.mountEl.querySelectorAll('[data-quick-filter]').forEach((card) => {
+      card.addEventListener('click', () => {
+        const target = card.dataset.quickFilter;
+        this.filter = this.filter === target ? 'all' : target;
+        this.render();
+      });
+    });
+
+    this.mountEl.querySelectorAll('[data-jump-item]').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        const code = chip.dataset.jumpItem;
+        this.filter = 'all';
+        this.chartState.item = code;
+        this.expandedItems.add(code);
+        this.render();
+        const row = this.mountEl.querySelector(`[data-an-row="${CSS.escape(code)}"]`);
+        if (row) {
+          row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      });
+    });
+
+    this.mountEl.querySelectorAll('th.sortable').forEach((th) => {
+      th.addEventListener('click', () => {
+        const field = th.dataset.sort;
+        if (this.sortField === field) {
+          this.sortDesc = !this.sortDesc;
+        } else {
+          this.sortField = field;
+          this.sortDesc = true;
+        }
+        this.render();
+      });
+    });
+
+    const jumpBtn = this.mountEl.querySelector('[data-action="jump-analytics-history"]');
+    if (jumpBtn) {
+      jumpBtn.addEventListener('click', () => {
+        const target = this.mountEl.querySelector('#analytics-history-chart-mount');
+        if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    }
+  }
+}
