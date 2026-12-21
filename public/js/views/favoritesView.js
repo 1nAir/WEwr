@@ -92,7 +92,11 @@ export class FavoritesView {
     this.chart?.destroy();
     this.chart = null;
     this.root.innerHTML = `<section class="review-panel watchlist">
-      <div class="tool-row"><h2>★ My Market</h2><button class="action" data-edit>${this.editing?'Done':'Edit favorites'}</button></div>
+      <div class="tool-row">
+        <h2>★ My Market</h2>
+        <a class="watch-events" href="#analytics/events">Events ↗</a>
+        <button class="action" data-edit>${this.editing?'Done':'Edit favorites'}</button>
+      </div>
       <p class="sources"></p>
       ${this.editing ? `<p>Choose the items you want to watch on this device.</p>
         <div class="pick-grid">${this.codes.map(c=>`<button class="action" data-pick="${escapeHtml(c)}" aria-pressed="${this.selected.has(c)}">
@@ -119,7 +123,7 @@ export class FavoritesView {
     return `<details data-item="${id}"><summary class="watch-grid">
       <strong><img src="assets/${id}.webp" alt="">${escapeHtml(meta.name)}</strong>
       <span><b class="text-buy">${formatPrice(it.bid)}</b><br><b class="text-sell">${formatPrice(it.ask)}</b></span>
-      <span>${pct(it.spread_pct)}</span><span>${signal(it.f24)}</span></summary>
+      <span>${Number.isFinite(it.spread_pct) ? it.spread_pct.toFixed(2)+'%' : '—'}</span><span>${signal(it.f24)}</span></summary>
       <div class="watch-card">
         <div class="pick-grid">${quote('Sell now (Bid)','bid')}${quote('Buy now (Ask)','ask')}</div>
         <p>Buy pressure ${pct(it.bp_h1)} · ${wall?`${wall.side} wall ${formatInt(wall.btc)} ₿ ~${wall.clear_hrs}h`:'Wall —'}</p>

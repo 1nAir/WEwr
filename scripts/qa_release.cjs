@@ -51,9 +51,18 @@ async function review(browser,width,height) {
     await page.waitForSelector('[data-pick]');
     for(const code of ['steel','lead','wood','limestone']) await click('[data-pick="'+code+'"]');
     await click('[data-edit]');
-    await click('.watch-grid:not(.column-labels)');
+    await click('details[data-item="steel"] summary');
+    const spreads = await page.locator('details[data-item] summary > span:nth-child(3)').allTextContents();
+    assert.equal(spreads.length,4);
+    assert(spreads.every(s=>/^(?:-?\d+\.\d{2}%|—)$/.test(s)));
+    const header = await page.locator('.watchlist .tool-row').first().evaluate(el=>
+      [...el.children].map(c=>c.offsetTop+c.offsetHeight/2));
+    assert(Math.max(...header)-Math.min(...header)<6);
     await shot('favorites');
     assert.deepEqual(requests,['meta.json','summary.json']);
+    await click('.watch-events');
+    await page.waitForURL('**/#analytics/events');
+    await page.waitForSelector('.event-row');
     for (const section of ['analytics/results','analytics/events','analytics/signals','profitability','market/orderbook','market/trades','market/leaderboards','companies/items','companies/countries']) {
       await go(section);
       await shot(section.split('/').pop());
@@ -70,6 +79,26 @@ async function review(browser,width,height) {
       return view.getFilteredSortedItems().map(x=>x.forecast_24h.score);
     });
     assert.deepEqual(sorted,[-2.50,2.38,-2.15,2.13,null]);
+    const changes = await page.evaluate(async()=>{
+      const {AnalyticsView}=await import('/js/views/analyticsView.js');
+      const view=new AnalyticsView(null);
+      const faded = {tier:0, prev_tier:1, tier_age_sec:600};
+      return [0,1,-1,null].map(tier=>view.changed({forecast_6h:faded,forecast_24h:{...faded,tier}}));
+    });
+    assert.deepEqual(changes,[false,true,true,false]);
+    const presets = await page.evaluate(async()=>{
+      const {HistoryChartWidget}=await import('/js/components/historyChart.js');
+      return ['top','extreme50'].map(presetSort=>{
+        const values = {missing:null,nan:NaN,zero:0,high:95,mid:50};
+        const hiddenItems = new Set();
+        HistoryChartWidget.prototype.applyDefaultVisiblePreset.call({
+          defaultVisibleCount:3, getAvailableItemCodes:()=>Object.keys(values),
+          getActiveMetricDef:()=>({presetSort}), getLatestValueForCode:c=>values[c], hiddenItems
+        });
+        return [...hiddenItems].sort();
+      });
+    });
+    assert.deepEqual(presets,[['missing','nan'],['missing','nan']]);
     assert.equal((await page.locator('.nav-tab').evaluateAll(ns=>new Set(ns.map(n=>n.offsetTop)).size)),1);
     for(const n of [0,1,23]) {
       await page.evaluate(({keys,n})=>localStorage.setItem('wealthrate_prefs_v1',JSON.stringify({favorites:keys.slice(0,n)})),{keys,n});
@@ -157,9 +186,23 @@ async function review(browser,width,height) {
     await click('[aria-label="Switch to pcs"]');
     assert.equal(await page.locator('#trades-history-mount [data-item-code]').count(),23);
     const chip = visible('#trades-history-mount [data-item-code]:not(.is-hidden)');
-    await chip.hover();
-    const highlighted = await page.evaluate(()=> Chart.getChart(document.querySelector('#trades-history-mount canvas')).data.datasets.some(d=>d.borderWidth>3));
-    assert(highlighted);
+    await chip.scrollIntoViewIfNeeded();
+    await page.mouse.move(1,1);
+    const styles = init=>page.evaluate(init=>{
+      const ds = Chart.getChart(document.querySelector('#trades-history-mount canvas')).data.datasets;
+      if (init) ds.forEach(d=>d.borderWidth=2.25);
+      return ds.map(d=>[d.borderWidth,d.borderColor,Chart.helpers.color(d.borderColor).rgb.a]);
+    },init);
+    const original = await styles(true);
+    for (const mode of ['hover','focus']) {
+      await chip[mode]();
+      const highlighted = await styles();
+      assert.equal(highlighted.filter(([width])=>width>3).length,1);
+      assert(highlighted.some((line,i)=>line[2]<original[i][2]));
+      if (mode==='hover') await page.mouse.move(1,1);
+      else await chip.blur();
+      assert.deepEqual(await styles(),original);
+    }
     await click('[aria-label="Solo"]');
     await click('[data-item-code]');
     await click('[aria-label="Restore"]');
@@ -173,6 +216,15 @@ async function review(browser,width,height) {
     await page.keyboard.press('Tab');
     assert(await page.evaluate(()=>!!document.activeElement.closest('#modal-guide')));
     await page.keyboard.press('Escape');
+    assert(await page.evaluate(()=>document.activeElement.id==='btn-open-guide'));
+    await click('#btn-open-guide');
+    for (const key of ['Tab','Shift+Tab']) {
+      await page.locator('#btn-live-refresh').focus();
+      await page.keyboard.press(key);
+      assert(await page.evaluate(()=>!!document.activeElement.closest('#modal-guide')));
+    }
+    await page.locator('#modal-guide').click({position:{x:2,y:2}});
+    assert(await page.evaluate(()=>document.activeElement.id==='btn-open-guide'));
     offline=true;
     await page.goto('http://localhost/?failure#market/trades');
     await visible('#route-status button').waitFor();

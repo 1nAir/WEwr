@@ -113,16 +113,17 @@ export class HistoryChartWidget {
     const sortMode =
       mDef && mDef.presetSort ? mDef.presetSort : this.defaultVisibleSort;
 
-    if (sortMode === 'extreme50') {
+    if (sortMode === 'extreme50' || sortMode === 'top') {
+      const ranks = new Map(codes.map(code => {
+        const value = this.getLatestValueForCode(code);
+        if (!Number.isFinite(value)) return [code, null];
+        return [code, sortMode === 'extreme50' ? Math.abs(value - 50) : value];
+      }));
       codes = [...codes].sort((a, b) => {
-        const da = Math.abs(this.getLatestValueForCode(a) - 50);
-        const db = Math.abs(this.getLatestValueForCode(b) - 50);
-        return db - da;
+        const x = ranks.get(a), y = ranks.get(b);
+        if (x == null || y == null) return Number(x == null) - Number(y == null);
+        return y - x;
       });
-    } else if (sortMode === 'top') {
-      codes = [...codes].sort(
-        (a, b) => this.getLatestValueForCode(b) - this.getLatestValueForCode(a)
-      );
     }
     this.hiddenItems.clear();
     codes.slice(this.defaultVisibleCount).forEach((c) => this.hiddenItems.add(c));

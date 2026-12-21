@@ -10,30 +10,30 @@ from src.research_archive import dump, read, epoch
 
 def split_scan(fetched, old, updated, t):
     """Do not advance past an execution that arrived during the scan."""
+    # Keep data-only jobs independent of the API client's dependencies.
+    from src.transaction_collector import trade_time
+
     future = set()
     rows = {}
     for r in fetched:
-        if epoch(r["createdAt"]) > t.timestamp():
+        if trade_time(r["createdAt"]) > t:
             future.add(r["itemCode"])
         else:
             rows[r["_id"]] = r
     for code in future:
         boundary = old[code]
-        last = epoch(boundary["createdAt"])
+        last = trade_time(boundary["createdAt"])
         ids = set(boundary["ids"])
         for r in rows.values():
             if r["itemCode"] != code:
                 continue
-            stamp = epoch(r["createdAt"])
+            stamp = trade_time(r["createdAt"])
             if stamp > last:
                 ids = set()
                 last = stamp
             if stamp == last:
                 ids.add(r["_id"])
-        updated[code] = dict(
-            createdAt=datetime.fromtimestamp(last, t.tzinfo).isoformat(),
-            ids=sorted(ids),
-        )
+        updated[code] = dict(createdAt=last.isoformat(), ids=sorted(ids))
     return list(rows.values())
 
 
@@ -285,6 +285,26 @@ def company_delta(labels, series, item):
     )
 
 
+def forecast_wall(item):
+    """Show resistance to the 24h move. Without direction, prefer the slower side."""
+    tier = (item.get("forecast_24h") or {}).get("tier") or 0
+    bid_hours = item.get("clear_buy_hrs")
+    ask_hours = item.get("clear_sell_hrs")
+    bid = tier < 0 or (
+        tier == 0
+        and bid_hours is not None
+        and (ask_hours is None or bid_hours > ask_hours)
+    )
+    hours = bid_hours if bid else ask_hours
+    if hours is None:
+        return None
+    return dict(
+        side="bid" if bid else "ask",
+        btc=item.get("buy_w2_btc" if bid else "sell_w2_btc"),
+        clear_hrs=hours,
+    )
+
+
 def overview(meta, analytics, prof, books, trades, companies):
     data = dict(
         generated_at=meta["generated_at"], timestamps=meta["timestamps"], items={}
@@ -303,7 +323,7 @@ def overview(meta, analytics, prof, books, trades, companies):
             return rows[0]["q"] if rows else None
 
         def fc(h):
-            f = a.get("forecast_" + h, {})
+            f = a.get("forecast_" + h) or {}
             return {
                 k: f.get(k)
                 for k in (
@@ -319,15 +339,6 @@ def overview(meta, analytics, prof, books, trades, companies):
                 )
             }
 
-        walls = [
-            dict(
-                side=side,
-                btc=a.get(s + "_w2_btc"),
-                clear_hrs=a.get("clear_" + s + "_hrs"),
-            )
-            for side, s in (("bid", "buy"), ("ask", "sell"))
-            if a.get("clear_" + s + "_hrs") is not None
-        ]
         data["items"][code] = dict(
             bid=bid,
             ask=ask,
@@ -339,7 +350,7 @@ def overview(meta, analytics, prof, books, trades, companies):
             bid_top1_qty=qty("buy"),
             ask_top1_qty=qty("sell"),
             bp_h1=a.get("bp_h1"),
-            wall=min(walls, key=lambda w: w["clear_hrs"]) if walls else None,
+            wall=forecast_wall(a),
             vwap_24h=vwap,
             bid_vs_vwap_pct=diff(bid, vwap),
             ask_vs_vwap_pct=diff(ask, vwap),

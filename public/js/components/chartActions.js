@@ -33,6 +33,28 @@ export function chartActions(widget) {
       }
       solo.setAttribute('aria-label',solo.textContent);
     });
+    const originals = new WeakMap();
+    let hovered = null, focused = null;
+    function emphasize() {
+      const chart = widget.chartInstance;
+      if (!chart) return;
+      const code = hovered ?? focused;
+      const active = code != null && !widget.hiddenItems.has(code);
+      for (const ds of chart.data.datasets) {
+        const original = originals.get(ds) || {borderWidth:ds.borderWidth, borderColor:ds.borderColor};
+        if (!active) {
+          Object.assign(ds,original);
+          originals.delete(ds);
+          continue;
+        }
+        originals.set(ds,original);
+        const selected = ds.itemCode === code;
+        ds.borderWidth = selected ? Math.max(3.6,original.borderWidth) : original.borderWidth;
+        ds.borderColor = selected ? original.borderColor
+          : window.Chart.helpers.color(original.borderColor).clearer(0.75).rgbString();
+      }
+      chart.update('none');
+    }
     mount.querySelectorAll('[data-item-code]').forEach(el=>{
       const code = el.dataset.itemCode;
       el.addEventListener('click',e=>{
@@ -43,16 +65,10 @@ export function chartActions(widget) {
         solo.textContent = 'Restore';
         solo.setAttribute('aria-label','Restore');
       },true);
-      function emphasize(on) {
-        const chart = widget.chartInstance;
-        if (!chart) return;
-        for (const ds of chart.data.datasets) {
-          ds.borderWidth = !on ? 1.8 : ds.itemCode===code ? 3.6 : 0.8;
-        }
-        chart.update('none');
-      }
-      ['focus','mouseenter'].forEach(event=>el.addEventListener(event,()=>emphasize(true)));
-      ['blur','mouseleave'].forEach(event=>el.addEventListener(event,()=>emphasize(false)));
+      el.addEventListener('focus',()=>{ focused=code; emphasize(); });
+      el.addEventListener('blur',()=>{ focused=null; emphasize(); });
+      el.addEventListener('mouseenter',()=>{ hovered=code; emphasize(); });
+      el.addEventListener('mouseleave',()=>{ hovered=null; emphasize(); });
     });
     const units = {hourly_pp:'hourly_units',total_pp:'total_units'};
     if (units[widget.activeMetric]) action('Switch to pcs','Switch to pcs',()=>{

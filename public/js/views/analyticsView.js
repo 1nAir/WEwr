@@ -88,7 +88,8 @@ export class AnalyticsView {
 
   changed(it) {
     return [it.forecast_6h,it.forecast_24h].some(f =>
-      f?.prev_tier != null && f.tier_age_sec != null && !f.tier_age_lower_bound && f.tier_age_sec <= 3600);
+      Boolean(f?.tier) && f.prev_tier != null && f.tier_age_sec != null &&
+      !f.tier_age_lower_bound && f.tier_age_sec <= 3600);
   }
 
   getTierMeta(tier) {
@@ -388,12 +389,13 @@ export class AnalyticsView {
           ? `<span class="desktop-only"> <span class="text-dim">·</span> <span class="${takerVal >= 60 ? 'text-buy' : takerVal <= 40 ? 'text-sell' : 'text-muted'}" style="font-size:0.75rem">${Math.round(takerVal)}% Buy</span></span>`
           : '';
 
-      // Wall line: show near-book wall in ₿ + clear time on the side opposing the 24h direction
-      const isBearish24 = Number(f24.tier || 0) < 0;
-      const wallLabel = isBearish24 ? 'Bid' : 'Ask';
-      const wallSideCls = isBearish24 ? 'text-buy' : 'text-sell';
-      const wallBtc = isBearish24 ? Number(it.buy_w2_btc || 0) : Number(it.sell_w2_btc || 0);
-      const wallHrs = isBearish24 ? it.clear_buy_hrs : it.clear_sell_hrs;
+      // Match forecast_wall in My Market, including the Ask tie-break at Neutral.
+      const bidWall = f24.tier < 0 || (!f24.tier &&
+        (it.clear_buy_hrs ?? -1) > (it.clear_sell_hrs ?? -1));
+      const wallLabel = bidWall ? 'Bid' : 'Ask';
+      const wallSideCls = bidWall ? 'text-buy' : 'text-sell';
+      const wallBtc = bidWall ? it.buy_w2_btc : it.sell_w2_btc;
+      const wallHrs = bidWall ? it.clear_buy_hrs : it.clear_sell_hrs;
       const wallTip = `1h Vol: ${formatBtcShort(it.vol_1h_btc || 0)} ₿ (${spikeX.toFixed(1)}× avg)${takerVal !== null && takerVal !== undefined ? ` • Taker Buy: ${Math.round(takerVal)}%` : ''} • Walls (H=2%): Bid ${formatBtcShort(it.buy_w2_btc)} ₿ (${this.formatClearHrs(it.clear_buy_hrs)}) / Ask ${formatBtcShort(it.sell_w2_btc)} ₿ (${this.formatClearHrs(it.clear_sell_hrs)})`;
 
       const hotTag = it.is_hot_anomaly
@@ -442,7 +444,7 @@ export class AnalyticsView {
               ${escapeHtml(vol1hStr)} <span class="text-dim">·</span> <span class="${spikeCls}" style="font-size:0.75rem">${spikeX.toFixed(1)}×</span>${takerHtml}
             </span>
             <span class="metric-sub mono">
-              <span class="${wallSideCls}">${wallLabel}</span> ${escapeHtml(formatBtcShort(wallBtc))} ₿ · ${escapeHtml(this.formatClearHrs(wallHrs))}
+              ${wallHrs == null ? 'Wall —' : `<span class="${wallSideCls}">${wallLabel}</span> ${escapeHtml(formatBtcShort(wallBtc))} ₿ · ${escapeHtml(this.formatClearHrs(wallHrs))}`}
             </span>
           </td>
         </tr>

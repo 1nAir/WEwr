@@ -34,6 +34,12 @@
 .watch-card { background: var(--bg-surface-alt); padding: 12px; border-radius: 10px; }
 .watch-card .drawer-cross-links { margin: 10px 0 0; }
 .watchlist [data-show=""] { width: 100%; margin-top: 10px; }
+.watch-events { margin-left:auto; padding:10px 5px; color:var(--color-pp); text-decoration:none; }
+.watch-events:hover { text-decoration:underline; }
+@media (max-width:390px) {
+  .watchlist h2 { font-size:1rem; }
+  .watchlist [data-edit] { padding-inline:8px; }
+}
 .results-grid { grid-template-columns: 1.4fr 1fr 1fr 1fr; }
 .results-grid span:not(:first-child) { text-align: right; }
 .results-grid::before,.watch-grid strong::before { content: "›"; color: var(--text-muted); margin-right: 6px; }

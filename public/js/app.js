@@ -11,7 +11,7 @@ import { AnalyticsView } from './views/analyticsView.js';
 import { CompaniesView } from './views/companiesView.js';
 
 /**
- * Main Application Controller & Hash Router for Wealthrate v2.0.
+ * Main Application Controller & Hash Router for Wealthrate v2.1.
  */
 class WealthrateApp {
   constructor() {
@@ -225,30 +225,27 @@ class WealthrateApp {
       });
     }
 
-    if (closeGuideBtn && modal) {
-      closeGuideBtn.addEventListener('click', () => {
+    if (modal && closeGuideBtn && guideBtn) {
+      const closeGuide = () => {
         modal.hidden = true;
-        guideBtn.focus();
-      });
-    }
-
-    if (modal) {
+        guideBtn.focus({preventScroll:true});
+      };
+      closeGuideBtn.addEventListener('click', closeGuide);
       modal.addEventListener('click', (e) => {
-        if (e.target === modal) modal.hidden = true;
+        if (e.target === modal) closeGuide();
       });
       document.addEventListener('keydown', (e) => {
-        if (e.key === 'Tab' && !modal.hidden) {
-          const nodes = [...modal.querySelectorAll('button, a[href], input, select')];
+        if (modal.hidden) return;
+        if (e.key === 'Tab') {
+          const nodes = [...modal.querySelectorAll('button, a[href], input, select, textarea, [tabindex]')]
+            .filter(el => !el.disabled && el.tabIndex >= 0 && el.getClientRects().length);
           const edge = e.shiftKey ? nodes[0] : nodes.at(-1);
-          if (document.activeElement === edge) {
+          if (!nodes.includes(document.activeElement) || document.activeElement === edge) {
             e.preventDefault();
-            (e.shiftKey ? nodes.at(-1) : nodes[0]).focus();
+            (e.shiftKey ? nodes.at(-1) : nodes[0])?.focus();
           }
         }
-        if (e.key === 'Escape' && !modal.hidden) {
-          modal.hidden = true;
-          guideBtn.focus();
-        }
+        if (e.key === 'Escape') closeGuide();
       });
     }
   }

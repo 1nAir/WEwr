@@ -1,6 +1,7 @@
 """Validate on a staging copy and publish only files owned by this run."""
 
 import argparse
+from bisect import bisect_right
 import calendar
 import gzip
 import hashlib
@@ -17,6 +18,7 @@ from datetime import date, datetime, timezone, timedelta
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from src.research_archive import read, dump, observe_published
+from src.storage import Storage
 
 SCHEMAS = {
     "latest_orderbook.json": ("data",),
@@ -47,6 +49,32 @@ MARKET = (
         "trade_rolling_48h.json.gz",
     }
 ) - COMPANY
+
+
+def retained_company_labels(before, data):
+    """Replay the two company cleanups using only the original global series and new tail."""
+    # The last saved value can only be confirmed as a dip once a new neighbor
+    # arrives. Never trust rewritten historical values to justify a deletion.
+    previous = before["labels"]
+    metrics = {
+        key: list(before["global"][key])
+        for key in ("companies", "pp_hr")
+        if isinstance(before.get("global", {}).get(key), list)
+        and len(before["global"][key]) == len(previous)
+    }
+    history = {"labels": list(previous), "global": metrics}
+    Storage.clean_companies_history(history)
+    tail = bisect_right(data["labels"], previous[-1])
+    new_labels = data["labels"][tail:]
+    if new_labels:
+        history["labels"].extend(new_labels)
+        for key, series in metrics.items():
+            values = data.get("global", {}).get(key)
+            series.extend(
+                values[tail:] if isinstance(values, list) else [None] * len(new_labels)
+            )
+        Storage.clean_companies_history(history)
+    return history["labels"]
 
 
 def validate(name, data, before=None):
@@ -88,10 +116,13 @@ def validate(name, data, before=None):
         prev = before["labels"]
         raw = 180 if name.endswith(".gz") else 35
         start = labels[-1] - raw * 86400
+        missing = {t for t in prev if t > start}.difference(labels)
+        if missing and name == "history_companies.json":
+            missing.intersection_update(retained_company_labels(before, data))
         if (
             labels[-1] < prev[-1]
             or labels[0] > max(prev[0], labels[-1] - 180 * 86400) + 21600
-            or not {t for t in prev if t > start}.issubset(labels)
+            or missing
             or not before["items"].keys() <= data["items"].keys()
         ):
             raise ValueError(f"{name}: lost history")
@@ -117,11 +148,11 @@ def restore(source, dest, job):
         manifest = source / "research_daily/manifest.json"
         if manifest.exists():
             index = read(manifest)
+            yesterday = datetime.now(timezone.utc).date() - timedelta(days=1)
             paths = ["manifest.json"] + [
                 k
                 for k, v in index["files"].items()
-                if v["location"] == "hot"
-                and v["day"] >= (date.today() - timedelta(days=1)).isoformat()
+                if v["location"] == "hot" and v["day"] >= yesterday.isoformat()
             ]
             for key in paths:
                 target = dest / "research_daily" / key
@@ -190,7 +221,9 @@ def stage(src, dest, job):
         f.unlink()
 
 
-def rotate(root, today, days, upload):
+def rotate(root, today, days, upload, *, traces_hot_days=180):
+    if traces_hot_days < 1:
+        raise ValueError("TRACES_HOT_DAYS must be positive")
     path = root / "manifest.json"
     if not path.exists():
         return
@@ -202,7 +235,7 @@ def rotate(root, today, days, upload):
         month = d["day"][:7]
         y, m = map(int, month.split("-"))
         is_trace = d["kind"] == "traces"
-        window = 180 if is_trace else max(30, days)
+        window = traces_hot_days if is_trace else max(30, days)
         if date(y, m, calendar.monthrange(y, m)[1]) < today - timedelta(days=window):
             months.setdefault(("traces-" if is_trace else "") + month, []).append(k)
     for month, paths in months.items():
@@ -296,7 +329,9 @@ def publish(job):
         if max(lengths, default=0) >= 100_000_000:
             raise ValueError("Data file exceeds 100 MB")
         if sum(lengths) > 350_000_000:
-            print("::warning::Data tree exceeds 350 MB. Retain 30/180 days as agreed.")
+            print(
+                "::warning::Data tree exceeds 350 MB. Check configured research retention."
+            )
         git("commit", "-m", "chore: update " + job + " data")
         git("fetch", "--depth=1", "origin", "data")
         remote = git("rev-parse", "FETCH_HEAD")
@@ -347,4 +382,5 @@ if __name__ == "__main__":
             datetime.now(timezone.utc).date(),
             int(os.getenv("HOT_DAYS") or 30),
             upload_asset,
+            traces_hot_days=int(os.getenv("TRACES_HOT_DAYS") or 180),
         )
