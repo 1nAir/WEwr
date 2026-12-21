@@ -3,7 +3,7 @@ import { escapeHtml } from '../utils/format.js';
 import { duration, delta, pct, tier } from './favoritesView.js';
 
 const date = ts => new Date(ts*1000).toLocaleDateString('en-GB',{day:'numeric', month:'short',year:'numeric'});
-const clock = ts => new Date(ts*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
+const clock = ts => new Date(ts*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 const small = n => n < 30 ? '<span class="sample">Small sample</span>' : '';
 const name = code => escapeHtml(store.getItemMeta(code).name);
 const option = (key,label) => `<option value="${escapeHtml(key)}">${label}</option>`;

@@ -410,7 +410,6 @@ class OrderBookAnalyzer:
             pp_rate = config.ALL_ITEMS_PP.get(code, 0)
 
             s_units = agg["s_total_units"]
-            s_pp = s_units * pp_rate
             s_ladder = [
                 {
                     "p": round(p, 3),
@@ -420,7 +419,6 @@ class OrderBookAnalyzer:
                 }
                 for p, q in sorted(agg["s_ladder_map"].items(), key=lambda kv: kv[0])
             ]
-            s_value_btc = round(sum(r["m"] for r in s_ladder), 2)
 
             top_sellers = []
             for (ot, oid), qty in agg["s_top"]:
@@ -452,7 +450,6 @@ class OrderBookAnalyzer:
                 )
 
             b_units = int(agg["b_total_units"])
-            b_pp = b_units * pp_rate
             b_money = agg["b_total_money"]
             b_ladder = [
                 {

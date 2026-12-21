@@ -16,7 +16,7 @@ from datetime import date, datetime, timezone, timedelta
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from src.research_archive import read, dump
+from src.research_archive import read, dump, observe_published
 
 SCHEMAS = {
     "latest_orderbook.json": ("data",),
@@ -127,6 +127,15 @@ def restore(source, dest, job):
                 target = dest / "research_daily" / key
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(manifest.parent / key, target)
+            if os.getenv("GITHUB_ACTIONS") == "true":
+                meta = read(source.parent / "public/data/meta.json", {})
+                stamps = meta.get("timestamps", {})
+                observe_published(
+                    dest,
+                    stamps.get("analytics"),
+                    stamps.get("companies"),
+                    int(datetime.now(timezone.utc).timestamp()),
+                )
 
 
 def stage(src, dest, job):
@@ -171,6 +180,9 @@ def stage(src, dest, job):
                 ):
                     raise ValueError("Invalid research file")
                 paths.append(f.relative_to(src))
+    for rel in paths:
+        if (src / rel).stat().st_size >= 100_000_000:
+            raise ValueError(f"Oversized file {rel}")
     for rel in paths:
         (dest / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src / rel, dest / rel)
@@ -271,6 +283,20 @@ def publish(job):
         git("add", "--sparse", "-A", "--", "data_store", "public/data")
         if not git("diff", "--cached", "--name-only"):
             return
+        files = git(
+            "ls-files", "--stage", "--", "data_store", "public/data"
+        ).splitlines()
+        # A sparse checkout omits older research files. Count the full index.
+        sizes = subprocess.check_output(
+            ["git", "-C", "data_branch", "cat-file", "--batch-check=%(objectsize)"],
+            input="".join(line.split()[1] + "\n" for line in files),
+            text=True,
+        )
+        lengths = list(map(int, sizes.splitlines()))
+        if max(lengths, default=0) >= 100_000_000:
+            raise ValueError("Data file exceeds 100 MB")
+        if sum(lengths) > 350_000_000:
+            print("::warning::Data tree exceeds 350 MB. Retain 30/180 days as agreed.")
         git("commit", "-m", "chore: update " + job + " data")
         git("fetch", "--depth=1", "origin", "data")
         remote = git("rev-parse", "FETCH_HEAD")

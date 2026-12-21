@@ -87,6 +87,7 @@ class Storage:
         {
             "min_pp",
             "max_pp",
+            "spread_pct",
             "bid",
             "ask",
             "hourly_vwap",
@@ -2365,7 +2366,7 @@ class Storage:
                 "profitability": prof_ts,
                 "orderbook": ob_ts,
                 "trades": trades_ts,
-                "leaderboards": leaderboards.get("timestamp", now_ts),
+                "leaderboards": leaderboards.get("timestamp"),
                 "companies": comp_ts,
                 "analytics": analytics_ts,
             },
@@ -2696,5 +2697,5 @@ class Storage:
 
         if research.current:
             research.current.finish()
-        logger.info(f"Exported 11 static frontend JSON slices to {config.PUBLIC_DATA_DIR}")
+        logger.info("Exported frontend JSON slices to %s", config.PUBLIC_DATA_DIR)
 

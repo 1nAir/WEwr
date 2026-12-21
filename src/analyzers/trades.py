@@ -231,12 +231,7 @@ class MarketTradesAnalyzer:
         dirty_days: set[str] = set()
 
         for tx in new_trades:
-            created_str = tx.get("createdAt", "")
-            day_key = (
-                created_str[:10]
-                if len(created_str) >= 10
-                else now.strftime("%Y-%m-%d")
-            )
+            day_key = trade_time(tx["createdAt"]).date().isoformat()
             dirty_days.add(day_key)
             day_entry = days_dict.setdefault(day_key, {})
 

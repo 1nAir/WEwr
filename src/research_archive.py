@@ -89,6 +89,9 @@ def execute(
     )
 
 
+compute_execution_vwap = execute
+
+
 def quantile(nums, pct):
     if not nums:
         return None
@@ -402,6 +405,56 @@ def append_day(root, records, version, spec):
         ),
     )
     index["versions"].setdefault(version, spec)
+    fields = index["field_dictionary"]
+    for key, formula in {
+        "traces.publish_observed_ts": "First subsequent checkout observing that export (upper bound, not CDN time)",
+        "traces.companies_available_ts": "First observed checkout of this company snapshot",
+        "trades.items.*.minutes": "[event minute UTC, tick, inferred taker, count, pcs, BTC, min/max pcs, first/last event_ts, org buy/sell BTC], grouped at detection",
+        "trades.items.*.offer_age_shares": "Pairs of pcs and money shares, edges at 60,300,900,3600,21600,86400 seconds",
+        "l2.items.*.b": "Descending bid levels [milli-BTC tick, pcs, order count, owners]",
+        "l2.items.*.s": "Ascending ask levels [milli-BTC tick, pcs, order count, owners]",
+    }.items():
+        fields.setdefault(
+            key,
+            dict(
+                storage_path=key,
+                source_or_formula=formula,
+                effective_ts=next(iter(records.values()))["ts"],
+                null_meaning="unobserved",
+            ),
+        )
+    for unavailable in (
+        "true_aggressor",
+        "unfilled_queue_position",
+        "order_cancel_time",
+    ):
+        fields.setdefault(
+            unavailable,
+            dict(
+                source_or_formula="Unavailable from snapshots",
+                storage_path=None,
+                effective_ts=None,
+                status="unavailable_in_source",
+                null_meaning="not supplied",
+            ),
+        )
+    for group, filename, names in (
+        ("signal_history", "signal_history.json.gz", METRICS),
+        ("forecast_log", "forecast_log.json.gz", ["is_hot_vol", "vol_1h_btc"]),
+    ):
+        for key in names:
+            path = f"{group}.items.*.{key}"
+            fields.setdefault(
+                path,
+                dict(
+                    storage_path=filename + ":items.*." + key,
+                    source_or_formula="signal_extras() from working levels"
+                    if group == "signal_history"
+                    else "observed 1h trades and Hot Vol rule",
+                    effective_ts=next(iter(records.values()))["ts"],
+                    null_meaning="no observation / legacy row",
+                ),
+            )
     for kind, record in records.items():
         ts = record["ts"]
         day = datetime.fromtimestamp(ts, timezone.utc).date().isoformat()
@@ -627,6 +680,35 @@ def ages(log, code, horizon):
     return out
 
 
+def observe_published(dest, analytics_ts, company_ts, observed):
+    """Only annotate the staged copy. A later checkout proves an upper bound."""
+    root = dest / "research_daily"
+    if not (root / "manifest.json").exists():
+        return
+    manifest = read(root / "manifest.json")
+    for key, d in manifest["files"].items():
+        if (
+            d["kind"] != "traces"
+            or d["max_ts"] != analytics_ts
+            or d["location"] != "hot"
+        ):
+            continue
+        path = root / key
+        if not path.exists():
+            continue
+        if hashlib.sha256(path.read_bytes()).hexdigest() != d["sha256"]:
+            raise ValueError("Invalid prior trace")
+        rows = read(path)
+        if rows[-1].get("publish_observed_ts") is None and observed >= analytics_ts:
+            rows[-1]["publish_observed_ts"] = observed
+            d.update(dump(path, rows))
+    if company_ts and company_ts <= observed:
+        previous = manifest.get("last_company", {})
+        if previous.get("ts") != company_ts:
+            manifest["last_company"] = dict(ts=company_ts, available=observed)
+    dump(root / "manifest.json", manifest)
+
+
 class Run:
     """Ephemeral handoff between pipeline stages. Disabled for standalone UI rebuilds."""
 
@@ -664,15 +746,21 @@ class Run:
                 :10
             ]
         )
+        last = read(
+            Path(config.DATA_STORE_DIR) / "research_daily/manifest.json", {}
+        ).get("last_company", {})
         trace.update(
             ts=ts,
             snap_ts=ts,
             sources_ts=sources,
             model_version_id=version,
             publish_observed_ts=None,
-            companies_available_ts=sources.get("companies"),
+            companies_available_ts=last.get("available")
+            if last.get("ts") == sources.get("companies")
+            else None,
             new_companies_snapshot=bool(
-                sources.get("companies") and sources["companies"] > start
+                sources.get("companies")
+                and last.get("available", sources["companies"]) > start
             ),
             battles={
                 k: a[-1] for k, a in sig["battles"].items() if isinstance(a, list) and a
@@ -685,9 +773,15 @@ class Run:
                 inc = [r for r in rows if start < epoch(r["createdAt"]) <= ts]
                 stats = aggregate(inc, start, ts, hist, labels, fallback)
                 stats.pop("minutes")
-                stats["minutes"] = aggregate(
+                detected_stats = aggregate(
                     detected[code], start, ts, hist, labels, fallback
-                )["minutes"]
+                )
+                stats["minutes"] = detected_stats["minutes"]
+                stats["detected_offer_age"] = {
+                    key: value
+                    for key, value in detected_stats.items()
+                    if key.startswith("offer_age_")
+                }
                 stats["late_tx_cnt"] = sum(
                     epoch(r["createdAt"]) <= start for r in detected[code]
                 )
@@ -712,6 +806,7 @@ class Run:
                 stats["is_hot_vol"] = live["is_hot_anomaly"]
                 tape["items"][code] = stats
             item = trace["items"][code]
+            item["companies_snap_ts"] = sources.get("companies")
             item["raw"] = {
                 k: hist[k][-1] for k in ("bp_h1", "bp_h5", "bp_h1_clean", "bp_h5_clean")
             }

@@ -51,7 +51,11 @@ export class AnalyticsView {
       if (data !== this.data) return;
       this.historyData = history;
       this.mountHistoryChart();
-      if (store.state.section === 'analytics' && store.state.analyticsSubtab === 'signals') this.jump();
+      if (store.state.section === 'analytics' && store.state.analyticsSubtab === 'signals') {
+        if (this.pendingJump) this.jump();
+        else if (this.scrollAfterLoad) this.historyChart?.mountEl.scrollIntoView({block:'start'});
+      }
+      this.scrollAfterLoad = false;
     } catch {
       const mount = this.mountEl.querySelector('#analytics-history-chart-mount');
       if (!mount || data !== this.data) return;
@@ -730,7 +734,8 @@ export class AnalyticsView {
     if (jumpBtn) {
       jumpBtn.addEventListener('click', () => {
         const target = this.mountEl.querySelector('#analytics-history-chart-mount');
-        if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        if (this.historyChart || target?.querySelector('button')) target.scrollIntoView({block:'start'});
+        else this.scrollAfterLoad = true;
       });
     }
   }

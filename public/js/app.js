@@ -247,7 +247,7 @@ class WealthrateApp {
         }
         if (e.key === 'Escape' && !modal.hidden) {
           modal.hidden = true;
-        guideBtn.focus();
+          guideBtn.focus();
         }
       });
     }
