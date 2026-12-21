@@ -8,7 +8,7 @@ import os
 import statistics
 from typing import Any
 
-from src import config, research_archive as research
+from src import config, forecast_results, market_exports as views, research_archive as research
 
 logger = logging.getLogger(__name__)
 
@@ -839,7 +839,7 @@ class Storage:
         prev_len = len(history["labels"]) - 1
 
         metrics_keys = (
-            "buy_pressure_pct",
+            "spread_pct", "buy_pressure_pct",
             "buy_money_btc",
             "sell_supply",
             "total_units",
@@ -852,13 +852,13 @@ class Storage:
         for item in config.ALL_MARKET_ITEMS:
             if item not in history["items"]:
                 history["items"][item] = {
-                    k: ([None] * prev_len if k == "buy_pressure_pct" else [0] * prev_len)
+                    k: ([None] * prev_len if k in ("buy_pressure_pct", "spread_pct") else [0] * prev_len)
                     for k in metrics_keys
                 }
 
             item_hist = history["items"][item]
             for k in metrics_keys:
-                pad_val = None if k == "buy_pressure_pct" else 0
+                pad_val = None if k in ("buy_pressure_pct", "spread_pct") else 0
                 if k not in item_hist:
                     item_hist[k] = [pad_val] * prev_len
                 while len(item_hist[k]) < prev_len:
@@ -912,6 +912,7 @@ class Storage:
             sell_supply = s_pp if pp_rate > 0 else s_units
 
             item_hist["buy_pressure_pct"].append(buy_pressure_pct)
+            item_hist["spread_pct"].append(views.spread(best_bid, best_ask))
             item_hist["buy_money_btc"].append(round(b_btc, 2))
             item_hist["sell_supply"].append(sell_supply)
             item_hist["total_units"].append(s_units)
@@ -930,6 +931,7 @@ class Storage:
     # 2B. FORECASTING SIGNAL RESEARCH LOG (data_store/signal_history.json.gz)
     # =========================================================================
 
+    build_time_window_sparkline = staticmethod(views.spark)
     compute_execution_vwap = staticmethod(research.execute)
     SIGNAL_HISTORY_METRICS = (
         *research.METRICS,
@@ -1490,6 +1492,7 @@ class Storage:
             ih["score_24h"].append(f24.get("score"))
             ih["tier_24h"].append(f24.get("tier") if f24.get("score") is not None else None)
 
+        forecast_results.roll_open(log_data, bisect.bisect_left(labels, snap_ts-config.HISTORY_RETENTION_DAYS*86400))
         Storage.trim_history_by_age(log_data, max_days=config.HISTORY_RETENTION_DAYS)
 
         return log_data, True
@@ -2257,7 +2260,8 @@ class Storage:
 
         # Seamlessly upgrade post-cutoff orderbook_history Buy Pressure from H=2% -> H=1%
         # using exact bp_h1 already recorded in signal_history.json.gz.
-        if Storage.backfill_orderbook_bp_h1(ob_hist, sig_hist):
+        spread_changed = views.fill_spread(ob_hist, sig_hist)
+        if Storage.backfill_orderbook_bp_h1(ob_hist, sig_hist) or spread_changed:
             Storage.save_orderbook_history(ob_hist)
 
         # Build causal 6h / 24h price forecasts & Market Analytics (strictly isolated from ob_hist)
@@ -2358,16 +2362,19 @@ class Storage:
         meta_payload = {
             "generated_at": now_ts,
             "timestamps": {
-                "profitability": prof_ts or now_ts,
-                "orderbook": ob_ts or now_ts,
-                "trades": trades_ts or now_ts,
+                "profitability": prof_ts,
+                "orderbook": ob_ts,
+                "trades": trades_ts,
                 "leaderboards": leaderboards.get("timestamp", now_ts),
-                "companies": comp_ts or now_ts,
-                "analytics": analytics_ts or now_ts,
+                "companies": comp_ts,
+                "analytics": analytics_ts,
             },
             "items": items_meta,
             "production_lines": config.PRODUCTION_LINES,
         }
+        results = forecast_results.build(forecast_log, analytics_history_payload, analytics_payload)
+        meta_payload["last_event_ts_by_item"] = results["last_event_ts_by_item"]
+        Storage._write_json(os.path.join(config.PUBLIC_DATA_DIR,"analytics_results.json"),results)
         Storage._write_json(config.FE_META_FILE, meta_payload, compact=True)
         Storage._write_json(config.FE_ANALYTICS_FILE, analytics_payload, compact=True)
         Storage._write_json(
@@ -2377,22 +2384,11 @@ class Storage:
         # 2. Build profitability.json & profitability_history.json
         prof_items_out = {}
         prof_labels = prof_hist.get("labels", [])
-        spark_labels_prof = prof_labels[-config.SPARKLINE_POINTS :]
         analytics_items = analytics_payload.get("items") or {}
 
         for code in config.ITEM_PRETTY_NAMES:
             it_data = (prof_snap or {}).get(code, {})
             it_hist = prof_hist.get("items", {}).get(code, {})
-            min_series = (it_hist.get("min_pp") or [])[-config.SPARKLINE_POINTS :]
-            max_series = (it_hist.get("max_pp") or [])[-config.SPARKLINE_POINTS :]
-
-            # If history has fewer than 2 points, seed sparkline with current value
-            cur_min = it_data.get("min_pp", 0.0)
-            cur_max = it_data.get("max_pp", 0.0)
-            if len([x for x in min_series if x is not None]) < 2 and cur_min:
-                min_series = [cur_min, cur_min]
-                max_series = [cur_max, cur_max]
-
             an_it = analytics_items.get(code)
             forecast_24h_compact = None
             if isinstance(an_it, dict) and isinstance(an_it.get("forecast_24h"), dict):
@@ -2416,11 +2412,7 @@ class Storage:
 
             prof_entry = {
                 **it_data,
-                "sparkline_7d": {
-                    "labels": spark_labels_prof if len(spark_labels_prof) >= 2 else [now_ts - 86400, now_ts],
-                    "min_pp": min_series,
-                    "max_pp": max_series,
-                },
+                "sparkline_7d": views.spark(prof_labels,{k:it_hist.get(k,[]) for k in ("min_pp","max_pp")}),
             }
             if forecast_24h_compact is not None:
                 prof_entry["forecast_24h"] = forecast_24h_compact
@@ -2428,7 +2420,7 @@ class Storage:
 
         Storage._write_json(
             config.FE_PROFITABILITY_FILE,
-            {"timestamp": prof_ts or now_ts, "items": prof_items_out},
+            {"timestamp": prof_ts, "items": prof_items_out},
             compact=True,
         )
         Storage._write_json(
@@ -2440,7 +2432,6 @@ class Storage:
         # 3. Build orderbook.json & orderbook_history.json
         ob_items_out = {}
         ob_labels = ob_hist.get("labels", [])
-        spark_labels_ob = ob_labels[-config.SPARKLINE_POINTS :]
         hist_len = len(ob_labels)
 
         for code in config.ALL_MARKET_ITEMS:
@@ -2451,18 +2442,9 @@ class Storage:
                 ob_hist["items"][code] = {}
             it_hist = ob_hist["items"][code]
 
-            sell_pp_series = (it_hist.get("total_pp") or [])[-config.SPARKLINE_POINTS :]
-            buy_pp_series = (it_hist.get("buy_total_pp") or [])[-config.SPARKLINE_POINTS :]
-            sell_u_series = (it_hist.get("total_units") or [])[-config.SPARKLINE_POINTS :]
-            buy_u_series = (it_hist.get("buy_total_units") or [])[-config.SPARKLINE_POINTS :]
-
-            spark_ob = {
-                "labels": spark_labels_ob,
-                "sell_pp": sell_pp_series,
-                "buy_pp": buy_pp_series,
-                "sell_units": sell_u_series,
-                "buy_units": buy_u_series,
-            }
+            spark_ob = views.spark(ob_labels, {
+                "sell_pp": it_hist.get("total_pp", []), "buy_pp": it_hist.get("buy_total_pp", []),
+                "sell_units": it_hist.get("total_units", []), "buy_units": it_hist.get("buy_total_units", [])})
             norm_it = Storage._normalize_orderbook_item(code, raw_it, spark_ob)
             ob_items_out[code] = norm_it
 
@@ -2505,7 +2487,7 @@ class Storage:
 
         Storage._write_json(
             config.FE_ORDERBOOK_FILE,
-            {"timestamp": ob_ts or now_ts, "items": ob_items_out},
+            {"timestamp": ob_ts, "items": ob_items_out},
             compact=True,
         )
         Storage._write_json(
@@ -2516,7 +2498,6 @@ class Storage:
 
         # 4. Build trades.json & trades_history.json
         t_labels = trades_hist.get("labels", [])
-        spark_labels_tr = t_labels[-config.SPARKLINE_POINTS :]
         frontend_trades = {
             k: v for k, v in (trades_snap or {}).items()
             if k not in {"raw_trades", "trade_checkpoints", "trade_scan_started_at"}
@@ -2585,12 +2566,9 @@ class Storage:
         trades_sparklines = {}
         for code in config.ALL_MARKET_ITEMS:
             th_item = trades_hist.get("items", {}).get(code, {})
-            trades_sparklines[code] = {
-                "labels": spark_labels_tr,
-                "vwap": (th_item.get("hourly_vwap") or [])[-config.SPARKLINE_POINTS :],
-                "money": (th_item.get("hourly_money") or [])[-config.SPARKLINE_POINTS :],
-                "units": (th_item.get("hourly_units") or [])[-config.SPARKLINE_POINTS :],
-            }
+            trades_sparklines[code] = views.spark(t_labels, {
+                k: th_item.get("hourly_"+k,[]) for k in ("vwap","money","units")})
+        views.enrich_trades(frontend_trades, ob_snap)
         frontend_trades["sparklines_7d"] = trades_sparklines
 
         Storage._write_json(config.FE_TRADES_FILE, frontend_trades, compact=True)
@@ -2613,10 +2591,6 @@ class Storage:
         # 6. Build companies.json & companies_history.json
         comp_labels = comp_hist.get("labels", [])
         hist_len = len(comp_labels)
-        spark_labels_comp = comp_labels[-config.SPARKLINE_POINTS :]
-        if len(spark_labels_comp) < 2:
-            spark_labels_comp = [now_ts - 86400, now_ts]
-
         trades_24h_items = (
             (trades_snap or {}).get("periods", {}).get("24h", {}).get("items", {})
         )
@@ -2671,153 +2645,42 @@ class Storage:
             elif hist_len > 0 and comp_snap_valid:
                 ih["traded_pct"][-1] = market_vs_prod_pct
 
-            pp_series = [
-                x
-                for x in (ih.get("pp_hr") or [])[-config.SPARKLINE_POINTS :]
-                if x is not None
-            ]
-            comp_series = [
-                x
-                for x in (ih.get("companies") or [])[-config.SPARKLINE_POINTS :]
-                if x is not None
-            ]
-            wages_series = [
-                x
-                for x in (ih.get("wages_hr") or [])[-config.SPARKLINE_POINTS :]
-                if x is not None
-            ]
-            traded_pct_series = [
-                x
-                for x in (ih.get("traded_pct") or [])[-config.SPARKLINE_POINTS :]
-                if x is not None
-            ]
-
-            cur_pp = float(it_src.get("pp_hr", 0.0) or 0.0)
-            cur_comp = int(it_src.get("companies", 0) or 0)
-            cur_wages = float(it_src.get("wages_hr", 0.0) or 0.0)
-
-            if len(pp_series) < 2:
-                pp_series = [cur_pp, cur_pp]
-            if len(comp_series) < 2:
-                comp_series = [cur_comp, cur_comp]
-            if len(wages_series) < 2:
-                wages_series = [cur_wages, cur_wages]
-            if len(traded_pct_series) < 2:
-                traded_pct_series = [market_vs_prod_pct, market_vs_prod_pct]
-
-            first_pp = next((x for x in pp_series if x and x > 0), cur_pp)
-            first_comp = next((x for x in comp_series if x and x > 0), cur_comp)
-            delta_pp_pct = (
-                round(((cur_pp - first_pp) / first_pp) * 100, 1)
-                if first_pp > 0
-                else 0.0
-            )
-            delta_comp = cur_comp - int(first_comp)
-
+            change = views.company_delta(comp_labels, ih, it_src)
             comp_items_out[code] = {
-                **it_src,
-                "traded_units_24h": traded_units_24h,
-                "traded_pp_24h": traded_pp_24h,
-                "market_vs_prod_pct": market_vs_prod_pct,
-                "delta_pp_pct": delta_pp_pct,
-                "delta_companies": delta_comp,
-                "sparkline_7d": {
-                    "labels": spark_labels_comp,
-                    "pp_hr": pp_series,
-                    "companies": comp_series,
-                    "wages_hr": wages_series,
-                    "traded_pct": traded_pct_series,
-                },
+                **it_src, **change,
+                "traded_units_24h":traded_units_24h, "traded_pp_24h":traded_pp_24h,
+                "market_vs_prod_pct":market_vs_prod_pct,
+                "delta_pp_pct":change.get("delta_pp_72h_pct"),
+                "delta_companies":change.get("delta_companies_72h"),
+                "sparkline_7d":views.spark(comp_labels, {k:ih.get(k,[]) for k in
+                    ("pp_hr","companies","wages_hr","traded_pct")}),
             }
 
         comp_countries_out: dict[str, Any] = {}
         raw_comp_countries = (comp_snap or {}).get("by_countries") or {}
         for c_key, c_src in raw_comp_countries.items():
             ch = comp_hist.get("countries", {}).get(c_key, {})
-            c_pp_series = [
-                x
-                for x in (ch.get("pp_hr") or [])[-config.SPARKLINE_POINTS :]
-                if x is not None
-            ]
-            c_comp_series = [
-                x
-                for x in (ch.get("companies") or [])[-config.SPARKLINE_POINTS :]
-                if x is not None
-            ]
-            c_wages_series = [
-                x
-                for x in (ch.get("wages_hr") or [])[-config.SPARKLINE_POINTS :]
-                if x is not None
-            ]
-            c_tax_series = [
-                x
-                for x in (ch.get("tax_total_hr") or [])[-config.SPARKLINE_POINTS :]
-                if x is not None
-            ]
-
-            cur_c_pp = float(c_src.get("pp_hr", 0.0) or 0.0)
-            cur_c_comp = int(c_src.get("companies", 0) or 0)
-            cur_c_wages = float(c_src.get("wages_hr", 0.0) or 0.0)
-            cur_c_tax = float((c_src.get("income") or {}).get("total", 0.0) or 0.0)
-
-            if len(c_pp_series) < 2:
-                c_pp_series = [cur_c_pp, cur_c_pp]
-            if len(c_comp_series) < 2:
-                c_comp_series = [cur_c_comp, cur_c_comp]
-            if len(c_wages_series) < 2:
-                c_wages_series = [cur_c_wages, cur_c_wages]
-            if len(c_tax_series) < 2:
-                c_tax_series = [cur_c_tax, cur_c_tax]
-
-            first_c_pp = next((x for x in c_pp_series if x and x > 0), cur_c_pp)
-            first_c_comp = next((x for x in c_comp_series if x and x > 0), cur_c_comp)
-            delta_c_pp_pct = (
-                round(((cur_c_pp - first_c_pp) / first_c_pp) * 100, 1)
-                if first_c_pp > 0
-                else 0.0
-            )
-            delta_c_comp = cur_c_comp - int(first_c_comp)
-
+            change = views.company_delta(comp_labels, ch, c_src)
             comp_countries_out[c_key] = {
-                **c_src,
-                "delta_pp_pct": delta_c_pp_pct,
-                "delta_companies": delta_c_comp,
-                "sparkline_7d": {
-                    "labels": spark_labels_comp,
-                    "pp_hr": c_pp_series,
-                    "companies": c_comp_series,
-                    "wages_hr": c_wages_series,
-                    "tax_total_hr": c_tax_series,
-                },
+                **c_src, **change,
+                "delta_pp_pct":change.get("delta_pp_72h_pct"),
+                "delta_companies":change.get("delta_companies_72h"),
+                "sparkline_7d":views.spark(comp_labels, {k:ch.get(k,[]) for k in
+                    ("pp_hr","companies","wages_hr","tax_total_hr")}),
             }
-
+        summary = views.overview(meta_payload, analytics_payload, prof_snap, ob_snap,
+                                 frontend_trades, comp_items_out)
+        Storage._write_json(os.path.join(config.PUBLIC_DATA_DIR,"summary.json"),summary)
         comp_summary = dict((comp_snap or {}).get("summary") or {})
         glob_hist = comp_hist.get("global", {})
-        glob_pp_s = [
-            x
-            for x in (glob_hist.get("pp_hr") or [])[-config.SPARKLINE_POINTS :]
-            if x is not None and x > 0
-        ]
-        glob_comp_s = [
-            x
-            for x in (glob_hist.get("companies") or [])[-config.SPARKLINE_POINTS :]
-            if x is not None and x > 0
-        ]
-        cur_g_pp = float(comp_summary.get("total_pp_hr", 0.0) or 0.0)
-        cur_g_comp = int(comp_summary.get("total_companies", 0) or 0)
-        comp_summary["delta_pp_pct"] = (
-            round(((cur_g_pp - glob_pp_s[0]) / glob_pp_s[0]) * 100, 1)
-            if glob_pp_s and glob_pp_s[0] > 0
-            else 0.0
-        )
-        comp_summary["delta_companies"] = (
-            cur_g_comp - int(glob_comp_s[0]) if glob_comp_s else 0
-        )
-
+        change = views.company_delta(comp_labels, glob_hist, {
+            "pp_hr":comp_summary.get("total_pp_hr"), "companies":comp_summary.get("total_companies")})
+        comp_summary["delta_pp_pct"]=change.get("delta_pp_72h_pct")
+        comp_summary["delta_companies"]=change.get("delta_companies_72h")
         Storage._write_json(
             config.FE_COMPANIES_FILE,
             {
-                "timestamp": comp_ts or now_ts,
+                "timestamp": comp_ts,
                 "summary": comp_summary,
                 "by_items": comp_items_out,
                 "by_countries": comp_countries_out,

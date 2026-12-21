@@ -1,4 +1,6 @@
 import argparse
+from pathlib import Path
+from src import market_exports
 from functools import partial
 import http.server
 import logging
@@ -76,6 +78,7 @@ def run_trades(client: TRPCClient) -> None:
         max_lookback_hours=24,
     )
 
+    market_exports.update_windows(Path(config.DATA_STORE_DIR), latest_trades, analyzer.new_trades, daily_stats)
     Storage.save_latest_trades(latest_trades)
     Storage.save_daily_trader_stats(daily_stats)
     logger.info(f"Saved latest market trades and daily stats to {config.LATEST_TRADES_FILE}")

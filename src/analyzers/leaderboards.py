@@ -31,11 +31,13 @@ class MarketLeaderboardAnalyzer:
     ) -> dict[str, Any]:
         now = datetime.now(timezone.utc)
         now_ts = int(now.timestamp())
-        today_str = now.strftime("%Y-%m-%d")
+        ref_dt = now
 
         if raw_trades is None:
             t_snap, _ = Storage.load_latest_trades()
             raw_trades = (t_snap or {}).get("raw_trades", [])
+            if (t_snap or {}).get("trade_scan_started_at"):
+                ref_dt = datetime.fromisoformat(t_snap["trade_scan_started_at"])
 
         trade_buyer_orders = defaultdict(lambda: defaultdict(lambda: defaultdict(int)))
         trade_seller_orders = defaultdict(lambda: defaultdict(lambda: defaultdict(int)))
@@ -119,17 +121,11 @@ class MarketLeaderboardAnalyzer:
         archive = daily_stats.get("archive") or {}
         archive_days_count = int(archive.get("days_count", 0) or 0)
         available_days = sorted(days_data.keys(), reverse=True)
-        ref_dt = now
-        if available_days and available_days[0] < today_str:
-            try:
-                ref_dt = datetime.fromisoformat(f"{available_days[0]}T23:59:59+00:00")
-            except Exception:
-                ref_dt = now
-
+        today_str = ref_dt.date().isoformat()
         periods = {
             "24h": [ref_dt.strftime("%Y-%m-%d"), (ref_dt - timedelta(days=1)).strftime("%Y-%m-%d")],
-            "7d": [(ref_dt - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(7)],
-            "30d": [(ref_dt - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(30)],
+            "7d": [(ref_dt - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(1, 8)],
+            "30d": [(ref_dt - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(1, 31)],
             "all": available_days,
         }
 
@@ -188,7 +184,7 @@ class MarketLeaderboardAnalyzer:
                 }
             )
 
-            if period_key == "24h" and raw_trades:
+            if period_key == "24h":
                 for t in raw_trades:
                     bid = (
                         t.get("buyerCountryId")

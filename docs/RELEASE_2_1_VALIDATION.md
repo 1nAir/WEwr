@@ -30,3 +30,9 @@ Cold publication is disabled by default. Before enabling it, back up the data br
 On UI rollback, keep the collector and archives. To revert the collector, first revert the UI and preserve the archive tree outside the replaced data paths. Verify the last timestamps and daily totals before reactivation.
 
 The approved hot retention minimum is 30 days for depth and trades and 180 days for traces. Exceeding the original 350 MB working-tree estimate is accepted. The 180-day trace projection is about 334 MB on its own. Full sealed months are archived separately for traces. Until release automation is explicitly enabled, local archive segments continue accumulating. The market workflow selects the manifest and two UTC days via sparse checkout. The company job excludes research segments.
+
+### Export replay
+
+A cold start with the December 16 snapshot produced 1,040,337 bytes of rolling contributions (one day available), 31,188 bytes of daily totals and a 16,206 byte uncompressed summary. Previous-window changes are unavailable until coverage is complete. A six-execution boundary fixture at 13:33:12.500 UTC produced 24 vs 6 and +300%.
+
+The December 20 offline log yielded 405 combined 24h badge-change events. After fade counts (with / against / waiting) were 28 / 17 / 7 for 6h and 15 / 6 / 4 for 24h. Restarting at the model boundary would incorrectly give 16 / 6 / 5. Wood and limestone had open neutral episodes from before the switch. The first emission owns the move.
