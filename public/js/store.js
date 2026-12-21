@@ -15,6 +15,13 @@ const REMOTE_DATA_BASE =
 class DataStore {
   constructor() {
     this.cache = new Map();
+    this.prefs = { favorites: [], chartPrefs: {}, last_seen_events_ts: null };
+    try {
+      const saved = JSON.parse(localStorage.getItem('wealthrate_prefs_v1'));
+      if (Array.isArray(saved?.favorites)) this.prefs.favorites = [...new Set(saved.favorites)];
+      if (saved?.chartPrefs && typeof saved.chartPrefs === 'object') this.prefs.chartPrefs = saved.chartPrefs;
+      if (Number.isFinite(saved?.last_seen_events_ts)) this.prefs.last_seen_events_ts = saved.last_seen_events_ts;
+    } catch { /* Storage is optional in private browsing. */ }
     this.inflight = new Map();
     this.meta = null;
     this.state = {
@@ -48,40 +55,58 @@ class DataStore {
       return this.inflight.get(filename);
     }
 
-    const baseUrl = `${REMOTE_DATA_BASE}/${filename}`;
-    const cacheBust = forceRefresh
-      ? `?t=${Date.now()}`
-      : `?v=${Math.floor(Date.now() / 60000)}`;
-    const url = `${baseUrl}${cacheBust}`;
-
-    const promise = fetch(url, {
-      cache: forceRefresh ? 'no-store' : 'default',
-    })
-      .then(async (res) => {
-        if (!res.ok) {
-          const fallbackRes = await fetch(`data/${filename}${cacheBust}`);
-          if (fallbackRes.ok) return fallbackRes.json();
-        }
-        if (!res.ok) {
-          throw new Error(`Failed to fetch ${filename}: HTTP ${res.status}`);
-        }
-        return res.json();
-      })
-      .then((data) => {
-        this.cache.set(filename, data);
-        this.inflight.delete(filename);
-        if (filename === 'meta.json') {
-          this.meta = data;
-        }
-        return data;
-      })
-      .catch((err) => {
-        this.inflight.delete(filename);
-        throw err;
-      });
-
+    const promise = this.load(filename, forceRefresh);
     this.inflight.set(filename, promise);
-    return promise;
+    try {
+      const data = await promise;
+      if (this.inflight.get(filename) !== promise) throw new Error('Superseded request');
+      this.cache.set(filename, data);
+      if (filename === 'meta.json') {
+        this.meta = data;
+        if (this.prefs.last_seen_events_ts == null) this.markRead(data);
+      }
+      return data;
+    } finally {
+      if (this.inflight.get(filename) === promise) this.inflight.delete(filename);
+    }
+  }
+
+  async load(filename, force) {
+    const bases = IS_LOCAL ? ['data', REMOTE_DATA_BASE] : [REMOTE_DATA_BASE, 'data'];
+    for (const base of bases) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 12000);
+      try {
+        const version = force ? Date.now() : Math.floor(Date.now() / 60000);
+        const response = await fetch(`${base}/${filename}?v=${version}`, {
+          cache: force ? 'no-store' : 'default', signal: controller.signal,
+        });
+        if (!response.ok) continue;
+        const data = await response.json();
+        if (!data || typeof data !== 'object' || Array.isArray(data)) continue;
+        if (filename === 'meta.json' && (!data.items || !data.timestamps)) continue;
+        return data;
+      } catch { /* Try the other data source, including after timeout. */ }
+      finally { clearTimeout(timeout); }
+    }
+    throw new Error(`Unable to load ${filename}`);
+  }
+
+  save(patch) {
+    Object.assign(this.prefs, patch);
+    try { localStorage.setItem('wealthrate_prefs_v1', JSON.stringify(this.prefs)); } catch { /* Session only */ }
+    window.dispatchEvent(new Event('preferences'));
+  }
+
+  markRead(source) {
+    this.save({last_seen_events_ts: Math.max(this.prefs.last_seen_events_ts || 0,
+      ...Object.values(source.last_event_ts_by_item || {}))});
+  }
+
+  watchButton(code) {
+    const watching = this.prefs.favorites.includes(code);
+    return `<button class="drawer-quick-link watch" data-watch="${encodeURIComponent(code)}"
+      aria-pressed="${watching}" data-stop-prop="1">${watching ? '★ Watching' : '☆ Watch'}</button>`;
   }
 
   async ensureMeta(forceRefresh = false) {

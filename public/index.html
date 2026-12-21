@@ -16,6 +16,7 @@
   <link rel="stylesheet" href="css/base.css" />
   <link rel="stylesheet" href="css/layout.css" />
   <link rel="stylesheet" href="css/components.css" />
+  <link rel="stylesheet" href="css/release.css" />
 
   <!-- Chart.js -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js" defer></script>
@@ -65,6 +66,10 @@
             </svg>
             <span>Market</span>
           </button>
+          <button type="button" class="nav-tab" data-section="analytics">
+            <svg class="nav-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M3 17V9m5 8V3m5 14v-6m5 6V5"/></svg>
+            <span>Analytics</span>
+          </button>
           <button type="button" class="nav-tab" data-section="companies">
             <svg class="nav-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75">
               <path d="M3 17V9l4 2V9l4 2V6l6-2v13H3z" stroke-linecap="round" stroke-linejoin="round"/>
@@ -75,6 +80,7 @@
 
         <!-- Utility Actions (Live Refresh & Guide) -->
         <div class="header-actions">
+          <a class="icon-btn" id="my-market" href="#favorites" aria-label="My Market" title="My Market">★</a>
           <button type="button" class="icon-btn" id="btn-live-refresh" title="Refresh latest data slices without reloading page">
             <svg class="refresh-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8">
               <path d="M16.5 10a6.5 6.5 0 1 1-1.9-4.6M16.5 3.5v3.5H13" stroke-linecap="round" stroke-linejoin="round"/>
@@ -89,6 +95,7 @@
 
     <!-- Main Content Area -->
     <main class="terminal-main" id="app-root">
+      <div id="route-status" class="review-panel" role="status" hidden></div>
       <!-- SECTION 1: PROFITABILITY -->
       <section id="view-profitability" class="view-section active">
         <div id="profitability-mount">
@@ -114,11 +121,6 @@
               <span class="pill-indicator pp"></span>
               <span>Leaderboards</span>
             </button>
-            <button type="button" class="subnav-pill" data-subtab="analytics">
-              <span class="pill-indicator analytics"></span>
-              <span>Analytics</span>
-              <span class="pill-badge">6h / 24h</span>
-            </button>
           </div>
         </div>
 
@@ -132,6 +134,18 @@
         <div id="subview-leaderboards" class="market-subview" hidden>
           <div class="skeleton-loader">Loading Top-25 Leaderboards...</div>
         </div>
+      </section>
+      <section id="view-favorites" class="view-section" hidden></section>
+      <section id="view-analytics" class="view-section" hidden>
+        <nav class="market-subnav-bar" aria-label="Analytics">
+          <div class="market-subnav-pills">
+            <a class="subnav-pill" data-subtab="signals" href="#analytics/signals">Signals</a>
+            <a class="subnav-pill" data-subtab="results" href="#analytics/results">Results</a>
+            <a class="subnav-pill" data-subtab="events" href="#analytics/events">Events</a>
+          </div>
+        </nav>
+        <div id="subview-results" class="market-subview" hidden></div>
+        <div id="subview-events" class="market-subview" hidden></div>
         <div id="subview-analytics" class="market-subview" hidden>
           <div class="skeleton-loader">Loading Market Analytics &amp; Signals...</div>
         </div>

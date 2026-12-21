@@ -92,9 +92,7 @@ export class CompaniesView {
     }
     await store.ensureMeta(forceRefresh);
     this.data = await store.fetchSlice('companies.json', forceRefresh);
-    if (forceRefresh) {
-      this.historyData = null;
-    }
+    this.historyData = null;
     this.render();
   }
 
@@ -139,6 +137,9 @@ export class CompaniesView {
   }
 
   render() {
+    this.cancelObserver?.();
+    this.chartWidget?.destroy();
+    this.chartWidget = null;
     if (!this.mountEl || !this.data) return;
 
     const summary = this.data.summary || {};
@@ -294,20 +295,20 @@ export class CompaniesView {
       <table class="terminal-table">
         <thead>
           <tr>
-            <th class="sortable ${sf === 'market_vs_prod_pct' ? 'sorted' : ''}" data-sort-item="market_vs_prod_pct" style="width:30%;text-align:left" title="Sort by 24h Market Traded vs Output (%)">
+            <th tabindex="0" aria-sort="${sf === 'market_vs_prod_pct' ? (sd ? 'descending' : 'ascending') : 'none'}" class="sortable ${sf === 'market_vs_prod_pct' ? 'sorted' : ''}" data-sort-item="market_vs_prod_pct" style="width:30%;text-align:left" title="Sort by 24h Market Traded vs Output (%)">
               Traded % ${this.renderSortArrow(sf, 'market_vs_prod_pct', sd)}
             </th>
-            <th class="sortable ${sf === 'companies' ? 'sorted' : ''}" data-sort-item="companies" style="width:22%;text-align:right">
+            <th tabindex="0" aria-sort="${sf === 'companies' ? (sd ? 'descending' : 'ascending') : 'none'}" class="sortable ${sf === 'companies' ? 'sorted' : ''}" data-sort-item="companies" style="width:22%;text-align:right">
               Companies ${this.renderSortArrow(sf, 'companies', sd)}
             </th>
-            <th class="sortable ${sf === 'pp_hr' ? 'sorted' : ''}" data-sort-item="pp_hr" style="width:25%;text-align:right">
+            <th tabindex="0" aria-sort="${sf === 'pp_hr' ? (sd ? 'descending' : 'ascending') : 'none'}" class="sortable ${sf === 'pp_hr' ? 'sorted' : ''}" data-sort-item="pp_hr" style="width:25%;text-align:right">
               <span class="desktop-only">Output (PP/hr)</span>
               <span class="mobile-only">PP/hr</span>
               ${this.renderSortArrow(sf, 'pp_hr', sd)}
             </th>
-            <th class="sortable ${sf === 'wages_hr' ? 'sorted' : ''}" data-sort-item="wages_hr" style="width:23%;text-align:right">
+            <th tabindex="0" aria-sort="${sf === 'wages_hr' ? (sd ? 'descending' : 'ascending') : 'none'}" class="sortable ${sf === 'wages_hr' ? 'sorted' : ''}" data-sort-item="wages_hr" style="width:23%;text-align:right">
               <span class="desktop-only">Wages (₿/hr)</span>
-              <span class="mobile-only">Wages</span>
+              <span class="mobile-only">Wages/h</span>
               ${this.renderSortArrow(sf, 'wages_hr', sd)}
             </th>
           </tr>
@@ -324,20 +325,20 @@ export class CompaniesView {
       <table class="terminal-table">
         <thead>
           <tr>
-            <th class="sortable ${sf === 'name' ? 'sorted' : ''}" data-sort-country="name" style="width:34%;text-align:left">
+            <th tabindex="0" aria-sort="${sf === 'name' ? (sd ? 'descending' : 'ascending') : 'none'}" class="sortable ${sf === 'name' ? 'sorted' : ''}" data-sort-country="name" style="width:34%;text-align:left">
               Country &amp; Tax ${this.renderSortArrow(sf, 'name', sd)}
             </th>
-            <th class="sortable ${sf === 'companies' ? 'sorted' : ''}" data-sort-country="companies" style="width:22%;text-align:right">
+            <th tabindex="0" aria-sort="${sf === 'companies' ? (sd ? 'descending' : 'ascending') : 'none'}" class="sortable ${sf === 'companies' ? 'sorted' : ''}" data-sort-country="companies" style="width:22%;text-align:right">
               Companies ${this.renderSortArrow(sf, 'companies', sd)}
             </th>
-            <th class="sortable ${sf === 'wages_hr' ? 'sorted' : ''}" data-sort-country="wages_hr" style="width:22%;text-align:right">
+            <th tabindex="0" aria-sort="${sf === 'wages_hr' ? (sd ? 'descending' : 'ascending') : 'none'}" class="sortable ${sf === 'wages_hr' ? 'sorted' : ''}" data-sort-country="wages_hr" style="width:22%;text-align:right">
               <span class="desktop-only">Wages (₿/hr)</span>
-              <span class="mobile-only">Wages</span>
+              <span class="mobile-only">Wages/h</span>
               ${this.renderSortArrow(sf, 'wages_hr', sd)}
             </th>
-            <th class="sortable ${sf === 'wage_tax_hr' ? 'sorted' : ''}" data-sort-country="wage_tax_hr" style="width:22%;text-align:right">
+            <th tabindex="0" aria-sort="${sf === 'wage_tax_hr' ? (sd ? 'descending' : 'ascending') : 'none'}" class="sortable ${sf === 'wage_tax_hr' ? 'sorted' : ''}" data-sort-country="wage_tax_hr" style="width:22%;text-align:right">
               <span class="desktop-only">Tax (₿/hr)</span>
-              <span class="mobile-only">Tax</span>
+              <span class="mobile-only">Tax/h</span>
               ${this.renderSortArrow(sf, 'wage_tax_hr', sd)}
             </th>
           </tr>
@@ -419,12 +420,12 @@ export class CompaniesView {
       const meta = store.getItemMeta(code);
       const isExpanded = this.expandedItems.has(code);
       const mktPct = Number(it.market_vs_prod_pct) || 0;
-      const mktBarWidth = Math.max(0, Math.min(100, mktPct));
+      const mktBarWidth = Math.max(0, Math.min(100, mktPct / 2));
       const { barColor: mktBarColor, textColor: mktTextColor } =
         getTradedPctColors(mktPct);
 
       rowsHtml.push(`
-        <tr class="item-row ${isExpanded ? 'expanded' : ''}" data-comp-item-row="${escapeHtml(code)}">
+        <tr tabindex="0" aria-expanded="${isExpanded}" class="item-row ${isExpanded ? 'expanded' : ''}" data-comp-item-row="${escapeHtml(code)}">
           <td>
             <div class="product-cell">
               <span class="expand-caret">▶</span>
@@ -434,10 +435,10 @@ export class CompaniesView {
                   ${renderItemName(meta)}
                 </div>
                 <div class="liquidity-group">
-                  <div class="liquidity-bar-track" style="background:rgba(255,255,255,0.08)" title="24h Traded vs Output: ${formatPct(mktPct, 0)} (${formatMetric(it.traded_pp_24h)} / ${formatMetric(it.pp_24h)} PP)">
+                  <div class="liquidity-bar-track output-scale" style="background:rgba(255,255,255,0.08)" title="24h Traded vs Output: ${it.pp_24h > 0 ? formatPct(mktPct, 0) : 'N/A'} (${formatMetric(it.traded_pp_24h)} / ${formatMetric(it.pp_24h)} PP)">
                     <div class="liquidity-bar-buy" style="width:${mktBarWidth}%;background:${mktBarColor}"></div>
                   </div>
-                  <span class="liquidity-pct" style="color:${mktTextColor}" title="24h Traded vs Output">${formatPct(mktPct, 0)}</span>
+                  <span class="liquidity-pct" style="color:${mktTextColor}" title="24h Traded vs Output">${it.pp_24h > 0 ? formatPct(mktPct, 0) : 'N/A'}</span>
                 </div>
               </div>
             </div>
@@ -488,11 +489,14 @@ export class CompaniesView {
       <tr class="drawer-row">
         <td colspan="4">
           <div class="drawer-container">
+            <div class="signal-times">ΔPP 72h ${it.delta_pp_72h_pct == null ? '—' : (it.delta_pp_72h_pct>0?'+':'')+it.delta_pp_72h_pct+'%'}
+              · Δ Companies 72h ${it.delta_companies_72h == null ? '—' : (it.delta_companies_72h>0?'+':'')+it.delta_companies_72h}</div>
             <div class="drawer-cross-links" style="margin-top:0;margin-bottom:2px">
+        ${store.watchButton(code)}
               <a href="#profitability?item=${encodeURIComponent(code)}" class="drawer-quick-link" data-stop-prop="1">Profitability ↗</a>
               <a href="#market/orderbook?item=${encodeURIComponent(code)}" class="drawer-quick-link" data-stop-prop="1">Order Book ↗</a>
               <a href="#market/trades?item=${encodeURIComponent(code)}" class="drawer-quick-link" data-stop-prop="1">Trades ↗</a>
-              <a href="#market/analytics?item=${encodeURIComponent(code)}" class="drawer-quick-link" data-stop-prop="1">Analytics ↗</a>
+              <a href="#analytics/signals?item=${encodeURIComponent(code)}" class="drawer-quick-link" data-stop-prop="1">Analytics ↗</a>
             </div>
 
             <div class="recipe-grid">
@@ -512,7 +516,7 @@ export class CompaniesView {
                 </div>
                 <div class="formula-result-banner">
                   <span class="text-secondary">Traded vs Output (24h)</span>
-                  <strong style="color:${mktTextColor}">${formatPct(mktPct, 0)} Traded</strong>
+                  <strong style="color:${mktTextColor}">${it.pp_24h > 0 ? formatPct(mktPct, 0) : 'N/A'} Traded</strong>
                 </div>
               </div>
 
@@ -621,7 +625,7 @@ export class CompaniesView {
       const wageTaxHr = this.getCountryWageTaxHr(c);
 
       rowsHtml.push(`
-        <tr class="item-row ${isExpanded ? 'expanded' : ''}" data-comp-country-row="${escapeHtml(cKey)}">
+        <tr tabindex="0" aria-expanded="${isExpanded}" class="item-row ${isExpanded ? 'expanded' : ''}" data-comp-country-row="${escapeHtml(cKey)}">
           <td>
             <div class="product-cell">
               <span class="expand-caret">▶</span>
@@ -634,12 +638,12 @@ export class CompaniesView {
               />
               <div class="item-title-group">
                 <div class="item-name-line">
-                  <span>${escapeHtml(c.name)}</span>
+                  <span class="country-full">${escapeHtml(c.name)}</span>
                   <span class="pp-badge desktop-only">${c.region_count || 0} reg</span>
                 </div>
                 <div class="item-sub-line">
                   <span class="desktop-only">Inc Tax: <strong class="text-secondary">${formatPct(taxes.income, 0)}</strong> • Mgr Tax: <strong class="text-secondary">${formatPct(taxes.manager, 0)}</strong></span>
-                  <span class="mobile-only nowrap">${formatPct(taxes.income, 0)} / ${formatPct(taxes.manager, 0)}</span>
+                  <span class="mobile-only nowrap">${formatPct(taxes.income, 0)} / ${formatPct(taxes.manager, 0)}<br>Emp / Mgr</span>
                 </div>
               </div>
             </div>
@@ -754,6 +758,8 @@ export class CompaniesView {
       <tr class="drawer-row">
         <td colspan="4">
           <div class="drawer-container">
+            <div class="signal-times">ΔPP 72h ${c.delta_pp_72h_pct == null ? '—' : c.delta_pp_72h_pct+'%'}
+              · Δ Companies 72h ${c.delta_companies_72h ?? '—'}</div>
             <!-- 3-Card Country Wage & Tax Breakdown Grid -->
             <div class="comp-country-cards-grid">
               <div class="comp-stat-box">
@@ -928,12 +934,13 @@ export class CompaniesView {
     const chartMount = this.mountEl.querySelector('#companies-history-mount');
     if (!chartMount || this.subtab !== 'items') return;
 
-    observeOnce(chartMount, async () => {
+    this.cancelObserver = observeOnce(chartMount, async () => {
       try {
         if (!this.historyData) {
           this.historyData = await store.fetchSlice('companies_history.json');
         }
 
+        if (!chartMount.isConnected) return;
         this.chartWidget = new HistoryChartWidget({
           mountEl: chartMount,
           title: 'Companies History — By Items',

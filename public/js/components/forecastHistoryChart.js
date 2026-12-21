@@ -1,3 +1,4 @@
+import { chartActions } from './chartActions.js';
 import { store } from '../store.js';
 import { buildLinearTimeTicks, escapeHtml, formatPrice, renderItemName } from '../utils/format.js';
 
@@ -78,6 +79,7 @@ export class ForecastHistoryChart {
   }
 
   destroy() {
+    this.cleanActions?.();
     if (this.chartInstance) {
       this.chartInstance.destroy();
       this.chartInstance = null;
@@ -117,6 +119,7 @@ export class ForecastHistoryChart {
     if (!code || !codes.includes(code) || code === this.selectedItem) return;
     this.hideExternalTooltip();
     this.resetScrubBadge();
+    this.eventTs = null;
     this.selectedItem = code;
     this.emitState();
     this.syncTitleAndChips();
@@ -204,28 +207,18 @@ export class ForecastHistoryChart {
   /**
    * Binary search for nearest timestamp in sorted `labels` within `maxTolSec`.
    */
-  findNearestByTime(labels, targetTs, maxTolSec = 2400) {
-    const n = labels.length;
-    if (!n) return -1;
-    let lo = 0;
-    let hi = n - 1;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (labels[mid] < targetTs) lo = mid + 1;
-      else hi = mid;
-    }
-    let bestIdx = -1;
-    let bestErr = Infinity;
-    for (const cand of [lo - 1, lo]) {
-      if (cand >= 0 && cand < n) {
-        const err = Math.abs(labels[cand] - targetTs);
-        if (err <= maxTolSec && err < bestErr) {
-          bestErr = err;
-          bestIdx = cand;
-        }
-      }
-    }
-    return bestIdx;
+  verdict(status) {
+    return ({m:'✓ Match',x:'✗ Miss',f:'• Flat',p:'Pending',g:'Missing (data gap)'})[status] || '—';
+  }
+
+  jump(horizon, ts) {
+    this.activeHorizon = horizon;
+    this.activeMode = 'price';
+    this.eventTs = ts;
+    if (ts && ts < this.historyData.labels.at(-1) - 86400) this.activePeriod = 'all';
+    this.emitState();
+    this.setData(this.historyData, this.selectedItem);
+    this.mountEl.scrollIntoView({block:'start'});
   }
 
   getLatestScoreAndTier(code) {
@@ -253,6 +246,7 @@ export class ForecastHistoryChart {
   }
 
   renderShell() {
+    this.cleanActions?.();
     if (!this.mountEl) return;
 
     const labels = this.historyData?.labels || [];
@@ -361,6 +355,7 @@ export class ForecastHistoryChart {
 
     this.syncTitleAndChips();
     this.bindEvents();
+    chartActions(this);
   }
 
   syncTitleAndChips() {
@@ -406,7 +401,7 @@ export class ForecastHistoryChart {
     } else {
       legendEl.innerHTML = `
         <span class="fhc-legend-item"><span class="fhc-swatch line-move"></span>Actual ${hLabel} Move (%)</span>
-        <span class="fhc-legend-item"><span class="fhc-swatch line-forecast"></span>Forecast (${hLabel} ago)</span>
+        <span class="fhc-legend-item"><span class="fhc-swatch line-forecast"></span>Forecast (${hLabel} at issue)</span>
         <span class="fhc-legend-item"><span class="fhc-swatch zone-strong-bull"></span>↑↑</span>
         <span class="fhc-legend-item"><span class="fhc-swatch zone-bull"></span>↑</span>
         <span class="fhc-legend-item"><span class="fhc-swatch zone-bear"></span>↓</span>
@@ -534,22 +529,9 @@ export class ForecastHistoryChart {
     if (this.activeMode === 'price') {
       const tb = this.getTierBadge(info.tier);
       const scoreStr = info.score !== null ? ` (${this.formatSigned(info.score, 2)})` : '';
-      let outcomeHtml = `<span class="text-muted">Pending…</span>`;
-
+      let outcomeHtml = this.verdict(info.status);
       if (info.fwdMovePct !== null) {
-        const mv = info.fwdMovePct;
-        const mvCls = mv > 0.001 ? 'text-buy' : mv < -0.001 ? 'text-sell' : 'text-muted';
-        let verdict = '';
-        if (info.tier > 0) {
-          verdict = mv > 0.001 ? ' <span class="text-buy">✓</span>' : mv < -0.001 ? ' <span class="text-sell">✗</span>' : '';
-        } else if (info.tier < 0) {
-          verdict = mv < -0.001 ? ' <span class="text-buy">✓</span>' : mv > 0.001 ? ' <span class="text-sell">✗</span>' : '';
-        }
-        outcomeHtml = `<span class="${mvCls}">${this.formatSigned(mv, 2, '%')}</span> <span class="text-muted">(${this.formatMidDisplay(info.fwdMid)} ₿)</span>${verdict}`;
-      } else if (info.soFarPct !== null && info.soFarHrs >= 0.2) {
-        const mv = info.soFarPct;
-        const mvCls = mv > 0.001 ? 'text-buy' : mv < -0.001 ? 'text-sell' : 'text-muted';
-        outcomeHtml = `<span class="${mvCls}">${this.formatSigned(mv, 2, '%')}</span> <span class="text-muted">(+${info.soFarHrs.toFixed(1)}h so far)</span>`;
+        outcomeHtml += ` ${this.formatSigned(info.fwdMovePct, 3, '%')} (${this.formatMidDisplay(info.fwdMid)} ₿)`;
       }
 
       rowsHtml = `
@@ -581,20 +563,11 @@ export class ForecastHistoryChart {
       const tb = this.getTierBadge(info.pastTier);
       const mv = info.actualMovePct;
       const mvCls = mv !== null && mv > 0.001 ? 'text-buy' : mv !== null && mv < -0.001 ? 'text-sell' : 'text-muted';
-      let matchHtml = '';
-      if (mv !== null && info.pastTier !== 0) {
-        const matched =
-          (info.pastTier > 0 && mv > 0.001) || (info.pastTier < 0 && mv < -0.001);
-        const opposite =
-          (info.pastTier > 0 && mv < -0.001) || (info.pastTier < 0 && mv > 0.001);
-        if (matched) matchHtml = ' <span class="text-buy">✓ Match</span>';
-        else if (opposite) matchHtml = ' <span class="text-sell">✗ Miss</span>';
-        else matchHtml = ' <span class="text-muted">• Flat</span>';
-      }
+      const matchHtml = ' ' + this.verdict(info.status);
 
       rowsHtml = `
         <div class="chart-tt-item">
-          <span class="chart-tt-name">Forecast (${hLabel} ago)</span>
+          <span class="chart-tt-name">Forecast (${hLabel} at issue)</span>
           <span class="chart-tt-val mono ${tb.cls}">${tb.arrows} ${this.formatSigned(info.pastScore, 2)}</span>
         </div>
         <div class="chart-tt-item">
@@ -609,7 +582,7 @@ export class ForecastHistoryChart {
 
       mobileHtml = `
         <div class="fhc-mob-row mono">
-          <span class="${tb.cls}">Sig (${hLabel} ago): ${tb.arrows} ${this.formatSigned(info.pastScore, 2)}</span>
+          <span class="${tb.cls}">Sig (${hLabel} at issue): ${tb.arrows} ${this.formatSigned(info.pastScore, 2)}</span>
           <span class="${mvCls}">Move: ${this.formatSigned(mv, 2, '%')}${matchHtml}</span>
         </div>
         <div class="fhc-mob-row mono text-muted">
@@ -677,7 +650,8 @@ export class ForecastHistoryChart {
       startIdx = found >= 0 ? found : 0;
     }
 
-    const horizonSec = this.activeHorizon === '6h' ? 6 * 3600 : 24 * 3600;
+    const outcomes = new Map((itemObj[this.activeHorizon === '6h' ? 'o6' : 'o24'] || [])
+      .map(row => [row[0],row]));
     const midArr = itemObj.mid || [];
     const scoreArr = this.activeHorizon === '6h' ? itemObj.s6 || [] : itemObj.s24 || [];
     const tierArr = this.activeHorizon === '6h' ? itemObj.t6 || [] : itemObj.t24 || [];
@@ -745,7 +719,7 @@ export class ForecastHistoryChart {
       const tiersSlice = [];
       const viewMeta = [];
 
-      const latestMid = midArr[rawLabels.length - 1];
+
 
       for (let i = startIdx; i < rawLabels.length; i++) {
         const ts = Number(rawLabels[i]);
@@ -759,31 +733,8 @@ export class ForecastHistoryChart {
         scoreVals.push(s);
         tiersSlice.push(t);
 
-        let fwdMovePct = null;
-        let fwdMid = null;
-        let soFarPct = null;
-        let soFarHrs = 0;
-
-        if (m !== null && m > 0) {
-          const fwdIdx = this.findNearestByTime(rawLabels, ts + horizonSec, 2400);
-          if (fwdIdx > i && midArr[fwdIdx] !== null && midArr[fwdIdx] !== undefined) {
-            fwdMid = Number(midArr[fwdIdx]);
-            fwdMovePct = ((fwdMid - m) / m) * 100;
-          } else if (i < rawLabels.length - 1 && latestMid !== null && latestMid !== undefined) {
-            soFarHrs = (latestTs - ts) / 3600;
-            soFarPct = ((Number(latestMid) - m) / m) * 100;
-          }
-        }
-
-        viewMeta.push({
-          mid: m,
-          score: s,
-          tier: t,
-          fwdMovePct,
-          fwdMid,
-          soFarPct,
-          soFarHrs,
-        });
+        const [,status,,fwdMid=null,fwdMovePct=null] = outcomes.get(i) || [];
+        viewMeta.push({mid:m,score:s,tier:t,status,fwdMid,fwdMovePct});
       }
 
       this.currentSlicedLabels = slicedLabels;
@@ -941,7 +892,21 @@ export class ForecastHistoryChart {
             },
           ],
         },
-        plugins: [signalZonesPlugin, crosshairPlugin],
+        plugins: [signalZonesPlugin, crosshairPlugin, {
+          id:'eventMarker',
+          afterDraw: ({ctx,scales,chartArea}) => {
+            if (!this.eventTs || !slicedTs.includes(this.eventTs)) return;
+            const x = scales.x.getPixelForValue(this.eventTs);
+            ctx.save();
+            ctx.strokeStyle = '#fbbf24';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(x,chartArea.top);
+            ctx.lineTo(x,chartArea.bottom);
+            ctx.stroke();
+            ctx.restore();
+          }
+        }],
         options: {
           responsive: true,
           maintainAspectRatio: false,
@@ -1003,7 +968,7 @@ export class ForecastHistoryChart {
         },
       });
     } else {
-      // Mode 2: Forecast (H ago) vs Actual H-hour Price Move (%)
+      // Mode 2: Forecast (H at issue) vs Actual H-hour Price Move (%)
       const slicedTs = [];
       const moveVals = [];
       const pastScoreVals = [];
@@ -1013,35 +978,17 @@ export class ForecastHistoryChart {
 
       for (let i = startIdx; i < rawLabels.length; i++) {
         const ts = Number(rawLabels[i]);
-        const pastIdx = this.findNearestByTime(rawLabels, ts - horizonSec, 2400);
-        if (pastIdx < 0 || pastIdx >= i) continue;
-
-        const mNow = midArr[i] !== null && midArr[i] !== undefined ? Number(midArr[i]) : null;
-        const mPast =
-          midArr[pastIdx] !== null && midArr[pastIdx] !== undefined ? Number(midArr[pastIdx]) : null;
-        const sPast =
-          scoreArr[pastIdx] !== null && scoreArr[pastIdx] !== undefined
-            ? Number(scoreArr[pastIdx])
-            : null;
-        const tPast =
-          tierArr[pastIdx] !== null && tierArr[pastIdx] !== undefined ? Number(tierArr[pastIdx]) : 0;
-
-        if (mNow === null || mPast === null || mPast <= 0 || sPast === null) continue;
-        const actualMovePct = ((mNow - mPast) / mPast) * 100;
-        const moveRounded = Number(actualMovePct.toFixed(3));
-
+        // Both series use issue time so two emissions sharing a quote remain distinct.
+        const row = outcomes.get(i);
+        if (!row) continue;
+        const [,status,,mid,actualMovePct] = row;
         slicedTs.push(ts);
-        moveVals.push(moveRounded);
-        pastScoreVals.push(sPast);
-        movePts.push({ x: ts, y: moveRounded });
-        pastScorePts.push({ x: ts, y: sPast });
-        viewMeta.push({
-          mid: mNow,
-          pastMid: mPast,
-          actualMovePct,
-          pastScore: sPast,
-          pastTier: tPast,
-        });
+        moveVals.push(actualMovePct);
+        pastScoreVals.push(scoreArr[i]);
+        movePts.push({x:ts,y:actualMovePct});
+        pastScorePts.push({x:ts,y:scoreArr[i]});
+        viewMeta.push({status,mid,pastMid:midArr[i],actualMovePct,
+          pastScore:scoreArr[i],pastTier:tierArr[i]});
       }
 
       const xMin = slicedTs.length ? slicedTs[0] : 0;
@@ -1203,7 +1150,7 @@ export class ForecastHistoryChart {
               order: 2,
             },
             {
-              label: `Forecast (${this.activeHorizon} ago)`,
+              label: `Forecast (${this.activeHorizon} at issue)`,
               yAxisID: 'yScore',
               data: pastScorePts,
               borderColor: '#fbbf24',

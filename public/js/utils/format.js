@@ -55,7 +55,7 @@ export function formatPct(val, decimals = 1) {
 }
 
 export function timeAgo(unixSeconds) {
-  if (!unixSeconds) return 'just now';
+  if (!Number.isFinite(unixSeconds) || unixSeconds <= 0) return '—';
   const ts = unixSeconds > 1e12 ? Math.floor(unixSeconds / 1000) : unixSeconds;
   const now = Math.floor(Date.now() / 1000);
   // Handle synthetic/future test timestamps gracefully

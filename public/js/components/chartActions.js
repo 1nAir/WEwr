@@ -1,0 +1,119 @@
+import { store } from '../store.js';
+
+export function chartActions(widget) {
+  const mount = widget.mountEl;
+  const tools = document.createElement('div');
+  tools.className = 'chart-actions';
+  mount.querySelector('.chart-panel').prepend(tools);
+  function action(label, title, handler) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'action';
+    btn.textContent = label;
+    btn.title = title;
+    btn.setAttribute('aria-label',title);
+    btn.onclick = handler;
+    tools.append(btn);
+    return btn;
+  }
+  const multi = !!widget.hiddenItems;
+  const codes = widget.getAvailableItemCodes();
+  if (multi) {
+    const solo = action('Solo','Solo',()=>{
+      if (widget.restore) {
+        widget.hiddenItems = widget.restore;
+        widget.restore = null;
+        widget.solo = false;
+        widget.syncChipClasses();
+        widget.updateChart();
+        solo.textContent = 'Solo';
+      } else {
+        widget.solo = !widget.solo;
+        solo.textContent = widget.solo ? 'Pick a line' : 'Solo';
+      }
+      solo.setAttribute('aria-label',solo.textContent);
+    });
+    mount.querySelectorAll('[data-item-code]').forEach(el=>{
+      const code = el.dataset.itemCode;
+      el.addEventListener('click',e=>{
+        if (!widget.solo) return;
+        e.stopImmediatePropagation();
+        widget.restore ||= new Set(widget.hiddenItems);
+        widget.isolateEntity(code);
+        solo.textContent = 'Restore';
+        solo.setAttribute('aria-label','Restore');
+      },true);
+      function emphasize(on) {
+        const chart = widget.chartInstance;
+        if (!chart) return;
+        for (const ds of chart.data.datasets) {
+          ds.borderWidth = !on ? 1.8 : ds.itemCode===code ? 3.6 : 0.8;
+        }
+        chart.update('none');
+      }
+      ['focus','mouseenter'].forEach(event=>el.addEventListener(event,()=>emphasize(true)));
+      ['blur','mouseleave'].forEach(event=>el.addEventListener(event,()=>emphasize(false)));
+    });
+    const units = {hourly_pp:'hourly_units',total_pp:'total_units'};
+    if (units[widget.activeMetric]) action('Switch to pcs','Switch to pcs',()=>{
+      mount.querySelector(`[data-metric="${units[widget.activeMetric]}"]`)?.click();
+    });
+  }
+  const star = action('★','Show favorites',()=>{
+    const picks = codes.filter(code=>store.prefs.favorites.includes(code));
+    if (!picks.length) return;
+    if (multi) {
+      widget.hiddenItems = new Set(codes.filter(c=>!picks.includes(c)));
+      widget.syncChipClasses();
+      widget.updateChart();
+    } else {
+      const only = star.getAttribute('aria-pressed')!=='true';
+      star.setAttribute('aria-pressed',String(only));
+      mount.querySelectorAll('[data-fhc-item]').forEach(el=>el.hidden=only && !picks.includes(el.dataset.fhcItem));
+      if (only && !picks.includes(widget.selectedItem)) widget.selectItem(picks[0]);
+    }
+  });
+  const updateStar = ()=>star.hidden = !codes.some(c=>store.prefs.favorites.includes(c));
+  updateStar();
+  window.addEventListener('preferences',updateStar);
+  const full = action('⛶','Fullscreen',()=>{
+    if (widget.closeFull) return widget.closeFull();
+    const y = window.scrollY;
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    mount.classList.add('chart-expanded');
+    mount.setAttribute('role','dialog');
+    mount.setAttribute('aria-modal','true');
+    mount.setAttribute('aria-label',widget.title || 'Forecast history');
+    full.textContent = '×';
+    full.setAttribute('aria-label','Exit fullscreen');
+    const keydown = e=>{
+      if (e.key==='Escape') return widget.closeFull();
+      if (e.key!=='Tab') return;
+      const tabs = [...mount.querySelectorAll('button,select,a[href],input,[tabindex="0"]')].filter(el=>el.offsetWidth && !el.disabled);
+      if (document.activeElement === (e.shiftKey?tabs[0]:tabs.at(-1))) {
+        e.preventDefault();
+        (e.shiftKey?tabs.at(-1):tabs[0]).focus();
+      }
+    };
+    mount.addEventListener('keydown',keydown);
+    full.focus({preventScroll:true});
+    widget.closeFull = ()=>{
+      widget.closeFull = null;
+      full.textContent = '⛶';
+      full.setAttribute('aria-label','Fullscreen');
+      mount.removeEventListener('keydown',keydown);
+      mount.classList.remove('chart-expanded');
+      ['role','aria-modal','aria-label'].forEach(k=>mount.removeAttribute(k));
+      document.body.style.overflow = overflow;
+      window.scrollTo({top:y,behavior:'instant'});
+      full.focus({preventScroll:true});
+      widget.chartInstance?.resize();
+    };
+    widget.chartInstance?.resize();
+  });
+  widget.cleanActions = ()=>{
+    widget.closeFull?.();
+    window.removeEventListener('preferences',updateStar);
+  };
+}

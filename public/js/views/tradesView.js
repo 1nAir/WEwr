@@ -1,3 +1,4 @@
+import { pct, delta } from './favoritesView.js';
 import { store } from '../store.js';
 import {
   formatPrice,
@@ -27,6 +28,7 @@ export class TradesView {
     this.expandedItems = new Set();
     this.showFullProfile = new Set();
     this.chartWidget = null;
+    this.volumeUnit = 'PP';
   }
 
   async init(forceRefresh = false) {
@@ -64,6 +66,7 @@ export class TradesView {
       const p = periods[this.activeWindow];
       return {
         summary: {
+          comparison: p.comparison,
           total_market_money: p.total_market_money || 0,
           total_market_pp: p.total_market_pp || 0,
           total_market_units: p.total_market_units || 0,
@@ -78,7 +81,16 @@ export class TradesView {
     };
   }
 
+  comparison(obj) {
+    const value = obj?.comparison?.turnover_delta_pct;
+    if (this.activeWindow==='all' || !Number.isFinite(value)) return '';
+    return `<span class="metric-sub ${value>0?'text-buy':value<0?'text-sell':''}">${value>0?'+':''}${value.toFixed(1)}% vs prev ${this.activeWindow}</span>`;
+  }
+
   render() {
+    this.cancelObserver?.();
+    this.chartWidget?.destroy();
+    this.chartWidget = null;
     if (!this.mountEl || !this.data) return;
     const { summary } = this.getActivePeriodBlock();
 
@@ -110,7 +122,7 @@ export class TradesView {
         <div class="kpi-card">
           <span class="kpi-label">${escapeHtml(this.activeWindow.toUpperCase())} Market Turnover</span>
           <span class="kpi-value text-btc">${formatCompact(summary.total_market_money || 0)} ₿</span>
-          <span class="kpi-sub">${formatMoney(summary.total_market_money || 0)} ₿ exchanged</span>
+          <details class="kpi-sub"><summary>${this.comparison(summary) || 'Exact value'}</summary>${formatMoney(summary.total_market_money)} ₿</details>
         </div>
         <div class="kpi-card">
           <span class="kpi-label">${escapeHtml(this.activeWindow.toUpperCase())} Trades Executed</span>
@@ -125,6 +137,7 @@ export class TradesView {
           ${windowBtnsHtml}
           ${this.renderPeriodBadge(this.activeWindow)}
         </div>
+        <button type="button" class="filter-pill" data-volume-unit aria-label="Switch volume unit">${this.volumeUnit} ⇄</button>
         <button type="button" class="filter-pill quick-jump-pill" data-action="jump-history" title="Jump to Market Transactions History chart">
           📈 History ↓
         </button>
@@ -136,15 +149,15 @@ export class TradesView {
           <thead>
             <tr>
               <th style="width:30%;text-align:left">Product</th>
-              <th class="sortable ${this.sortField === 'total_pp' ? 'sorted' : ''}" data-sort="total_pp" style="width:23%;text-align:right">
+              <th tabindex="0" aria-sort="${this.sortField === 'total_pp' ? (this.sortDesc ? 'descending' : 'ascending') : 'none'}" class="sortable ${this.sortField === 'total_pp' ? 'sorted' : ''}" data-sort="total_pp" style="width:23%;text-align:right">
                 <span class="desktop-only">Traded Volume</span>
-                <span class="mobile-only">Volume</span>
+                <span class="mobile-only">Qty</span>
                 ${this.renderSortArrow('total_pp')}
               </th>
-              <th class="sortable ${this.sortField === 'total_money' ? 'sorted' : ''}" data-sort="total_money" style="width:24%;text-align:right">
-                Turnover (₿) ${this.renderSortArrow('total_money')}
+              <th tabindex="0" aria-sort="${this.sortField === 'total_money' ? (this.sortDesc ? 'descending' : 'ascending') : 'none'}" class="sortable ${this.sortField === 'total_money' ? 'sorted' : ''}" data-sort="total_money" style="width:24%;text-align:right">
+                <span class="desktop-only">Turnover (₿)</span><span class="mobile-only">Value ₿</span> ${this.renderSortArrow('total_money')}
               </th>
-              <th class="sortable ${this.sortField === 'vwap' ? 'sorted' : ''}" data-sort="vwap" style="width:23%;text-align:right">
+              <th tabindex="0" aria-sort="${this.sortField === 'vwap' ? (this.sortDesc ? 'descending' : 'ascending') : 'none'}" class="sortable ${this.sortField === 'vwap' ? 'sorted' : ''}" data-sort="vwap" style="width:23%;text-align:right">
                 VWAP (₿) ${this.renderSortArrow('vwap')}
               </th>
             </tr>
@@ -212,9 +225,12 @@ export class TradesView {
       const itB = items[b];
       let cmp = 0;
       if (this.sortField === 'total_pp') {
-        const valA = Number(itA.total_pp) || Number(itA.total_units) || 0;
-        const valB = Number(itB.total_pp) || Number(itB.total_units) || 0;
-        cmp = valA - valB;
+        const pp = this.volumeUnit === 'PP';
+        if (pp) {
+          const hasA = store.getItemMeta(a).pp>0, hasB = store.getItemMeta(b).pp>0;
+          if (hasA !== hasB) return hasA ? -1 : 1;
+        }
+        cmp = pp ? itA.total_pp-itB.total_pp : itA.total_units-itB.total_units;
       } else {
         cmp = (Number(itA[this.sortField]) || 0) - (Number(itB[this.sortField]) || 0);
       }
@@ -238,17 +254,13 @@ export class TradesView {
       const meta = store.getItemMeta(code);
       const isExpanded = this.expandedItems.has(code);
 
-      const volPrimary =
-        meta.pp > 0
-          ? `${formatCompact(it.total_pp)} PP`
-          : `${formatCompact(it.total_units)} pcs`;
-      const volSub =
-        meta.pp > 1
-          ? `${formatInt(it.total_units)} pcs`
-          : '';
+      const pp = this.volumeUnit === 'PP';
+      const volPrimary = !pp ? `${formatCompact(it.total_units)} pcs` :
+        meta.pp>0 ? `${formatCompact(it.total_pp)} PP` : 'N/A';
+      const volSub = pp && meta.pp !== 1 ? `${formatInt(it.total_units)} pcs` : '';
 
       rowsHtml.push(`
-        <tr class="item-row ${isExpanded ? 'expanded' : ''}" data-trade-row="${escapeHtml(code)}">
+        <tr tabindex="0" aria-expanded="${isExpanded}" class="item-row ${isExpanded ? 'expanded' : ''}" data-trade-row="${escapeHtml(code)}">
           <td>
             <div class="product-cell">
               <span class="expand-caret">▶</span>
@@ -266,7 +278,7 @@ export class TradesView {
           </td>
           <td class="text-right">
             <span class="metric-primary text-btc">${formatCompact(it.total_money)} ₿</span>
-            <span class="metric-sub">${formatInt(it.tx_count)} trades</span>
+            ${this.comparison(it) || `<span class="metric-sub">${formatInt(it.tx_count)} trades</span>`}
           </td>
           <td class="text-right">
             <span class="metric-primary text-pp">${formatPrice(it.vwap)} ₿</span>
@@ -315,12 +327,8 @@ export class TradesView {
   renderExpandedTradeDrawer(code, it, meta) {
     const sparkMap = (this.data && this.data.sparklines_7d) || {};
     const spark = sparkMap[code] || {};
-    const periodSpark =
-      Array.isArray(it.sparkline_vwap) && it.sparkline_vwap.length >= 2
-        ? it.sparkline_vwap
-        : spark.vwap || [];
     const sparkSvg = renderSparklineSvg({
-      seriesA: periodSpark,
+      labels: spark.labels, seriesA: spark.vwap || [],
       colorA: '#38bdf8',
     });
 
@@ -382,9 +390,10 @@ export class TradesView {
     const encWin = encodeURIComponent(this.activeWindow);
     const crossLinksHtml = `
       <div class="drawer-cross-links">
+        ${store.watchButton(code)}
         ${meta.pp > 0 ? `<a href="#profitability?item=${encCode}" class="drawer-quick-link" data-stop-prop="1">Profitability ↗</a>` : ''}
         <a href="#market/orderbook?item=${encCode}" class="drawer-quick-link" data-stop-prop="1">Order Book ↗</a>
-        <a href="#market/analytics?item=${encCode}" class="drawer-quick-link" data-stop-prop="1">Analytics ↗</a>
+        <a href="#analytics/signals?item=${encCode}" class="drawer-quick-link" data-stop-prop="1">Analytics ↗</a>
         ${meta.pp > 0 ? `<a href="#companies/items?item=${encCode}" class="drawer-quick-link" data-stop-prop="1">Companies ↗</a>` : ''}
       </div>
     `;
@@ -420,16 +429,21 @@ export class TradesView {
                   }</span> •
                   Turnover: <span class="nowrap">${formatMoney(it.total_money)} ₿</span> across ${formatInt(it.tx_count)} trades
                 </div>
+                <div class="signal-times">
+                  Market share ${pct(it.market_share_pct)} · Current Mid vs VWAP ${delta(it.mid_vs_vwap_pct)} / POC ${delta(it.mid_vs_poc_pct)}
+                  <br>Top 3 by value · Buyers ${pct(it.top3_buyers_money_share_pct)} · Sellers ${pct(it.top3_sellers_money_share_pct)}
+                  ${it.active_participants_24h ? `<br>Active · ${it.active_participants_24h.buyers} buyers · ${it.active_participants_24h.sellers} sellers · ${it.active_participants_24h.unique} unique`:''}
+                </div>
                 ${crossLinksHtml}
               </div>
 
-              <div class="sparkline-box" title="${escapeHtml(this.activeWindow.toUpperCase())} VWAP Price Trend">
+              <div class="sparkline-box" title="7d VWAP Price Trend">
                 <div class="sparkline-labels">
-                  <span class="text-pp">${escapeHtml(this.activeWindow.toUpperCase())} VWAP: ${formatPrice(it.vwap)} ₿</span>
-                  <span class="text-btc">POC: ${formatPrice(it.poc_price)} ₿</span>
+                  <span class="text-pp">VWAP: ${formatPrice(it.vwap)} ₿</span>
+                  <span class="text-btc">7D trend</span>
                 </div>
                 <div class="sparkline-canvas-wrap">
-                  ${sparkSvg}
+                  ${sparkSvg}${spark.span_hours < 164 ? `<small>${spark.span_hours}h available</small>` : ''}
                 </div>
               </div>
             </div>
@@ -446,8 +460,8 @@ export class TradesView {
                 <thead>
                   <tr>
                     <th style="text-align:left">Price (₿)</th>
-                    <th style="text-align:right">Volume (pcs)</th>
-                    <th style="text-align:right">Turnover (₿)</th>
+                    <th style="text-align:right">Qty</th>
+                    <th style="text-align:right">Value ₿</th>
                     <th style="text-align:right">Share %</th>
                   </tr>
                 </thead>
@@ -487,11 +501,16 @@ export class TradesView {
       });
     });
 
+    this.mountEl.querySelector('[data-volume-unit]').onclick = () => {
+      this.volumeUnit = this.volumeUnit === 'PP' ? 'pcs' : 'PP';
+      this.render();
+    };
     const jumpBtn = this.mountEl.querySelector('[data-action="jump-history"]');
     if (jumpBtn) {
       jumpBtn.addEventListener('click', () => {
         const target = this.mountEl.querySelector('#trades-history-mount');
-        if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        if (this.chartWidget) target.querySelector('.chart-panel').scrollIntoView({block:'start'});
+        else this.loadChart();
       });
     }
   }
@@ -500,9 +519,11 @@ export class TradesView {
     const chartMount = this.mountEl.querySelector('#trades-history-mount');
     if (!chartMount) return;
 
-    observeOnce(chartMount, async () => {
+    let pending;
+    const load = async () => {
       try {
         const histData = await store.fetchSlice('trades_history.json');
+        if (!chartMount.isConnected) return;
         this.chartWidget = new HistoryChartWidget({
           mountEl: chartMount,
           title: 'Market Transactions History',
@@ -518,6 +539,11 @@ export class TradesView {
               label: 'Volume (PP)',
               yFormatter: (v) => formatCompact(v),
               itemFormatter: (v) => formatCompact(v),
+            },
+            {
+              key: 'hourly_units',
+              label: 'Volume (pcs)',
+              yFormatter: v => formatCompact(v),
             },
             {
               key: 'hourly_vwap',
@@ -542,6 +568,12 @@ export class TradesView {
       } catch (err) {
         chartMount.innerHTML = `<div class="skeleton-loader">Failed to load trades history: ${escapeHtml(err.message)}</div>`;
       }
-    });
+    };
+    const ensure = () => pending ||= load();
+    this.cancelObserver = observeOnce(chartMount, ensure);
+    this.loadChart = async () => {
+      await ensure();
+      if (chartMount.isConnected) (chartMount.querySelector('.chart-panel') || chartMount).scrollIntoView({block:'start'});
+    };
   }
 }

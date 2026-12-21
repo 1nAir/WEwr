@@ -41,6 +41,10 @@ function fmtPcs(val) {
 export class LeaderboardsView {
   constructor(mountEl) {
     this.mountEl = mountEl;
+    this.mobile = matchMedia('(max-width: 768px)');
+    this.mobile.addEventListener('change', () => {
+      if (this.data) this.render();
+    });
     this.data = null;
     this.scope = 'all'; // 'all' | 'item'
     this.selectedItem = 'steel';
@@ -356,7 +360,7 @@ export class LeaderboardsView {
   }
 
   renderLeaderboardRows(board) {
-    const isMobile = typeof window !== 'undefined' && window.innerWidth <= 768;
+    const isMobile = this.mobile.matches;
     const colSpan = this.scope === 'all' && !isMobile ? 4 : 3;
     const list = board.list || [];
     if (!list.length) {
@@ -380,7 +384,7 @@ export class LeaderboardsView {
       const secondaryStr = board.secondaryFormat(entry.sub_value, entry);
 
       rowsHtml.push(`
-        <tr class="item-row ${isExpanded ? 'expanded' : ''}" data-lb-row="${escapeHtml(rowKey)}">
+        <tr tabindex="0" aria-expanded="${isExpanded}" class="item-row ${isExpanded ? 'expanded' : ''}" data-lb-row="${escapeHtml(rowKey)}">
           <td class="text-center">
             <span class="rank-badge ${rankClass}">#${rank}</span>
           </td>
@@ -413,6 +417,8 @@ export class LeaderboardsView {
         <tr class="drawer-row">
           <td colspan="${colSpan}">
             <div class="drawer-container">
+            <strong style="overflow-wrap:anywhere">${escapeHtml(entry.name || 'Unknown')}</strong>
+            ${this.scope === 'item' ? store.watchButton(this.selectedItem) : ''}
               <span class="text-muted">No per-commodity breakdown available.</span>
             </div>
           </td>
@@ -456,6 +462,8 @@ export class LeaderboardsView {
       <tr class="drawer-row">
         <td colspan="${colSpan}">
           <div class="drawer-container">
+            <strong style="overflow-wrap:anywhere">${escapeHtml(entry.name || 'Unknown')}</strong>
+            ${this.scope === 'item' ? store.watchButton(this.selectedItem) : ''}
             <div class="top3-strip-label">
               <span>Commodity Breakdown (${breakdown.length} item${breakdown.length > 1 ? 's' : ''})</span>
             </div>

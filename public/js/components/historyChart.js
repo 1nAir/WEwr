@@ -1,3 +1,4 @@
+import { chartActions } from './chartActions.js';
 import { store } from '../store.js';
 import { buildLinearTimeTicks, escapeHtml, renderItemName } from '../utils/format.js';
 
@@ -76,8 +77,10 @@ export class HistoryChartWidget {
     this.title = title;
     this.periods = periods;
     this.metrics = metrics;
-    this.activePeriod = defaultPeriod;
+    const pref = store.prefs.chartPrefs[title];
+    this.activePeriod = periods.some(p=>p.key===pref?.period) ? pref.period : defaultPeriod;
     this.activeMetric = defaultMetric || (metrics[0] && metrics[0].key) || '';
+    if (metrics.some(m=>m.key===pref?.metric)) this.activeMetric = pref.metric;
     this.includeCases = includeCases;
     this.historyKey = historyKey;
     this.customEntities = customEntities;
@@ -95,6 +98,7 @@ export class HistoryChartWidget {
   }
 
   destroy() {
+    this.cleanActions?.();
     if (this.chartInstance) {
       this.chartInstance.destroy();
       this.chartInstance = null;
@@ -162,7 +166,7 @@ export class HistoryChartWidget {
     return Object.keys(itemsMap)
       .filter((code) => {
         const meta = this.getEntityMeta(code);
-        return this.includeCases || meta.pp > 0;
+        return meta.pp > 0 || (this.includeCases && !['total_pp','hourly_pp'].includes(this.activeMetric));
       })
       .sort((a, b) => {
         const idxA = orderIdx.has(a) ? orderIdx.get(a) : 999;
@@ -213,11 +217,11 @@ export class HistoryChartWidget {
     const arr = this.resolveItemSeries(itemsMap[code], meta);
     for (let i = arr.length - 1; i >= 0; i--) {
       const v = arr[i];
-      if (v !== null && v !== undefined && v !== 0) {
+      if (v !== null && v !== undefined) {
         return Number(v);
       }
     }
-    return 0;
+    return null;
   }
 
   isolateEntity(code) {
@@ -232,6 +236,7 @@ export class HistoryChartWidget {
   }
 
   renderShell() {
+    this.cleanActions?.();
     if (!this.mountEl) return;
 
     const periodBtns = this.periods
@@ -304,7 +309,7 @@ export class HistoryChartWidget {
             ${iconOrBadgeHtml}
             <span class="chart-chip-name">${renderItemName(meta)}</span>
             <span class="chart-chip-val mono" data-chip-val="${escapeHtml(code)}">
-              ${latestVal ? escapeHtml(this.formatItemVal(latestVal, meta)) : '—'}
+              ${latestVal != null ? escapeHtml(this.formatItemVal(latestVal, meta)) : '—'}
             </span>
           </button>
         `;
@@ -339,12 +344,19 @@ export class HistoryChartWidget {
     `;
 
     this.bindEvents();
+    chartActions(this);
+  }
+
+  savePreference() {
+    store.save({chartPrefs: {...store.prefs.chartPrefs,
+      [this.title]: {metric:this.activeMetric,period:this.activePeriod}}});
   }
 
   bindEvents() {
     this.mountEl.querySelectorAll('[data-period]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.activePeriod = btn.dataset.period;
+        this.savePreference();
         this.mountEl
           .querySelectorAll('[data-period]')
           .forEach((b) => b.classList.toggle('active', b === btn));
@@ -354,11 +366,13 @@ export class HistoryChartWidget {
 
     this.mountEl.querySelectorAll('[data-metric]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        const expanded = !!this.closeFull;
         this.activeMetric = btn.dataset.metric;
-        this.mountEl
-          .querySelectorAll('[data-metric]')
-          .forEach((b) => b.classList.toggle('active', b === btn));
-        this.updateChart();
+        this.savePreference();
+        this.solo = false;
+        this.restore = null;
+        this.setData(this.historyData);
+        if (expanded) this.mountEl.querySelector('[aria-label="Fullscreen"]').click();
         this.updateChipValues(null);
       });
     });
@@ -578,6 +592,17 @@ export class HistoryChartWidget {
       startIdx = found >= 0 ? found : Math.max(0, rawLabels.length - 48);
     }
 
+    const tools = this.mountEl.querySelector('.chart-actions');
+    tools.querySelector('small')?.remove();
+    if (this.activeMetric === 'buy_pressure_pct' && !pObj.hours) {
+      const first = rawLabels.findIndex((_,i)=>Object.values(itemsMap).some(s=>Number.isFinite(s.buy_pressure_pct?.[i])));
+      if (first>=0) {
+        startIdx = first;
+        const badge = document.createElement('small');
+        badge.textContent = 'From ' + new Date(rawLabels[first]*1000).toLocaleDateString();
+        tools.prepend(badge);
+      }
+    }
     const slicedTimestamps = rawLabels.slice(startIdx).map((ts) => Number(ts));
     const xMin = slicedTimestamps[0];
     const xMax = slicedTimestamps[slicedTimestamps.length - 1];
@@ -615,7 +640,7 @@ export class HistoryChartWidget {
 
       const slicedPoints = rawSeries.slice(startIdx).map((v, k) => ({
         x: slicedTimestamps[k],
-        y: v === 0 || v === null || v === undefined ? null : Number(v),
+        y: ((v === 0 && ['hourly_vwap','min_pp','max_pp'].includes(this.activeMetric))) || v === null || v === undefined ? null : Number(v),
       }));
 
       datasets.push({
@@ -628,7 +653,7 @@ export class HistoryChartWidget {
         pointRadius: 0,
         pointHoverRadius: 4,
         tension: 0.25,
-        spanGaps: true,
+        spanGaps: false,
         hidden: this.hiddenItems.has(code),
       });
     }

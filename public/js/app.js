@@ -1,4 +1,6 @@
 import { GUIDE_CONTENT, GUIDE_TITLES } from './config.js';
+import { FavoritesView } from './views/favoritesView.js';
+import { InsightsView } from './views/insightsView.js';
 import { store } from './store.js';
 import { timeAgo } from './utils/format.js';
 import { ProfitabilityView } from './views/profitabilityView.js';
@@ -32,175 +34,140 @@ class WealthrateApp {
       document.getElementById('companies-mount')
     );
 
+    this.views = {
+      profitability: this.profitabilityView, orderbook: this.orderbookView,
+      trades: this.tradesView, leaderboards: this.leaderboardsView, companies: this.companiesView,
+      signals: this.analyticsView,
+      results: new InsightsView('results'), events: new InsightsView('events'),
+      favorites: new FavoritesView(),
+    };
+    this._routeSeq = 0;
     this.loadedViews = new Set();
     this._lastRouteKey = null;
   }
 
   async start() {
+    document.addEventListener('keydown', e => {
+      if (['Enter',' '].includes(e.key) && e.target.matches('th[tabindex],tr.item-row[tabindex]')) {
+        e.preventDefault();
+        e.target.click();
+      }
+    });
     this.bindGlobalNavigation();
     this.bindUtilityActions();
 
-    await store.ensureMeta();
-    this.updateTimestampDisplay();
-
     window.addEventListener('hashchange', () => this.handleRouteChange());
+    window.addEventListener('preferences', () => this.updateTimestampDisplay());
+    setInterval(() => this.updateTimestampDisplay(), 60000);
+    document.addEventListener('visibilitychange', () => this.updateTimestampDisplay());
+    document.addEventListener('click', e => {
+      const button = e.target.closest('[data-watch]');
+      if (!button) return;
+      const code = decodeURIComponent(button.dataset.watch);
+      const items = new Set(store.prefs.favorites);
+      if (items.has(code)) items.delete(code);
+      else items.add(code);
+      store.save({favorites: [...items]});
+    }, true);
     await this.handleRouteChange();
   }
 
   parseHash() {
-    const raw = (window.location.hash || '#profitability').slice(1);
-    const [pathPart, queryPart] = raw.split('?');
-    const segments = pathPart.split('/').filter(Boolean);
-    const params = new URLSearchParams(queryPart || '');
-
-    if (segments[0] === 'market') {
-      const sub = ['orderbook', 'trades', 'leaderboards', 'analytics'].includes(segments[1])
-        ? segments[1]
-        : store.state.marketSubtab || 'orderbook';
-      return { section: 'market', subtab: sub, params };
+    if (location.hash.split('?')[0] === '#market/analytics') {
+      history.replaceState(null, '', location.hash.replace('#market/analytics','#analytics/signals'));
     }
-    if (segments[0] === 'companies') {
-      const sub = ['items', 'countries'].includes(segments[1])
-        ? segments[1]
-        : store.state.companiesSubtab || 'items';
-      return { section: 'companies', subtab: sub, params };
-    }
-    return { section: 'profitability', subtab: null, params };
+    const [path, query] = location.hash.slice(1).split('?');
+    const [area, tab] = path.split('/');
+    const routes = {
+      profitability: [], market: ['orderbook','trades','leaderboards'],
+      analytics: ['signals','results','events'], companies: ['items','countries'], favorites: [],
+    };
+    const section = Object.hasOwn(routes, area) ? area : 'profitability';
+    const options = routes[section];
+    return {section, subtab: options.includes(tab) ? tab : options[0], params: new URLSearchParams(query)};
   }
 
-  async handleRouteChange(forceRefresh = false) {
-    const { section, subtab, params } = this.parseHash();
+  async handleRouteChange(force = false) {
+    document.querySelector('.chart-expanded [aria-label="Exit fullscreen"]')?.click();
+    const seq = ++this._routeSeq;
+    const {section, subtab, params} = this.parseHash();
+    const key = ['analytics','market'].includes(section) ? subtab : section;
+    const target = params.get('item');
     store.state.section = section;
-    if (section === 'market' && subtab) {
-      store.state.marketSubtab = subtab;
-    } else if (section === 'companies' && subtab) {
-      store.state.companiesSubtab = subtab;
-    }
-
-    // Sync top navigation buttons & section visibility
-    document.querySelectorAll('.nav-tab[data-section]').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.section === section);
+    if (subtab) store.state[section + 'Subtab'] = subtab;
+    const status = document.getElementById('route-status');
+    const root = document.getElementById('view-' + section);
+    document.querySelectorAll('.view-section, .market-subview').forEach(el => {
+      el.hidden = true;
+      el.classList.remove('active');
     });
-
-    const profSection = document.getElementById('view-profitability');
-    const mktSection = document.getElementById('view-market');
-    const compSection = document.getElementById('view-companies');
-    if (profSection) profSection.hidden = section !== 'profitability';
-    if (mktSection) mktSection.hidden = section !== 'market';
-    if (compSection) compSection.hidden = section !== 'companies';
-
-    const targetItem = params.get('item');
-    const routeKey = `${section}/${subtab || ''}`;
-    const routeChanged = this._lastRouteKey !== null && this._lastRouteKey !== routeKey;
-    this._lastRouteKey = routeKey;
-
-    if (!forceRefresh && (routeChanged || (section === 'market' && subtab === 'leaderboards'))) {
-      if (!targetItem || (section === 'market' && subtab === 'leaderboards')) {
-        window.scrollTo({ top: 0, behavior: 'instant' });
-      }
-    }
-
-    if (section === 'profitability') {
-      if (forceRefresh || !this.loadedViews.has('profitability')) {
-        await this.profitabilityView.init(forceRefresh);
-        this.loadedViews.add('profitability');
-      }
-      if (targetItem) {
-        this.profitabilityView.focusItem(targetItem);
-      }
-    } else if (section === 'companies') {
-      const activeCompSub = store.state.companiesSubtab || 'items';
-      if (forceRefresh || !this.loadedViews.has('companies')) {
-        await this.companiesView.init(forceRefresh, activeCompSub);
-        this.loadedViews.add('companies');
-      } else {
-        this.companiesView.setSubtab(activeCompSub);
-      }
-      if (targetItem && activeCompSub === 'items') {
-        this.companiesView.focusItem(targetItem);
-      }
-    } else if (section === 'market') {
-      const activeSub = store.state.marketSubtab || 'orderbook';
-
-      document.querySelectorAll('.subnav-pill[data-subtab]').forEach((btn) => {
-        btn.classList.toggle('active', btn.dataset.subtab === activeSub);
-      });
-
-      const subviews = {
-        orderbook: document.getElementById('subview-orderbook'),
-        trades: document.getElementById('subview-trades'),
-        leaderboards: document.getElementById('subview-leaderboards'),
-        analytics: document.getElementById('subview-analytics'),
-      };
-      for (const [k, el] of Object.entries(subviews)) {
-        if (el) el.hidden = k !== activeSub;
-      }
-
-      if (activeSub === 'orderbook') {
-        if (forceRefresh || !this.loadedViews.has('orderbook')) {
-          await this.orderbookView.init(forceRefresh);
-          this.loadedViews.add('orderbook');
-        }
-        if (targetItem) this.orderbookView.focusItem(targetItem);
-      } else if (activeSub === 'trades') {
-        if (forceRefresh || !this.loadedViews.has('trades')) {
-          await this.tradesView.init(forceRefresh);
-          this.loadedViews.add('trades');
-        }
-        if (targetItem || params.get('window')) {
-          this.tradesView.focusItem(targetItem, params.get('window'));
-        }
-      } else if (activeSub === 'leaderboards') {
-        if (forceRefresh || !this.loadedViews.has('leaderboards')) {
-          await this.leaderboardsView.init(forceRefresh);
-          this.loadedViews.add('leaderboards');
-        }
-        if (targetItem || params.get('mode') || params.get('window')) {
-          this.leaderboardsView.applyDeepLink({
-            item: targetItem,
-            mode: params.get('mode'),
-            window: params.get('window'),
-          });
-        }
-      } else if (activeSub === 'analytics') {
-        if (forceRefresh || !this.loadedViews.has('analytics')) {
-          await this.analyticsView.init(forceRefresh);
-          this.loadedViews.add('analytics');
-        }
-        if (targetItem) this.analyticsView.focusItem(targetItem);
-      }
-    }
-
-    if (!store.meta) {
-      await store.ensureMeta(forceRefresh);
-    }
+    document.querySelectorAll('.nav-tab, .subnav-pill[data-subtab]').forEach(el => {
+      const active = el.dataset.section ? el.dataset.section === section : el.dataset.subtab === subtab;
+      el.classList.toggle('active', active);
+      if (active) el.setAttribute('aria-current','page');
+      else el.removeAttribute('aria-current');
+    });
+    status.hidden = false;
+    status.textContent = 'Loading…';
     this.updateTimestampDisplay();
+    if (key !== this._lastRouteKey) window.scrollTo(0,0);
+    this._lastRouteKey = key;
+    const view = this.views[key];
+    try {
+      await store.ensureMeta(force);
+      if (seq !== this._routeSeq) return;
+      const refresh = force || !this.loadedViews.has(key) || ['favorites','results','events'].includes(key);
+      if (refresh) {
+        const slice = ({signals:'analytics',results:'analytics_results',events:'analytics_results',favorites:'summary'})[key] || key;
+        await store.fetchSlice(slice + '.json', force);
+        if (seq !== this._routeSeq) return;
+      }
+      status.hidden = true;
+      root.hidden = false;
+      root.classList.add('active');
+      if (key !== section) {
+        const panel = document.getElementById('subview-' + (key === 'signals' ? 'analytics' : key));
+        panel.hidden = false;
+        panel.classList.add('active');
+      }
+      if (refresh) {
+        await view.init(false, subtab);
+        if (seq !== this._routeSeq) return;
+        this.loadedViews.add(key);
+      } else if (section === 'companies') view.setSubtab(subtab);
+      if (key === 'leaderboards') {
+        if (params.size) view.applyDeepLink({item:target,mode:params.get('mode'),window:params.get('window')});
+      } else if (key === 'trades' && params.size) view.focusItem(target,params.get('window'));
+      else if (target && Object.hasOwn(store.meta.items,target) && subtab !== 'countries') {
+        view.focusItem?.(target, params);
+      }
+      this.updateTimestampDisplay();
+    } catch (error) {
+      if (seq !== this._routeSeq) return;
+      root.hidden = true;
+      status.hidden = false;
+      status.innerHTML = '<h2>Market data unavailable</h2><p>Check your connection and try again.</p><button class="action">Retry</button>';
+      status.querySelector('button').onclick = () => this.handleRouteChange(true);
+    }
   }
 
   updateTimestampDisplay() {
     const meta = store.meta;
-    if (!meta || !meta.timestamps) return;
-
-    const section = store.state.section;
-    const sub = store.state.marketSubtab;
-    const tsKey =
-      section === 'profitability'
-        ? 'profitability'
-        : section === 'companies'
-          ? 'companies'
-          : sub || 'orderbook';
-    const ts = meta.timestamps[tsKey] || meta.generated_at;
-
-    const headerText = document.getElementById('header-updated-text');
-    if (headerText) {
-      headerText.textContent = `Updated ${timeAgo(ts)}`;
-    }
-
-    const footerSync = document.getElementById('footer-sync-info');
-    if (footerSync && ts) {
-      const dateStr = new Date(ts * 1000).toLocaleString();
-      footerSync.textContent = `Snapshot: ${dateStr}`;
-    }
+    const {section, marketSubtab} = store.state;
+    const key = section === 'market' ? marketSubtab : section === 'favorites' ? 'orderbook' : section;
+    const ts = meta?.timestamps?.[key];
+    document.getElementById('header-updated-text').textContent = `Updated ${timeAgo(ts)}`;
+    document.getElementById('footer-sync-info').textContent = ts ? 'Snapshot · ' + new Date(ts*1000).toLocaleString() : '—';
+    const fav = document.getElementById('my-market');
+    fav.classList.toggle('active', section === 'favorites');
+    fav.classList.toggle('unread', store.prefs.favorites.some(code =>
+      meta?.last_event_ts_by_item?.[code] > store.prefs.last_seen_events_ts));
+    document.querySelectorAll('[data-watch]').forEach(el => {
+      const on = store.prefs.favorites.includes(decodeURIComponent(el.dataset.watch));
+      el.setAttribute('aria-pressed', String(on));
+      el.textContent = on ? '★ Watching' : '☆ Watch';
+    });
+    if (section === 'favorites') this.views.favorites.updateFreshness();
   }
 
   bindGlobalNavigation() {
@@ -217,7 +184,7 @@ class WealthrateApp {
       });
     });
 
-    document.querySelectorAll('.subnav-pill[data-subtab]').forEach((btn) => {
+    document.querySelectorAll('#view-market .subnav-pill[data-subtab]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const sub = btn.dataset.subtab;
         window.location.hash = `#market/${sub}`;
@@ -248,23 +215,20 @@ class WealthrateApp {
 
     if (guideBtn && modal && modalBody) {
       guideBtn.addEventListener('click', () => {
-        const key =
-          store.state.section === 'profitability'
-            ? 'profitability'
-            : store.state.section === 'companies'
-              ? 'companies'
-              : store.state.marketSubtab || 'orderbook';
+        const key = store.state.section === 'market' ? store.state.marketSubtab : store.state.section;
         if (modalTitle) {
           modalTitle.textContent = GUIDE_TITLES[key] || 'Guide & Formulas';
         }
         modalBody.innerHTML = GUIDE_CONTENT[key] || GUIDE_CONTENT.profitability;
         modal.hidden = false;
+        closeGuideBtn.focus();
       });
     }
 
     if (closeGuideBtn && modal) {
       closeGuideBtn.addEventListener('click', () => {
         modal.hidden = true;
+        guideBtn.focus();
       });
     }
 
@@ -273,8 +237,17 @@ class WealthrateApp {
         if (e.target === modal) modal.hidden = true;
       });
       document.addEventListener('keydown', (e) => {
+        if (e.key === 'Tab' && !modal.hidden) {
+          const nodes = [...modal.querySelectorAll('button, a[href], input, select')];
+          const edge = e.shiftKey ? nodes[0] : nodes.at(-1);
+          if (document.activeElement === edge) {
+            e.preventDefault();
+            (e.shiftKey ? nodes.at(-1) : nodes[0]).focus();
+          }
+        }
         if (e.key === 'Escape' && !modal.hidden) {
           modal.hidden = true;
+        guideBtn.focus();
         }
       });
     }
