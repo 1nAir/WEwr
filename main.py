@@ -1,7 +1,10 @@
 import argparse
+from pathlib import Path
+from src import market_exports
 from functools import partial
 import http.server
 import logging
+from src import research_archive as research
 import socketserver
 import subprocess
 import sys
@@ -75,6 +78,7 @@ def run_trades(client: TRPCClient) -> None:
         max_lookback_hours=24,
     )
 
+    market_exports.update_windows(Path(config.DATA_STORE_DIR), latest_trades, analyzer.new_trades, daily_stats)
     Storage.save_latest_trades(latest_trades)
     Storage.save_daily_trader_stats(daily_stats)
     logger.info(f"Saved latest market trades and daily stats to {config.LATEST_TRADES_FILE}")
@@ -264,6 +268,7 @@ def main() -> None:
             logger.critical(f"Failed to initialize API client: {e}")
             sys.exit(1)
 
+    research.current = research.Run() if args.task == "all" else None
     try:
         if args.task == "companies" or (args.task == "all" and not args.skip_companies):
             run_companies(client)

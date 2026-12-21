@@ -2,8 +2,7 @@ name: Maintenance - Squash Data History
 
 on:
   schedule:
-    # Run at 03:00 UTC on the 1st day of every month
-    - cron: '0 3 1 * *'
+    - cron: '0 3 * * *'
   workflow_dispatch:
 
 concurrency:
@@ -16,22 +15,32 @@ permissions:
 jobs:
   squash:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 20
 
     steps:
-    - name: Checkout data branch
-      uses: actions/checkout@v4
+    - uses: actions/checkout@v4
+    - uses: actions/checkout@v4
       with:
         ref: data
+        path: data_branch
         fetch-depth: 1
-
-    - name: Squash history to single commit
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Verify and archive sealed months when enabled
+      env:
+        GH_TOKEN: ${{ github.token }}
+        ENABLE_RESEARCH_RELEASES: ${{ vars.ENABLE_RESEARCH_RELEASES }}
+        HOT_DAYS: ${{ vars.RESEARCH_HOT_DAYS }}
+        TRACES_HOT_DAYS: ${{ vars.RESEARCH_TRACES_HOT_DAYS }}
+      run: python scripts/data_pipeline.py rotate
+    - name: Compact only the checked out data revision
+      working-directory: data_branch
       run: |
-        git config --global user.name 'github-actions[bot]'
-        git config --global user.email 'github-actions[bot]@users.noreply.github.com'
-        git checkout --orphan temp_data_squash
+        git config user.name 'github-actions[bot]'
+        git config user.email 'github-actions[bot]@users.noreply.github.com'
+        expected=$(git rev-parse HEAD)
         git add -A
-        git commit -m "chore(data): monthly history squash and repository optimization"
-        git branch -M temp_data_squash data
-        git push origin data --force
-
+        tree=$(git write-tree)
+        next=$(git commit-tree "$tree" -m "chore: compact daily data")
+        git push --force-with-lease=refs/heads/data:"$expected" origin "$next":refs/heads/data

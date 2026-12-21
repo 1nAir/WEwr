@@ -7,6 +7,7 @@ from src import config
 from src.api_client import TRPCClient
 from src.entity_resolver import EntityResolver
 from src.storage import Storage
+from src import market_exports as views, research_archive as research
 from src.transaction_collector import build_checkpoints, collect_trades, trade_time
 
 logger = logging.getLogger(__name__)
@@ -191,6 +192,7 @@ class MarketTradesAnalyzer:
 
         checkpoints = build_checkpoints(cache, cutoff)
         fetched, next_checkpoints = collect_trades(self.client, checkpoints)
+        fetched = views.split_scan(fetched, checkpoints, next_checkpoints, now)
 
         # Deduplicate before updating daily aggregates, not just the rolling raw
         # cache. The collector includes previously unseen IDs at timestamp ties.
@@ -205,7 +207,7 @@ class MarketTradesAnalyzer:
         merged_by_id = {}
         for tx in new_trades + existing_raw_trades:
             tid = tx.get("_id")
-            if tid and tid not in merged_by_id and trade_time(tx["createdAt"]) >= cutoff:
+            if tid and tid not in merged_by_id and cutoff < trade_time(tx["createdAt"]) <= now:
                 merged_by_id[tid] = tx
         merged_raw_trades = sorted(
             merged_by_id.values(),
@@ -229,12 +231,7 @@ class MarketTradesAnalyzer:
         dirty_days: set[str] = set()
 
         for tx in new_trades:
-            created_str = tx.get("createdAt", "")
-            day_key = (
-                created_str[:10]
-                if len(created_str) >= 10
-                else now.strftime("%Y-%m-%d")
-            )
+            day_key = trade_time(tx["createdAt"]).date().isoformat()
             dirty_days.add(day_key)
             day_entry = days_dict.setdefault(day_key, {})
 
@@ -491,6 +488,8 @@ class MarketTradesAnalyzer:
                 spark_24h = [vwap, vwap]
 
             items_summary[code] = {
+                **views.top_shares(buyer_money_map.values(), seller_money_map.values(), total_money),
+                "active_participants_24h": research.participants(trades),
                 "total_units": total_units,
                 "pp_per_unit": pp_per_unit,
                 "total_pp": total_pp,
@@ -516,15 +515,7 @@ class MarketTradesAnalyzer:
             )
             day_tx_map[d] = profile_tx_count
 
-        # Use latest recorded day as reference when offline so 7d/30d windows remain anchored
-        ref_dt = now
-        if not new_trades and days_dict:
-            latest_day_key = max(days_dict.keys())
-            try:
-                ref_dt = datetime.fromisoformat(f"{latest_day_key}T23:59:59+00:00")
-            except Exception:
-                ref_dt = now
-
+        self.new_trades = new_trades
         archive = daily_stats.get("archive") or {}
         archive_days_count = int(archive.get("days_count", 0) or 0)
 
@@ -549,8 +540,8 @@ class MarketTradesAnalyzer:
                 if p_key == "all":
                     matching_days = sorted(days_dict.keys())
                 else:
-                    p_cutoff_day = (ref_dt - timedelta(days=days_count)).strftime("%Y-%m-%d")
-                    matching_days = sorted([d for d in days_dict.keys() if d >= p_cutoff_day])
+                    p_cutoff_day = (now - timedelta(days=days_count)).strftime("%Y-%m-%d")
+                    matching_days = sorted([d for d in days_dict.keys() if p_cutoff_day <= d < now.date().isoformat()])
                 include_archive = p_key == "all" and archive_days_count > 0
 
                 p_item_stats = defaultdict(
@@ -574,8 +565,7 @@ class MarketTradesAnalyzer:
                 p_market_tx = sum(day_tx_map.get(d, 0) for d in matching_days)
                 if include_archive:
                     p_market_tx += int(archive.get("tx_count", 0) or 0)
-                if p_market_tx < len(merged_raw_trades):
-                    p_market_tx = max(p_market_tx, len(merged_raw_trades))
+
 
                 p_item_prices = defaultdict(list)
 
@@ -688,10 +678,6 @@ class MarketTradesAnalyzer:
                     pp = it_s["pp"]
                     pp_per_unit = config.ALL_ITEMS_PP.get(code, 0)
                     vwap = round(m / u, 3) if u > 0 else 0.0
-                    base_item = items_summary.get(code, {})
-                    base_u = base_item.get("total_units", 0)
-                    base_tx = base_item.get("tx_count", 0)
-
                     # Build real Volume Profile & POC for this period
                     p_profile = []
                     p_poc_price = 0.0
@@ -717,21 +703,15 @@ class MarketTradesAnalyzer:
                                     "trades_count": int(d_lvl["count"]),
                                 }
                             )
-                    else:
-                        p_profile = base_item.get("price_profile", [])
-                        p_poc_price = base_item.get("poc_price", 0.0)
-
-                    est_tx = max(
-                        base_tx, sum(lvl.get("trades_count", 0) for lvl in p_profile)
-                    )
+                    est_tx = sum(lvl.get("trades_count", 0) for lvl in p_profile)
 
                     prices_list = p_item_prices.get(code, [])
                     if prices_list:
                         min_p = round(min(prices_list), 3)
                         max_p = round(max(prices_list), 3)
                     else:
-                        min_p = base_item.get("min_price", 0.0)
-                        max_p = base_item.get("max_price", 0.0)
+                        min_p = 0.0
+                        max_p = 0.0
 
                     # Build period-specific chronological VWAP sparkline
                     p_spark = []
@@ -745,8 +725,6 @@ class MarketTradesAnalyzer:
                         ds = p_day_series[code].get(d_key)
                         if ds and ds["units"] > 0:
                             p_spark.append(round(ds["money"] / ds["units"], 3))
-                    if len(p_spark) < 2:
-                        p_spark = base_item.get("sparkline_vwap", [vwap, vwap])
 
                     # Build period-specific Top-3 Buyers & Top-3 Sellers
                     p_top_buyers = []
@@ -806,6 +784,10 @@ class MarketTradesAnalyzer:
                         )
 
                     p_items_formatted[code] = {
+                        **views.top_shares(
+                            [v["money"] for v in p_buyer_stats[code].values()],
+                            [v["money"] for v in p_seller_stats[code].values()], m,
+                        ),
                         "total_units": u,
                         "total_pp": pp,
                         "total_money": m,
@@ -868,6 +850,9 @@ class MarketTradesAnalyzer:
             "raw_trades": merged_raw_trades,
         }
 
+        if research.current is not None:
+            research.current.new = new_trades
+            research.current.scan_ok = True
         return latest_market_trades, daily_stats
 
     @staticmethod

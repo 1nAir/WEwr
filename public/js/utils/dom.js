@@ -23,6 +23,7 @@ export function observeOnce(element, callback, rootMargin = '220px') {
   );
 
   observer.observe(element);
+  return () => observer.disconnect();
 }
 
 export function isMobileViewport() {

@@ -21,18 +21,25 @@ jobs:
       with:
         fetch-depth: 1
 
+    - name: Choose active UTC segments
+      id: days
+      run: |
+        echo "today=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+        echo "yesterday=$(date -u -d yesterday +%F)" >> "$GITHUB_OUTPUT"
     - name: Checkout data branch
       uses: actions/checkout@v4
       with:
         ref: data
         path: data_branch
+        sparse-checkout-cone-mode: false
+        sparse-checkout: |
+          /data_store/
+          /public/data/
+          !/data_store/research_daily/**
+          /data_store/research_daily/manifest.json
+          /data_store/research_daily/*/${{ steps.days.outputs.today }}.json.gz
+          /data_store/research_daily/*/${{ steps.days.outputs.yesterday }}.json.gz
         fetch-depth: 1
-
-    - name: Restore existing data store from data branch
-      run: |
-        mkdir -p data_store public/data
-        cp -rf data_branch/data_store/* data_store/ 2>/dev/null || true
-        rm -f data_store/player_meta_cache.json data_branch/data_store/player_meta_cache.json 2>/dev/null || true
 
     - name: Set up Python
       uses: actions/setup-python@v5
@@ -43,43 +50,24 @@ jobs:
     - name: Install dependencies
       run: pip install -r requirements.txt
 
+    - name: Restore and validate data
+      run: python scripts/data_pipeline.py restore market
+
+    - uses: actions/cache@v4
+      with:
+        path: .order-age/state.json.gz
+        key: order-age-v1-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: order-age-v1-
     - name: Execute market & profitability analyzers and build static JSON slices
       env:
+        ORDER_AGE_CACHE: .order-age/state.json.gz
         WEALTHRATE1: ${{ secrets.WEALTHRATE1 }}
         WEALTHRATE2: ${{ secrets.WEALTHRATE2 }}
         WEALTHRATE3: ${{ secrets.WEALTHRATE3 }}
       run: python main.py --task all --skip-companies
 
-    - name: Commit and push results to data branch
+    - name: Publish validated outputs
       run: |
-        # Clean up any legacy v1 root JSONs so the data branch only stores v2 structure
-        rm -f data_branch/*.json 2>/dev/null || true
-        rm -rf data_branch/data_store data_branch/public
-        mkdir -p data_branch/data_store data_branch/public
-        cp -rf data_store/* data_branch/data_store/
-        cp -rf public/* data_branch/public/
-        cat << 'EOF' > data_branch/vercel.json
-        {
-          "outputDirectory": "public",
-          "git": {
-            "deploymentEnabled": false
-          },
-          "rewrites": [
-            {
-              "source": "/data/:file",
-              "destination": "https://raw.githubusercontent.com/1nAir/WEwr/data/public/data/:file"
-            }
-          ]
-        }
-        EOF
-        cd data_branch
-        git config --global user.name 'github-actions[bot]'
-        git config --global user.email 'github-actions[bot]@users.noreply.github.com'
-        git add -A
-        if ! git diff --staged --quiet; then
-          # Keep the data branch as a single fresh commit so its history (and clone/pull size) never grows
-          git checkout --orphan data_squashed
-          git commit -m "chore: update wealthrate v2 data"
-          git push --force origin data_squashed:data
-        fi
-
+        git -C data_branch config user.name 'github-actions[bot]'
+        git -C data_branch config user.email 'github-actions[bot]@users.noreply.github.com'
+        python scripts/data_pipeline.py publish market

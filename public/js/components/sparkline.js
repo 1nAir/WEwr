@@ -3,6 +3,7 @@
  * Supports 1 or 2 series (e.g. Min ₿/PP & Max ₿/PP, or Buy Depth & Sell Depth).
  */
 export function renderSparklineSvg({
+  labels = [],
   seriesA = [],
   seriesB = null,
   colorA = '#10b981',
@@ -28,35 +29,21 @@ export function renderSparklineSvg({
   const padY = 4;
   const usableH = height - padY * 2;
 
-  function toPoints(arr) {
-    if (arr.length < 2) return '';
-    return arr
-      .map((val, idx) => {
-        const x = (idx / (arr.length - 1)) * width;
-        const y = padY + usableH - ((val - minVal) / range) * usableH;
-        return `${x.toFixed(1)},${y.toFixed(1)}`;
-      })
-      .join(' ');
+  function line(series, color, dashed = false) {
+    let path = '', start = true;
+    for (const [i,v] of (series || []).entries()) {
+      if (!Number.isFinite(v)) {
+        start = true;
+        continue;
+      }
+      const ratio = labels.length === series.length && labels.at(-1)>labels[0]
+        ? (labels[i]-labels[0])/(labels.at(-1)-labels[0]) : i/Math.max(1,series.length-1);
+      const y = padY + usableH - ((v-minVal)/range)*usableH;
+      path += `${start?'M':'L'}${(ratio*width).toFixed(2)} ${y.toFixed(2)} `;
+      start = false;
+    }
+    return `<path d="${path}" fill="none" stroke="${color}" stroke-width="1.7" stroke-dasharray="${dashed?'3 2':'none'}"/>`;
   }
-
-  const ptsA = toPoints(cleanA);
-  const ptsB = cleanB.length >= 2 ? toPoints(cleanB) : '';
-
-  const areaPointsA = ptsA ? `0,${height} ${ptsA} ${width},${height}` : '';
-  const gradId = `spark-grad-${Math.random().toString(36).slice(2, 8)}`;
-
-  return `
-    <svg class="sparkline-svg" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none">
-      <defs>
-        <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="${colorA}" stop-opacity="0.28"/>
-          <stop offset="100%" stop-color="${colorA}" stop-opacity="0.0"/>
-        </linearGradient>
-      </defs>
-      ${areaPointsA ? `<polygon points="${areaPointsA}" fill="url(#${gradId})" />` : ''}
-      ${ptsB ? `<polyline fill="none" stroke="${colorB}" stroke-width="1.5" stroke-dasharray="2,2" points="${ptsB}" />` : ''}
-      ${ptsA ? `<polyline fill="none" stroke="${colorA}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" points="${ptsA}" />` : ''}
-    </svg>
-  `;
+  return `<svg class="sparkline-svg" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none">
+    ${line(seriesA,colorA)}${line(seriesB,colorB,true)}</svg>`;
 }
-

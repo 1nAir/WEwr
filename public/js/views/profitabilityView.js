@@ -10,6 +10,10 @@ import { HistoryChartWidget } from '../components/historyChart.js';
 export class ProfitabilityView {
   constructor(mountEl) {
     this.mountEl = mountEl;
+    this.mobile = matchMedia('(max-width: 768px)');
+    this.mobile.addEventListener('change', () => {
+      if (this.data) this.render();
+    });
     this.data = null;
     this.sortField = 'min_pp'; // 'min_pp' | 'max_pp' | 'forecast_24h'
     this.sortDesc = true;
@@ -34,6 +38,9 @@ export class ProfitabilityView {
   }
 
   render() {
+    this.cancelObserver?.();
+    this.chartWidget?.destroy();
+    this.chartWidget = null;
     if (!this.mountEl || !this.data) return;
 
     this.mountEl.innerHTML = `
@@ -41,21 +48,21 @@ export class ProfitabilityView {
         <table class="terminal-table prof-table">
           <thead>
             <tr>
-              <th class="prof-col-item ${this.sortField === 'forecast_24h' ? 'sorted' : ''}" data-mobile-sort="forecast_24h" style="text-align:left">
+              <th tabindex="0" aria-sort="${this.sortField === 'forecast_24h' ? (this.sortDesc ? 'descending' : 'ascending') : 'none'}" class="prof-col-item ${this.sortField === 'forecast_24h' ? 'sorted' : ''}" data-mobile-sort="forecast_24h" style="text-align:left">
                 <span class="desktop-only">Item</span>
                 <span class="mobile-only">Forecast ${this.renderSortArrow('forecast_24h')}</span>
               </th>
-              <th class="desktop-only-col sortable ${this.sortField === 'forecast_24h' ? 'sorted' : ''}" data-sort="forecast_24h" style="text-align:left" title="Sort by 24h Price Forecast score">
+              <th tabindex="0" aria-sort="${this.sortField === 'forecast_24h' ? (this.sortDesc ? 'descending' : 'ascending') : 'none'}" class="desktop-only-col sortable ${this.sortField === 'forecast_24h' ? 'sorted' : ''}" data-sort="forecast_24h" style="text-align:left" title="Sort by 24h Price Forecast score">
                 24h Forecast ${this.renderSortArrow('forecast_24h')}
               </th>
               <th style="text-align:right">
                 <span class="desktop-only">Bid / Ask (₿)</span>
                 <span class="mobile-only">Bid / Ask</span>
               </th>
-              <th class="sortable ${this.sortField === 'min_pp' ? 'sorted' : ''}" data-sort="min_pp" style="text-align:right">
+              <th tabindex="0" aria-sort="${this.sortField === 'min_pp' ? (this.sortDesc ? 'descending' : 'ascending') : 'none'}" class="sortable ${this.sortField === 'min_pp' ? 'sorted' : ''}" data-sort="min_pp" style="text-align:right">
                 Min ₿/PP ${this.renderSortArrow('min_pp')}
               </th>
-              <th class="sortable ${this.sortField === 'max_pp' ? 'sorted' : ''}" data-sort="max_pp" style="text-align:right">
+              <th tabindex="0" aria-sort="${this.sortField === 'max_pp' ? (this.sortDesc ? 'descending' : 'ascending') : 'none'}" class="sortable ${this.sortField === 'max_pp' ? 'sorted' : ''}" data-sort="max_pp" style="text-align:right">
                 Max ₿/PP ${this.renderSortArrow('max_pp')}
               </th>
             </tr>
@@ -88,12 +95,10 @@ export class ProfitabilityView {
       if (this.sortField === 'forecast_24h') {
         const sA = itemA.forecast_24h?.score;
         const sB = itemB.forecast_24h?.score;
-        const vA = Number.isFinite(Number(sA)) ? Number(sA) : -999;
-        const vB = Number.isFinite(Number(sB)) ? Number(sB) : -999;
-        const cmp = vA - vB;
-        if (cmp !== 0) return this.sortDesc ? -cmp : cmp;
-        const tie = (Number(itemA.min_pp) || 0) - (Number(itemB.min_pp) || 0);
-        return this.sortDesc ? -tie : tie;
+        const cmp = Number.isFinite(sA) && Number.isFinite(sB) ? Math.abs(sA) - Math.abs(sB) : 0;
+        if (Number.isFinite(sA) !== Number.isFinite(sB)) return Number.isFinite(sA) ? -1 : 1;
+        if (cmp) return this.sortDesc ? -cmp : cmp;
+        return (itemB.min_pp || 0) - (itemA.min_pp || 0) || a.localeCompare(b);
       }
       const cmp = (Number(itemA[this.sortField]) || 0) - (Number(itemB[this.sortField]) || 0);
       return this.sortDesc ? -cmp : cmp;
@@ -249,7 +254,7 @@ export class ProfitabilityView {
     const itemsMap = this.data.items || {};
     const codes = this.getSortedCodes();
 
-    const isMobile = typeof window !== 'undefined' && window.innerWidth <= 768;
+    const isMobile = this.mobile.matches;
     const colSpan = isMobile ? 4 : 5;
 
     if (!codes.length) {
@@ -273,7 +278,7 @@ export class ProfitabilityView {
       const maxPPClass = it.max_pp >= 0 ? 'text-buy' : 'text-sell';
 
       rowsHtml.push(`
-        <tr class="item-row ${isExpanded ? 'expanded' : ''}" data-item-row="${escapeHtml(code)}">
+        <tr tabindex="0" aria-expanded="${isExpanded}" class="item-row ${isExpanded ? 'expanded' : ''}" data-item-row="${escapeHtml(code)}">
           <td>
             <div class="product-cell">
               <span class="expand-caret">▶</span>
@@ -332,6 +337,7 @@ export class ProfitabilityView {
   renderExpandedDrawer(code, it, meta) {
     const spark = it.sparkline_7d || {};
     const sparkSvg = renderSparklineSvg({
+      labels: spark.labels,
       seriesA: spark.min_pp || [],
       seriesB: spark.max_pp || [],
       colorA: '#38bdf8',
@@ -375,14 +381,15 @@ export class ProfitabilityView {
     const encCode = encodeURIComponent(code);
     const crossLinksHtml = `
       <div class="drawer-cross-links">
+        ${store.watchButton(code)}
         <a href="#market/orderbook?item=${encCode}" class="drawer-quick-link" data-stop-prop="1">Order Book ↗</a>
         <a href="#market/trades?item=${encCode}" class="drawer-quick-link" data-stop-prop="1">Trades ↗</a>
-        <a href="#market/analytics?item=${encCode}" class="drawer-quick-link" data-stop-prop="1">Analytics ↗</a>
+        <a href="#analytics/signals?item=${encCode}" class="drawer-quick-link" data-stop-prop="1">Analytics ↗</a>
         <a href="#companies/items?item=${encCode}" class="drawer-quick-link" data-stop-prop="1">Companies ↗</a>
       </div>
     `;
 
-    const isMobile = typeof window !== 'undefined' && window.innerWidth <= 768;
+    const isMobile = this.mobile.matches;
     const colSpan = isMobile ? 4 : 5;
 
     return `
@@ -408,7 +415,7 @@ export class ProfitabilityView {
                   <span class="text-buy nowrap">Max ₿/PP: ${formatPPPrice(it.max_pp)}</span>
                 </div>
                 <div class="sparkline-canvas-wrap">
-                  ${sparkSvg}
+                  ${sparkSvg}${spark.span_hours < 164 ? `<small>${spark.span_hours}h available</small>` : ''}
                 </div>
               </div>
             </div>
@@ -502,9 +509,10 @@ export class ProfitabilityView {
     const chartMount = this.mountEl.querySelector('#profitability-history-mount');
     if (!chartMount) return;
 
-    observeOnce(chartMount, async () => {
+    this.cancelObserver = observeOnce(chartMount, async () => {
       try {
         const histData = await store.fetchSlice('profitability_history.json');
+        if (!chartMount.isConnected) return;
         this.chartWidget = new HistoryChartWidget({
           mountEl: chartMount,
           title: 'Profitability History',

@@ -1,4 +1,5 @@
 import { ForecastHistoryChart } from '../components/forecastHistoryChart.js';
+import { age, tier } from './favoritesView.js';
 import { store } from '../store.js';
 import {
   formatPrice,
@@ -21,7 +22,7 @@ export class AnalyticsView {
     this.historyData = null;
     this.loadError = null;
     this.filter = 'all'; // 'all' | 'strong' | 'hot'
-    this.sortField = 'abs_24h'; // 'abs_24h' | 'score_24h' | 'score_6h' | 'vol_spike_x'
+    this.sortField = 'score_24h'; // 'abs_24h' | 'score_24h' | 'score_6h' | 'vol_spike_x'
     this.sortDesc = true;
     this.expandedItems = new Set();
     this.historyChart = null;
@@ -36,38 +37,59 @@ export class AnalyticsView {
   async init(forceRefresh = false) {
     await store.ensureMeta(forceRefresh);
     this.loadError = null;
-    const [anRes, histRes] = await Promise.allSettled([
-      store.fetchSlice('analytics.json', forceRefresh),
-      store.fetchSlice('analytics_history.json', forceRefresh),
-    ]);
-
-    if (anRes.status === 'fulfilled') {
-      this.data = anRes.value;
-    } else {
-      this.data = null;
-      this.loadError = anRes.reason?.message || 'Analytics data unavailable';
-    }
-
-    this.historyData = histRes.status === 'fulfilled' ? histRes.value : null;
+    this.pendingJump = null;
+    this.data = await store.fetchSlice('analytics.json', forceRefresh);
+    this.historyData = null;
     this.render();
+    this.loadHistory();
   }
 
-  focusItem(code) {
-    if (!code || !this.data?.items?.[code]) return;
+  async loadHistory() {
+    const data = this.data;
+    try {
+      const history = await store.fetchSlice('analytics_history.json');
+      if (data !== this.data) return;
+      this.historyData = history;
+      this.mountHistoryChart();
+      if (store.state.section === 'analytics' && store.state.analyticsSubtab === 'signals') {
+        if (this.pendingJump) this.jump();
+        else if (this.scrollAfterLoad) this.historyChart?.mountEl.scrollIntoView({block:'start'});
+      }
+      this.scrollAfterLoad = false;
+    } catch {
+      const mount = this.mountEl.querySelector('#analytics-history-chart-mount');
+      if (!mount || data !== this.data) return;
+      mount.innerHTML = '<button class="action">Retry signal history</button>';
+      mount.firstChild.onclick = () => this.loadHistory();
+    }
+  }
+
+  jump() {
+    if (!this.pendingJump || !this.historyChart) return;
+    this.historyChart.jump(...this.pendingJump);
+    this.pendingJump = null;
+  }
+
+  focusItem(code, params = new URLSearchParams()) {
+    if (!this.data?.items?.[code]) return;
     this.chartState.item = code;
-    if (this.filter !== 'all') {
-      this.filter = 'all';
-      this.expandedItems.add(code);
-      this.render();
+    this.filter = 'all';
+    this.expandedItems.add(code);
+    this.render();
+    const h = params.get('horizon');
+    if (['6h','24h'].includes(h)) {
+      this.pendingJump = [h, Number(params.get('ts'))];
+      this.jump();
     } else {
-      this.expandedItems.add(code);
-      this.renderTableRows();
-      if (this.historyChart) this.historyChart.selectItem(code);
+      this.pendingJump = null;
+      this.mountEl.querySelector(`[data-an-row="${CSS.escape(code)}"]`)?.scrollIntoView({block:'center'});
     }
-    const row = this.mountEl?.querySelector(`[data-an-row="${CSS.escape(code)}"]`);
-    if (row) {
-      row.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
+  }
+
+  changed(it) {
+    return [it.forecast_6h,it.forecast_24h].some(f =>
+      Boolean(f?.tier) && f.prev_tier != null && f.tier_age_sec != null &&
+      !f.tier_age_lower_bound && f.tier_age_sec <= 3600);
   }
 
   getTierMeta(tier) {
@@ -120,7 +142,7 @@ export class AnalyticsView {
       if (t24 === 2 || t6 === 2) strong += 1;
       if (it.is_hot_anomaly) hot += 1;
     }
-    return { all: all.length, strong, hot };
+    return { all: all.length, strong, hot, changed: all.filter(it=>this.changed(it)).length };
   }
 
   getFilteredSortedItems() {
@@ -132,34 +154,17 @@ export class AnalyticsView {
           Math.abs(Number(it.forecast_6h?.tier || 0)) === 2
         );
       }
+      if (this.filter === 'changed') return this.changed(it);
       if (this.filter === 'hot') return Boolean(it.is_hot_anomaly);
       return true;
     });
 
-    const numOr = (val, fallback) =>
-      val !== null && val !== undefined && Number.isFinite(Number(val))
-        ? Number(val)
-        : fallback;
-
-    return filtered.sort((a, b) => {
-      let cmp = 0;
-      if (this.sortField === 'abs_24h') {
-        const a24 = Math.abs(numOr(a.forecast_24h?.score, -1));
-        const b24 = Math.abs(numOr(b.forecast_24h?.score, -1));
-        cmp = a24 - b24;
-        if (cmp === 0) {
-          cmp =
-            Math.abs(numOr(a.forecast_6h?.score, -1)) -
-            Math.abs(numOr(b.forecast_6h?.score, -1));
-        }
-      } else if (this.sortField === 'score_24h') {
-        cmp = numOr(a.forecast_24h?.score, -999) - numOr(b.forecast_24h?.score, -999);
-      } else if (this.sortField === 'score_6h') {
-        cmp = numOr(a.forecast_6h?.score, -999) - numOr(b.forecast_6h?.score, -999);
-      } else if (this.sortField === 'vol_spike_x') {
-        cmp = numOr(a.vol_spike_x, -1) - numOr(b.vol_spike_x, -1);
-      }
-
+    const value = it => this.sortField === 'vol_spike_x' ? it.vol_spike_x :
+      it[this.sortField === 'score_6h' ? 'forecast_6h' : 'forecast_24h']?.score;
+    return filtered.sort((a,b) => {
+      const x = value(a), y = value(b);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return Number(Number.isFinite(y)) - Number(Number.isFinite(x));
+      const cmp = Math.abs(x) - Math.abs(y);
       if (cmp === 0) {
         const metaA = store.getItemMeta(a.code);
         const metaB = store.getItemMeta(b.code);
@@ -241,8 +246,8 @@ export class AnalyticsView {
           </div>
         </div>
 
-        <div class="pulse-card pulse-card-hot">
-          <div class="pulse-card-label">🔥 Volume Anomalies (Vol 1h ≥ 3.0×)</div>
+        <div class="pulse-card pulse-card-hot ${hotCodes.length?'':'is-quiet'}" title="≥ 3.0× avg &amp; ≥ 5,000 ₿">
+          <div class="pulse-card-label">🔥 Hot Vol ${hotCodes.length?'':'· None'}</div>
           <div class="hot-anomalies-row">
             ${hotChipsHtml}
           </div>
@@ -254,7 +259,8 @@ export class AnalyticsView {
         <div class="analytics-filter-left">
           ${this.renderFilterPill('all', 'All', counts.all)}
           ${this.renderFilterPill('strong', 'Strong', counts.strong)}
-          ${this.renderFilterPill('hot', '🔥 Hot Vol', counts.hot)}
+          ${this.renderFilterPill('hot', 'Hot Vol', counts.hot)}
+          ${this.renderFilterPill('changed', 'Changed 1h', counts.changed)}
         </div>
         <button type="button" class="filter-pill quick-jump-pill" data-action="jump-analytics-history" title="Jump to Live Forecast History chart">
           📈 History ↓
@@ -269,13 +275,13 @@ export class AnalyticsView {
               <th style="width:32%;text-align:left">
                 Item
               </th>
-              <th class="sortable ${this.sortField === 'score_6h' ? 'sorted' : ''}" data-sort="score_6h" style="width:18%;text-align:center" title="6h Tactical Timing score (Buy Pressure H=1%, Slope, 72h Z, 6h OFI)">
-                6h ${this.renderSortArrow('score_6h')}
+              <th tabindex="0" aria-sort="${this.sortField === 'score_6h' ? (this.sortDesc ? 'descending' : 'ascending') : 'none'}" class="sortable ${this.sortField === 'score_6h' ? 'sorted' : ''}" data-sort="score_6h" style="width:18%;text-align:center" title="6h Tactical Timing score (Buy Pressure H=1%, Slope, 72h Z, 6h OFI)">
+                |6h| ${this.renderSortArrow('score_6h')}
               </th>
-              <th class="sortable ${this.sortField === 'score_24h' ? 'sorted' : ''}" data-sort="score_24h" style="width:20%;text-align:center" title="24h Primary Price Forecast (Order Book + Production Fundamentals)">
-                24h ${this.renderSortArrow('score_24h')}
+              <th tabindex="0" aria-sort="${this.sortField === 'score_24h' ? (this.sortDesc ? 'descending' : 'ascending') : 'none'}" class="sortable ${this.sortField === 'score_24h' ? 'sorted' : ''}" data-sort="score_24h" style="width:20%;text-align:center" title="24h Primary Price Forecast (Order Book + Production Fundamentals)">
+                |24h| ${this.renderSortArrow('score_24h')}
               </th>
-              <th class="sortable ${this.sortField === 'vol_spike_x' ? 'sorted' : ''}" data-sort="vol_spike_x" style="width:30%;text-align:right" title="Sort by 1h Volume Spike vs 24h hourly average; subline shows near-book wall depth (₿) and time to clear">
+              <th tabindex="0" aria-sort="${this.sortField === 'vol_spike_x' ? (this.sortDesc ? 'descending' : 'ascending') : 'none'}" class="sortable ${this.sortField === 'vol_spike_x' ? 'sorted' : ''}" data-sort="vol_spike_x" style="width:30%;text-align:right" title="Sort by 1h Volume Spike vs 24h hourly average; subline shows near-book wall depth (₿) and time to clear">
                 <span class="desktop-only">Vol 1h &amp; Wall</span>
                 <span class="mobile-only">Vol &amp; Wall</span>
                 ${this.renderSortArrow('vol_spike_x')}
@@ -303,6 +309,10 @@ export class AnalyticsView {
     }
     const chartMount = this.mountEl.querySelector('#analytics-history-chart-mount');
     if (!chartMount) return;
+    if (!this.historyData) {
+      chartMount.textContent = 'Loading history…';
+      return;
+    }
 
     const topItem = this.getFilteredSortedItems()[0]?.code || this.getAllItemsList()[0]?.code || null;
     this.historyChart = new ForecastHistoryChart({
@@ -321,7 +331,7 @@ export class AnalyticsView {
   renderFilterPill(id, label, count) {
     const active = this.filter === id ? 'active' : '';
     return `
-      <button type="button" class="filter-pill ${active}" data-filter="${id}">
+      <button type="button" class="filter-pill ${active}" data-filter="${id}" title="${id==='strong'?'Strong 6h or 24h':label}">
         <span>${label}</span>
         <span class="count-tag">${count}</span>
       </button>
@@ -340,6 +350,7 @@ export class AnalyticsView {
           ${showWordOnDesktop ? `<span class="forecast-word desktop-only">${t.short}</span>` : ''}
         </span>
         <span class="analytics-score-sub mono">${this.formatSigned(forecast.score, 2)}</span>
+        ${forecast.tier ? `<small>${age(forecast)}</small>` : ''}
       </div>
     `;
   }
@@ -378,12 +389,13 @@ export class AnalyticsView {
           ? `<span class="desktop-only"> <span class="text-dim">·</span> <span class="${takerVal >= 60 ? 'text-buy' : takerVal <= 40 ? 'text-sell' : 'text-muted'}" style="font-size:0.75rem">${Math.round(takerVal)}% Buy</span></span>`
           : '';
 
-      // Wall line: show near-book wall in ₿ + clear time on the side opposing the 24h direction
-      const isBearish24 = Number(f24.tier || 0) < 0;
-      const wallLabel = isBearish24 ? 'Bid' : 'Ask';
-      const wallSideCls = isBearish24 ? 'text-buy' : 'text-sell';
-      const wallBtc = isBearish24 ? Number(it.buy_w2_btc || 0) : Number(it.sell_w2_btc || 0);
-      const wallHrs = isBearish24 ? it.clear_buy_hrs : it.clear_sell_hrs;
+      // Match forecast_wall in My Market, including the Ask tie-break at Neutral.
+      const bidWall = f24.tier < 0 || (!f24.tier &&
+        (it.clear_buy_hrs ?? -1) > (it.clear_sell_hrs ?? -1));
+      const wallLabel = bidWall ? 'Bid' : 'Ask';
+      const wallSideCls = bidWall ? 'text-buy' : 'text-sell';
+      const wallBtc = bidWall ? it.buy_w2_btc : it.sell_w2_btc;
+      const wallHrs = bidWall ? it.clear_buy_hrs : it.clear_sell_hrs;
       const wallTip = `1h Vol: ${formatBtcShort(it.vol_1h_btc || 0)} ₿ (${spikeX.toFixed(1)}× avg)${takerVal !== null && takerVal !== undefined ? ` • Taker Buy: ${Math.round(takerVal)}%` : ''} • Walls (H=2%): Bid ${formatBtcShort(it.buy_w2_btc)} ₿ (${this.formatClearHrs(it.clear_buy_hrs)}) / Ask ${formatBtcShort(it.sell_w2_btc)} ₿ (${this.formatClearHrs(it.clear_sell_hrs)})`;
 
       const hotTag = it.is_hot_anomaly
@@ -408,7 +420,7 @@ export class AnalyticsView {
       }
 
       rowsHtml.push(`
-        <tr class="item-row ${isExpanded ? 'expanded' : ''}" data-an-row="${escapeHtml(code)}">
+        <tr tabindex="0" aria-expanded="${isExpanded}" class="item-row ${isExpanded ? 'expanded' : ''}" data-an-row="${escapeHtml(code)}">
           <td>
             <div class="product-cell">
               <span class="expand-caret">▶</span>
@@ -432,7 +444,7 @@ export class AnalyticsView {
               ${escapeHtml(vol1hStr)} <span class="text-dim">·</span> <span class="${spikeCls}" style="font-size:0.75rem">${spikeX.toFixed(1)}×</span>${takerHtml}
             </span>
             <span class="metric-sub mono">
-              <span class="${wallSideCls}">${wallLabel}</span> ${escapeHtml(formatBtcShort(wallBtc))} ₿ · ${escapeHtml(this.formatClearHrs(wallHrs))}
+              ${wallHrs == null ? 'Wall —' : `<span class="${wallSideCls}">${wallLabel}</span> ${escapeHtml(formatBtcShort(wallBtc))} ₿ · ${escapeHtml(this.formatClearHrs(wallHrs))}`}
             </span>
           </td>
         </tr>
@@ -580,6 +592,7 @@ export class AnalyticsView {
     const encCode = encodeURIComponent(code);
     const crossLinksHtml = `
       <div class="drawer-cross-links drawer-top-actions">
+        ${store.watchButton(code)}
         ${meta.pp > 0 ? `<a href="#profitability?item=${encCode}" class="drawer-quick-link" data-stop-prop="1">Profitability ↗</a>` : ''}
         <a href="#market/orderbook?item=${encCode}" class="drawer-quick-link" data-stop-prop="1">Order Book ↗</a>
         <a href="#market/trades?item=${encCode}" class="drawer-quick-link" data-stop-prop="1">Trades ↗</a>
@@ -604,6 +617,8 @@ export class AnalyticsView {
                 </div>
               </div>
               ${crossLinksHtml}
+              <div class="signal-times">${[f6,f24].map((f,i)=>`<div>${i?'24h':'6h'} · Previous ${f.prev_tier==null?'—':tier(f.prev_tier)}
+                · Level ${age(f)} · Direction ${age(f,'dir')} · Started ${f.tier_started_ts?new Date(f.tier_started_ts*1000).toLocaleString():'—'}</div>`).join('')}</div>
             </div>
 
             <!-- Wall Depth & Order Flow Diagnostics -->
@@ -721,7 +736,8 @@ export class AnalyticsView {
     if (jumpBtn) {
       jumpBtn.addEventListener('click', () => {
         const target = this.mountEl.querySelector('#analytics-history-chart-mount');
-        if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        if (this.historyChart || target?.querySelector('button')) target.scrollIntoView({block:'start'});
+        else this.scrollAfterLoad = true;
       });
     }
   }
