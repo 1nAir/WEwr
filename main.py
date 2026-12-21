@@ -2,6 +2,7 @@ import argparse
 from functools import partial
 import http.server
 import logging
+from src import research_archive as research
 import socketserver
 import subprocess
 import sys
@@ -264,6 +265,7 @@ def main() -> None:
             logger.critical(f"Failed to initialize API client: {e}")
             sys.exit(1)
 
+    research.current = research.Run() if args.task == "all" else None
     try:
         if args.task == "companies" or (args.task == "all" and not args.skip_companies):
             run_companies(client)

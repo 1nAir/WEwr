@@ -443,6 +443,7 @@ class AnalyticsAnalyzer:
         prof_history: dict[str, Any] | None = None,
         comp_history: dict[str, Any] | None = None,
         latest_orderbook: dict[str, Any] | None = None,
+        trace: dict | None = None,
     ) -> dict[str, Any]:
         """
         Builds the complete frontend `analytics.json` payload for all 23 market items
@@ -805,6 +806,8 @@ class AnalyticsAnalyzer:
         pool_stats: dict[str, dict[str, tuple[float, float]]] = {}
         pool_thresholds: dict[str, dict[str, list[float]]] = {}
 
+        if trace is not None:
+            trace.update(items={}, calibration_snapshot={})
         for pool_name, pool_items in pools.items():
             f_stats: dict[str, tuple[float, float]] = {}
             for fk in all_feat_keys:
@@ -816,6 +819,9 @@ class AnalyticsAnalyzer:
                         if v is not None:
                             collected.append(v)
                 f_stats[fk] = cls._mean_std(collected)
+                if trace is not None:
+                    pool = trace["calibration_snapshot"].setdefault(pool_name, {})
+                    pool[fk] = dict(n_obs=len(collected), mean=f_stats[fk][0], std=f_stats[fk][1])
             pool_stats[pool_name] = f_stats
 
             # Historical score distributions for 6h and 24h within this pool
@@ -925,6 +931,20 @@ class AnalyticsAnalyzer:
                 strong_bull_24h += 1
             elif tier_24h == -2:
                 strong_bear_24h += 1
+
+            if trace is not None:
+                from src.research_archive import trace_item
+                trace["calibration_snapshot"][cal_pool].update(
+                    window_start_ts=sig_labels[cal_start_idx], window_end_ts=now_ts,
+                    quantiles=pool_thresholds[cal_pool])
+                trace["items"][code] = {
+                    "pool": cal_pool, "model_24h_type": model_24h_type,
+                    "fallback_sources": {"ma": "signal" if not d7_map.get(code) or
+                                          d7_map[code][-1] is None else "profitability",
+                                         "missing_macro": use_3f and not is_case},
+                    "6h": trace_item(cls, fmap, f_stats, cls.WEIGHTS_6H, th_6h, s6_val),
+                    "24h": trace_item(cls, fmap, f_stats, w24_spec, th_24h, s24_val),
+                }
 
             if raw_cur["is_hot_anomaly"]:
                 hot_list.append((float(raw_cur["vol_spike_x"]), code))

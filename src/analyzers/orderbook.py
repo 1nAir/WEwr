@@ -215,12 +215,15 @@ class OrderBookAnalyzer:
         sell_item_orders: dict[str, list[dict[str, Any]]] = defaultdict(list)
         buy_item_orders: dict[str, list[dict[str, Any]]] = defaultdict(list)
 
+        successful = set()
         for idx, r in enumerate(responses):
             if not isinstance(r, dict) or "result" not in r:
                 continue
             data = r.get("result", {}).get("data", {})
             if not isinstance(data, dict):
                 continue
+            if all(isinstance(data.get(k), list) for k in ("sellOrders","buyOrders")):
+                successful.add(owner_lookup[idx])
 
             sells = data.get("sellOrders", [])
             buys = data.get("buyOrders", [])
@@ -239,6 +242,7 @@ class OrderBookAnalyzer:
                 sell_item_orders[code].append(
                     {
                         "id": oid,
+                        "createdAt": o.get("createdAt"),
                         "owner_type": o_type,
                         "owner_id": o_id,
                         "quantity": qty,
@@ -258,6 +262,7 @@ class OrderBookAnalyzer:
                 buy_item_orders[code].append(
                     {
                         "id": oid,
+                        "createdAt": o.get("createdAt"),
                         "owner_type": o_type,
                         "owner_id": o_id,
                         "quantity": qty,
@@ -267,6 +272,11 @@ class OrderBookAnalyzer:
 
             if has_valid and o_type == "user":
                 users_with_active_orders.add(o_id)
+
+        from src import research_archive as research
+        if research.current is not None:
+            research.current.book = research.capture_orders(
+                target_items, buy_item_orders, sell_item_orders, successful, len(owner_lookup))
 
         # Update known_players.json
         existing_known = Storage.load_known_players()

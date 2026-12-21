@@ -1,0 +1,324 @@
+"""Validate on a staging copy and publish only files owned by this run."""
+
+import argparse
+import calendar
+import gzip
+import hashlib
+import io
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+from datetime import date, datetime, timezone, timedelta
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from src.research_archive import read, dump
+
+SCHEMAS = {
+    "latest_orderbook.json": ("data",),
+    "latest_profitability.json": ("data",),
+    "latest_companies.json": ("summary", "by_items", "by_countries"),
+    "latest_trades.json.gz": ("summary", "items", "periods"),
+}
+HISTORY = (
+    "history_orderbook.json",
+    "history_trades.json",
+    "history_profitability.json",
+    "history_companies.json",
+    "signal_history.json.gz",
+    "forecast_log.json.gz",
+)
+COMPANY = {
+    "latest_companies.json",
+    "history_companies.json",
+    "company_owner_cache.json.gz",
+}
+MARKET = (
+    set(SCHEMAS)
+    | set(HISTORY)
+    | {
+        "known_players.json",
+        "market_leaderboards.json",
+        "daily_trade_totals.json",
+        "trade_rolling_48h.json.gz",
+    }
+) - COMPANY
+
+
+def validate(name, data, before=None):
+    if name in SCHEMAS:
+        if not all(isinstance(data.get(k), dict) and data[k] for k in SCHEMAS[name]):
+            raise ValueError(f"{name}: missing or empty section")
+        if data.get("timestamp", 0) <= 0 or data["timestamp"] < (before or {}).get(
+            "timestamp", 0
+        ):
+            raise ValueError(f"{name}: timestamp regression")
+        if name == "latest_companies.json":
+            for k in ("total_companies", "total_pp_hr"):
+                n = data["summary"].get(k)
+                if type(n) not in (int, float) or n < 0:
+                    raise ValueError(f"{name}: bad {k}")
+        if name == "latest_trades.json.gz" and (
+            not isinstance(data.get("raw_trades"), list)
+            or not data["raw_trades"]
+            and data["summary"].get("total_market_tx") != 0
+        ):
+            raise ValueError("Incomplete transactions")
+        return
+    labels = data["labels"]
+    if (
+        not labels
+        or not data.get("items")
+        or any(x >= y for x, y in zip(labels, labels[1:]))
+    ):
+        raise ValueError(f"{name}: invalid timeline")
+    for row in [
+        *data["items"].values(),
+        *data.get("countries", {}).values(),
+        data.get("global", {}),
+        data.get("battles", {}),
+    ]:
+        if any(len(v) != len(labels) for v in row.values() if isinstance(v, list)):
+            raise ValueError(f"{name}: misaligned series")
+    if before:
+        prev = before["labels"]
+        raw = 180 if name.endswith(".gz") else 35
+        start = labels[-1] - raw * 86400
+        if (
+            labels[-1] < prev[-1]
+            or labels[0] > max(prev[0], labels[-1] - 180 * 86400) + 21600
+            or not {t for t in prev if t > start}.issubset(labels)
+            or not before["items"].keys() <= data["items"].keys()
+        ):
+            raise ValueError(f"{name}: lost history")
+
+
+def restore(source, dest, job):
+    dest.mkdir(exist_ok=True, parents=True)
+    for name in (
+        MARKET
+        | COMPANY
+        | {"daily_trader_stats", "daily_trader_stats.json", "latest_trades.json"}
+    ):
+        path = source / name
+        if path.is_dir():
+            for f in path.glob("*.json*"):
+                read(f)
+            shutil.copytree(path, dest / name, dirs_exist_ok=True)
+        elif path.exists():
+            if name in SCHEMAS or name in HISTORY:
+                validate(name, read(path))
+            shutil.copyfile(path, dest / name)
+    if job == "market":
+        manifest = source / "research_daily/manifest.json"
+        if manifest.exists():
+            index = read(manifest)
+            paths = ["manifest.json"] + [
+                k
+                for k, v in index["files"].items()
+                if v["location"] == "hot"
+                and v["day"] >= (date.today() - timedelta(days=1)).isoformat()
+            ]
+            for key in paths:
+                target = dest / "research_daily" / key
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(manifest.parent / key, target)
+
+
+def stage(src, dest, job):
+    owned = MARKET if job == "market" else COMPANY
+    paths = [Path(k) for k in owned if (src / k).is_file()]
+    for name in owned.intersection(set(SCHEMAS) | set(HISTORY)):
+        validate(
+            name,
+            read(src / name),
+            read(dest / name) if (dest / name).exists() else None,
+        )
+    remove = []
+    if job == "market":
+        daily = Path("daily_trader_stats")
+        for f in (src / daily).glob("*"):
+            if f.name == "meta.json" or f.name.endswith(".json.gz"):
+                read(f)
+                paths.append(daily / f.name)
+        archive = daily / "archive.json.gz"
+        old = read(dest / archive, {})
+        new = read(src / archive, {})
+        remove = [
+            f
+            for f in (dest / daily).glob("????-??-??.json.gz")
+            if not (src / daily / f.name).exists()
+        ]
+        if remove and (
+            new.get("days_count", 0) < old.get("days_count", 0) + len(remove)
+            or any(f.name[:10] not in new.get("archived_days", []) for f in remove)
+        ):
+            raise ValueError("Unconfirmed daily rotation")
+        manifest = Path("research_daily/manifest.json")
+        if (src / manifest).exists():
+            index = read(src / manifest)
+            paths.append(manifest)
+            for f in (src / manifest.parent).glob("*/*.json.gz"):
+                key = f.relative_to(src / manifest.parent).as_posix()
+                if (
+                    key.split("/")[0] not in ("l2", "trades", "traces")
+                    or hashlib.sha256(f.read_bytes()).hexdigest()
+                    != index["files"][key]["sha256"]
+                ):
+                    raise ValueError("Invalid research file")
+                paths.append(f.relative_to(src))
+    for rel in paths:
+        (dest / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src / rel, dest / rel)
+    for f in remove:
+        f.unlink()
+
+
+def rotate(root, today, days, upload):
+    path = root / "manifest.json"
+    if not path.exists():
+        return
+    index = read(path)
+    months = {}
+    for k, d in index["files"].items():
+        if d["kind"] not in ("l2", "trades", "traces") or d["location"] != "hot":
+            continue
+        month = d["day"][:7]
+        y, m = map(int, month.split("-"))
+        is_trace = d["kind"] == "traces"
+        window = 180 if is_trace else max(30, days)
+        if date(y, m, calendar.monthrange(y, m)[1]) < today - timedelta(days=window):
+            months.setdefault(("traces-" if is_trace else "") + month, []).append(k)
+    for month, paths in months.items():
+        tag = "research-archive-" + month
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / (tag + ".tar.gz")
+            with (
+                target.open("wb") as stream,
+                gzip.GzipFile(fileobj=stream, mode="wb", mtime=0) as gz,
+            ):
+                with tarfile.open(fileobj=gz, mode="w|") as tar:
+                    for key in sorted(paths):
+                        body = (root / key).read_bytes()
+                        if (
+                            hashlib.sha256(body).hexdigest()
+                            != index["files"][key]["sha256"]
+                        ):
+                            raise ValueError("Corrupt archive")
+                        info = tarfile.TarInfo(key)
+                        info.size = len(body)
+                        tar.addfile(info, io.BytesIO(body))
+            digest = hashlib.sha256(target.read_bytes()).hexdigest()
+            if target.stat().st_size >= 2**31 or upload(tag, target) != digest:
+                raise ValueError("Remote archive mismatch")
+            for key in paths:
+                index["files"][key].update(
+                    location="release",
+                    release_tag=tag,
+                    asset_name=target.name,
+                    asset_sha256=digest,
+                    asset_bytes=target.stat().st_size,
+                )
+            dump(path, index)
+            for key in paths:
+                (root / key).unlink()
+
+
+def upload_asset(tag, path):
+    args = ["gh", "release"]
+    if subprocess.run(args + ["view", tag], stdout=subprocess.DEVNULL).returncode:
+        subprocess.run(
+            args
+            + [
+                "create",
+                tag,
+                "--latest=false",
+                "--title",
+                tag,
+                "--notes",
+                "Market archives",
+            ],
+            check=True,
+        )
+    names = subprocess.check_output(
+        args + ["view", tag, "--json", "assets", "--jq", ".assets[].name"], text=True
+    )
+    if path.name not in names.splitlines():
+        subprocess.run(args + ["upload", tag, str(path)], check=True)
+    remote = path.with_suffix(".verified")
+    subprocess.run(
+        args + ["download", tag, "-p", path.name, "-O", str(remote)], check=True
+    )
+    return hashlib.sha256(remote.read_bytes()).hexdigest()
+
+
+def git(*args):
+    return subprocess.check_output(
+        ["git", "-C", "data_branch", *args], text=True
+    ).strip()
+
+
+def publish(job):
+    dest = Path("data_branch/data_store")
+    for attempt in range(3):
+        base = git("rev-parse", "HEAD")
+        stage(Path("data_store"), dest, job)
+        shutil.copytree("public/data", "data_branch/public/data", dirs_exist_ok=True)
+        git("add", "--sparse", "-A", "--", "data_store", "public/data")
+        if not git("diff", "--cached", "--name-only"):
+            return
+        git("commit", "-m", "chore: update " + job + " data")
+        git("fetch", "--depth=1", "origin", "data")
+        remote = git("rev-parse", "FETCH_HEAD")
+        if remote == base:
+            try:
+                git("push", "origin", "HEAD:refs/heads/data")
+                return
+            except subprocess.CalledProcessError:
+                git("fetch", "--depth=1", "origin", "data")
+                remote = git("rev-parse", "FETCH_HEAD")
+        # Never merge overlapping producer writes or a rotation from stale state.
+        changed = git(
+            "diff", "--name-only", base, remote, "--", "data_store"
+        ).splitlines()
+        ours = MARKET if job == "market" else COMPANY
+        if attempt == 2 or any(
+            Path(k).name in ours
+            or (
+                job == "market"
+                and Path(k).parts[1] in ("research_daily", "daily_trader_stats")
+            )
+            for k in changed
+        ):
+            raise RuntimeError(
+                "Concurrent write to owned paths. Retry from clean checkout"
+            )
+        git("checkout", "--detach", remote)
+        for k in changed:
+            f = Path("data_branch") / k
+            if f.is_file():
+                Path(k).parent.mkdir(exist_ok=True, parents=True)
+                shutil.copyfile(f, k)
+        subprocess.run([sys.executable, "main.py", "--task", "build"], check=True)
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser()
+    p.add_argument("action", choices=["restore", "publish", "rotate"])
+    p.add_argument("job", choices=["market", "companies"], nargs="?")
+    args = p.parse_args()
+    if args.action == "restore":
+        restore(Path("data_branch/data_store"), Path("data_store"), args.job)
+    elif args.action == "publish":
+        publish(args.job)
+    elif os.getenv("ENABLE_RESEARCH_RELEASES") == "true":
+        rotate(
+            Path("data_branch/data_store/research_daily"),
+            datetime.now(timezone.utc).date(),
+            int(os.getenv("HOT_DAYS") or 30),
+            upload_asset,
+        )

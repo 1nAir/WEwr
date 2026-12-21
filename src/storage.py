@@ -8,7 +8,7 @@ import os
 import statistics
 from typing import Any
 
-from src import config
+from src import config, research_archive as research
 
 logger = logging.getLogger(__name__)
 
@@ -930,7 +930,9 @@ class Storage:
     # 2B. FORECASTING SIGNAL RESEARCH LOG (data_store/signal_history.json.gz)
     # =========================================================================
 
+    compute_execution_vwap = staticmethod(research.execute)
     SIGNAL_HISTORY_METRICS = (
+        *research.METRICS,
         "best_bid",
         "best_ask",
         "buy_w2",
@@ -1369,6 +1371,10 @@ class Storage:
             item_hist["ob_near_top1_sell_share"].append(ob_near_top1_sell_share)
             item_hist["org_buy_vol_15m"].append(round(org_buy_vol, 2))
             item_hist["org_sell_vol_15m"].append(round(org_sell_vol, 2))
+            book = (research.current.book if research.current else None) or {}
+            extra = research.signal_extras(it_snap, book.get("items", {}).get(item, {}), snap_ts-window_start)
+            for key, value in extra.items():
+                item_hist[key].append(value)
 
         return Storage.trim_history_by_age(history, max_days=config.HISTORY_RETENTION_DAYS)
 
@@ -1381,6 +1387,7 @@ class Storage:
     # =========================================================================
 
     FORECAST_LOG_METRICS = (
+        "vol_1h_btc", "is_hot_vol",
         "best_bid",
         "best_ask",
         "mid",
@@ -1476,6 +1483,8 @@ class Storage:
             ih["mid"].append(it.get("mid"))
             ih["spread_pct"].append(it.get("spread_pct"))
             ih["vol_spike_x"].append(it.get("vol_spike_x"))
+            ih["is_hot_vol"].append(it.get("is_hot_anomaly"))
+            ih["vol_1h_btc"].append(it.get("vol_1h_btc"))
             ih["score_6h"].append(f6.get("score"))
             ih["tier_6h"].append(f6.get("tier") if f6.get("score") is not None else None)
             ih["score_24h"].append(f24.get("score"))
@@ -2259,6 +2268,7 @@ class Storage:
             prof_history=prof_hist,
             comp_history=comp_hist,
             latest_orderbook=ob_snap,
+            trace=research.current.trace if research.current else None,
         )
         analytics_ts = int(analytics_payload.get("timestamp") or 0)
         forecast_log = Storage.load_forecast_log()
@@ -2268,6 +2278,10 @@ class Storage:
             )
             if log_changed:
                 Storage.save_forecast_log(forecast_log)
+                if research.current:
+                    research.current.archive(
+                        forecast_log, analytics_payload, sig_hist, prof_snap, comp_snap, trades_snap,
+                        dict(orderbook=ob_ts, trades=trades_ts, profitability=prof_ts, companies=comp_ts))
         analytics_history_payload = Storage.build_analytics_history_slice(
             forecast_log,
             analytics_payload,
@@ -2817,5 +2831,7 @@ class Storage:
         )
         Storage.save_companies_history(comp_hist)
 
+        if research.current:
+            research.current.finish()
         logger.info(f"Exported 11 static frontend JSON slices to {config.PUBLIC_DATA_DIR}")
 

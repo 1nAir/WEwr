@@ -868,6 +868,10 @@ class MarketTradesAnalyzer:
             "raw_trades": merged_raw_trades,
         }
 
+        from src import research_archive as research
+        if research.current is not None:
+            research.current.new = new_trades
+            research.current.scan_ok = True
         return latest_market_trades, daily_stats
 
     @staticmethod
