@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const base = path.resolve(process.env.QA_DIR || '.venv/release');
+const fixtures=path.resolve(process.env.QA_DATA || 'public/data');
 const dir = path.join(base,'screens');
 fs.mkdirSync(dir,{recursive:true});
 async function review(browser,width,height) {
@@ -19,7 +20,7 @@ async function review(browser,width,height) {
     if (name.endsWith('.json')) {
       requests.push(name);
       if (offline && name==='meta.json') return route.abort();
-      const file=path.join(base,'working/public/data',path.basename(name));
+      const file=path.join(fixtures,path.basename(name));
       return route.fulfill({path:file});
     }
     if (name==='chart.umd.min.js') return route.fulfill({path:path.join(base,'chart.js')});
@@ -51,15 +52,16 @@ async function review(browser,width,height) {
     await page.waitForSelector('[data-pick]');
     for(const code of ['steel','lead','wood','limestone']) await click('[data-pick="'+code+'"]');
     await click('[data-edit]');
-    await click('details[data-item="steel"] summary');
-    const spreads = await page.locator('details[data-item] summary > span:nth-child(3)').allTextContents();
+    await page.waitForSelector('[data-item=steel] svg');
+    await click('[data-show=steel]');
+    const spreads = await page.locator('.market-head > span:last-child').allTextContents();
     assert.equal(spreads.length,4);
-    assert(spreads.every(s=>/^(?:-?\d+\.\d{2}%|—)$/.test(s)));
+    assert(spreads.every(s=>/^Spread (?:-?\d+\.\d{2}%|—)/.test(s)));
     const header = await page.locator('.watchlist .tool-row').first().evaluate(el=>
       [...el.children].map(c=>c.offsetTop+c.offsetHeight/2));
     assert(Math.max(...header)-Math.min(...header)<6);
     await shot('favorites');
-    assert.deepEqual(requests,['meta.json','summary.json']);
+    assert.deepEqual(requests,['meta.json','summary.json','watchlist_history.json']);
     await click('.watch-events');
     await page.waitForURL('**/#analytics/events');
     await page.waitForSelector('.event-row');
@@ -71,7 +73,7 @@ async function review(browser,width,height) {
     const charts = ()=>page.evaluate(()=>Object.values(Chart.instances).filter(c=>!c.canvas?.isConnected).length);
     const keys = await page.evaluate(async()=>Object.keys((await import('/js/store.js')).store.meta.items));
     assert.equal(keys.length,23);
-    assert(fs.statSync(path.join(base,'working/public/data/summary.json')).size <= 20000);
+    assert(fs.statSync(path.join(fixtures,'summary.json')).size <= 20000);
     const sorted = await page.evaluate(async()=>{
       const {AnalyticsView}=await import('/js/views/analyticsView.js');
       const view=new AnalyticsView(null);
@@ -83,9 +85,9 @@ async function review(browser,width,height) {
       const {AnalyticsView}=await import('/js/views/analyticsView.js');
       const view=new AnalyticsView(null);
       const faded = {tier:0, prev_tier:1, tier_age_sec:600};
-      return [0,1,-1,null].map(tier=>view.changed({forecast_6h:faded,forecast_24h:{...faded,tier}}));
+      return [0,1,-1,null].map(tier=>view.changed({forecast_24h:{...faded,tier}}));
     });
-    assert.deepEqual(changes,[false,true,true,false]);
+    assert.deepEqual(changes,[true,false,true,false]);
     const presets = await page.evaluate(async()=>{
       const {HistoryChartWidget}=await import('/js/components/historyChart.js');
       return ['top','extreme50'].map(presetSort=>{
@@ -105,22 +107,22 @@ async function review(browser,width,height) {
       requests.length = 0;
       await page.goto('http://localhost/?n='+n+'#favorites');
       await page.waitForSelector('.watchlist');
-      assert.deepEqual(requests,['meta.json','summary.json']);
-      assert.equal(await page.locator('details[data-item]').count(),n);
+      if(n) await visible('.market-card .signal-plot').waitFor();
+      assert.deepEqual(requests,['meta.json','summary.json',...(n?['watchlist_history.json']:[])]);
+      assert.equal(await page.locator('.market-card').count(),n);
       if(n===1) {
-        await click('[data-show=""]');
-        await visible('.signal-history canvas').waitFor();
-        assert.equal(requests.at(-1),'analytics_history.json');
-        await click('[data-fhc-mode="compare"]');
-        await click('[data-fhc-mode="price"]');
-        await click('[data-show=""]');
-        assert.equal(await charts(),0);
+        await click('.market-head');
+        const slider=visible('.price-view [role=slider]');
+        await slider.press('ArrowLeft');
+        assert.equal(Number(await slider.getAttribute('aria-valuenow')),Number(await slider.getAttribute('aria-valuemax'))-1);
+        await click('.market-head');
+        assert.equal(await page.locator('#view-favorites canvas').count(),0);
       }
     }
     await page.evaluate(()=>localStorage.setItem('wealthrate_prefs_v1',JSON.stringify({favorites:['lead']})));
     await page.goto('http://localhost/?events#analytics/events');
     await visible('.event-row').waitFor();
-    const events=JSON.parse(fs.readFileSync(path.join(base,'working/public/data/analytics_results.json'))).events;
+    const events=JSON.parse(fs.readFileSync(path.join(fixtures,'analytics_results.json'))).events;
     if(events.length>150) {
       await click('[data-more]');
       assert.equal(await page.locator('.event-row').count(),Math.min(300,events.length));
@@ -133,14 +135,16 @@ async function review(browser,width,height) {
     await page.selectOption('#subview-events [name=horizon]','all');
     const link=await visible('.event-row').getAttribute('href');
     await click('.event-row');
-    await visible('#analytics-history-chart-mount canvas').waitFor();
+    await visible('#analytics-history-chart-mount .signal-plot').waitFor();
     await wait(300);
     assert.equal(await visible('[data-fhc-horizon].active').getAttribute('data-fhc-horizon'),new URLSearchParams(link.split('?')[1]).get('horizon'));
     await shot('jump');
-    await click('[data-fhc-mode="compare"]');
-    await visible('#analytics-history-chart-mount canvas').waitFor();
-    await shot('compare');
-    await click('[data-fhc-mode="price"]');
+    assert.equal(await page.locator('[data-fhc-mode]').count(),0);
+    assert(await visible('.event-pin').innerText());
+    await page.selectOption('.history-plot select',{index:1});
+    await visible('.performance article').waitFor();
+    await shot('performance');
+    await click('[aria-label="Close signal details"]');
     await go('market/analytics?item=steel');
     assert(page.url().endsWith('#analytics/signals?item=steel'));
     for(const route of ['profitability','market/orderbook','market/trades','market/leaderboards','companies/items']) {
@@ -151,9 +155,9 @@ async function review(browser,width,height) {
       if(route==='profitability') {
         await click('[data-watch]');
         assert.equal(await visible('[data-watch]').getAttribute('aria-pressed'),'true');
-        await page.setViewportSize({width:width===360?1440:360,height});
+        await page.setViewportSize({width:width<768?1440:360,height});
         await wait(180);
-        assert.equal(await visible('.drawer-row td').getAttribute('colspan'),width===360?'5':'4');
+        assert.equal(await visible('.drawer-row td').getAttribute('colspan'),width<768?'5':'4');
         await page.setViewportSize({width,height});
       }
     }
@@ -170,7 +174,7 @@ async function review(browser,width,height) {
     await visible('#orderbook-history-mount .chart-actions small').waitFor();
     await go('market/trades');
     await click('[data-window="7d"]');
-    const period = JSON.parse(fs.readFileSync(path.join(base,'working/public/data/trades.json'))).periods['7d'];
+    const period = JSON.parse(fs.readFileSync(path.join(fixtures,'trades.json'))).periods['7d'];
     if(period.comparison?.is_complete) {
       assert((await visible('.trades-kpi-ribbon').innerText()).includes('vs prev 7d'));
       await shot('trades-7d');
@@ -248,7 +252,7 @@ async function review(browser,width,height) {
 }
 (async()=>{
   const browser=await chromium.launch({channel:'chrome',headless:true});
-  try {for (const size of [[360,780],[390,844],[1440,900]]) {
+  try {for (const size of [[320,680],[360,780],[390,844],[768,1024],[1440,900],[780,360]]) {
     if(!process.env.QA_WIDTH || +process.env.QA_WIDTH===size[0]) await review(browser,...size);
   }} finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
