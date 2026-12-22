@@ -9,7 +9,7 @@ import {
   escapeHtml,
   renderItemName,
 } from '../utils/format.js';
-import { observeOnce } from '../utils/dom.js';
+import { observeOnce, renderKeepingFocus } from '../utils/dom.js';
 import { renderSparklineSvg } from '../components/sparkline.js';
 import { HistoryChartWidget } from '../components/historyChart.js';
 
@@ -428,7 +428,7 @@ export class OrderBookView {
 
             ${
               mobileMode === 'both'
-                ? `<div class="mobile-only" style="display:block"><small>Qty per price · bars show cumulative depth</small>${splitBookHtml}</div>`
+                ? `<div class="mobile-only">${splitBookHtml}</div>`
                 : ''
             }
 
@@ -720,7 +720,7 @@ export class OrderBookView {
     }
 
     return `
-      <small>Overview · cumulative pcs · choose Buy or Sell to simulate</small>
+      <small>Qty per price · bars show cumulative depth · choose Buy or Sell to simulate</small>
       <table class="split-t-book">
         <thead>
           <tr>
@@ -747,7 +747,7 @@ export class OrderBookView {
           this.sortField = field;
           this.sortDesc = true;
         }
-        this.render();
+        renderKeepingFocus(this.mountEl, th, () => this.render());
       });
     });
   }
@@ -761,7 +761,7 @@ export class OrderBookView {
         } else {
           this.expandedItems.add(code);
         }
-        this.renderTableRows();
+        renderKeepingFocus(tbody, row, () => this.renderTableRows());
       });
     });
 
@@ -771,7 +771,7 @@ export class OrderBookView {
         const code = btn.dataset.switchCode;
         const mode = btn.dataset.mode;
         this.mobileBookMode.set(code, mode);
-        this.renderTableRows();
+        renderKeepingFocus(tbody, btn, () => this.renderTableRows());
       });
     });
 
@@ -787,7 +787,7 @@ export class OrderBookView {
         } else {
           targetSet.add(code);
         }
-        this.renderTableRows();
+        renderKeepingFocus(tbody, btn, () => this.renderTableRows());
       });
     });
 

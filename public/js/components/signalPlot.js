@@ -61,7 +61,7 @@ export function signalPlot(root,data,code,h,hours,{mini=false,onMarker,eventTs}=
   const dense=markers.length>range/5;
   const dots=markers.map(([t,k,v,m],i)=>{
     if(!number(m))return '';
-    return `<g data-point="${i}" transform="translate(${fmt(x(t))} ${fmt(y(m))})" fill="${color(v)}">
+    return `<g data-point="${i}" transform="translate(${fmt(x(t))} ${fmt(y(m))})" color="${color(v)}" fill="${color(v)}">
       <circle r="${dense?1.5:mini?2:3}" stroke="#161c29"/>${Math.abs(v)===2 && !dense?'<circle r="5" fill="none" stroke="currentColor" opacity=".6"/>':''}
       <circle r="${dense?4:8}" fill="transparent"/></g>`;
   }).join('');

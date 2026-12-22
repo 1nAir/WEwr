@@ -11,7 +11,7 @@ import {
   renderItemName,
   formatDateRange,
 } from '../utils/format.js';
-import { observeOnce } from '../utils/dom.js';
+import { observeOnce, renderKeepingFocus } from '../utils/dom.js';
 import { renderSparklineSvg } from '../components/sparkline.js';
 import { HistoryChartWidget } from '../components/historyChart.js';
 
@@ -304,7 +304,7 @@ export class TradesView {
         } else {
           this.expandedItems.add(code);
         }
-        this.renderTableRows();
+        renderKeepingFocus(tbody, row, () => this.renderTableRows());
       });
     });
 
@@ -317,7 +317,7 @@ export class TradesView {
         } else {
           this.showFullProfile.add(code);
         }
-        this.renderTableRows();
+        renderKeepingFocus(tbody, btn, () => this.renderTableRows());
       });
     });
 
@@ -486,7 +486,7 @@ export class TradesView {
     this.mountEl.querySelectorAll('[data-window]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.activeWindow = btn.dataset.window;
-        this.render();
+        renderKeepingFocus(this.mountEl, btn, () => this.render());
       });
     });
 
@@ -499,13 +499,13 @@ export class TradesView {
           this.sortField = field;
           this.sortDesc = true;
         }
-        this.render();
+        renderKeepingFocus(this.mountEl, th, () => this.render());
       });
     });
 
-    this.mountEl.querySelector('[data-volume-unit]').onclick = () => {
+    this.mountEl.querySelector('[data-volume-unit]').onclick = (event) => {
       this.volumeUnit = this.volumeUnit === 'PP' ? 'pcs' : 'PP';
-      this.render();
+      renderKeepingFocus(this.mountEl, event.currentTarget, () => this.render());
     };
     const jumpBtn = this.mountEl.querySelector('[data-action="jump-history"]');
     if (jumpBtn) {

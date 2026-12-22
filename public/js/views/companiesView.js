@@ -8,7 +8,7 @@ import {
   escapeHtml,
   renderItemName,
 } from '../utils/format.js';
-import { observeOnce } from '../utils/dom.js';
+import { observeOnce, renderKeepingFocus } from '../utils/dom.js';
 import { renderSparklineSvg } from '../components/sparkline.js';
 import { HistoryChartWidget } from '../components/historyChart.js';
 
@@ -472,7 +472,7 @@ export class CompaniesView {
         } else {
           this.expandedItems.add(code);
         }
-        this.renderItemsRows();
+        renderKeepingFocus(tbody, row, () => this.renderItemsRows());
       });
     });
 
@@ -677,7 +677,7 @@ export class CompaniesView {
         } else {
           this.expandedCountries.add(cKey);
         }
-        this.renderCountriesRows();
+        renderKeepingFocus(tbody, row, () => this.renderCountriesRows());
       });
     });
 
@@ -690,7 +690,7 @@ export class CompaniesView {
         } else {
           this.expandedRegionCountries.add(cKey);
         }
-        this.renderCountriesRows();
+        renderKeepingFocus(tbody, btn, () => this.renderCountriesRows());
       });
     });
   }
@@ -759,8 +759,8 @@ export class CompaniesView {
       <tr class="drawer-row">
         <td colspan="4">
           <div class="drawer-container">
-            <div class="signal-times">3D · Output ${c.delta_pp_72h_pct == null ? '—' : c.delta_pp_72h_pct+'%'}
-              · Companies ${c.delta_companies_72h ?? '—'}</div>
+            <div class="signal-times">3D · Output ${c.delta_pp_72h_pct == null ? '—' : (c.delta_pp_72h_pct > 0 ? '+' : '') + c.delta_pp_72h_pct + '%'}
+              · Companies ${c.delta_companies_72h == null ? '—' : (c.delta_companies_72h > 0 ? '+' : '') + c.delta_companies_72h}</div>
             <!-- 3-Card Country Wage & Tax Breakdown Grid -->
             <div class="comp-country-cards-grid">
               <div class="comp-stat-box">
@@ -851,41 +851,7 @@ export class CompaniesView {
       });
     }
 
-    this.mountEl.querySelectorAll('[data-sort-item]').forEach((th) => {
-      th.addEventListener('click', () => {
-        const field = th.dataset.sortItem;
-        if (this.itemSortField === field) {
-          this.itemSortDesc = !this.itemSortDesc;
-        } else {
-          this.itemSortField = field;
-          this.itemSortDesc = field !== 'name';
-        }
-        const tableWrap = this.mountEl.querySelector('[data-role="table-wrap"]');
-        if (tableWrap) {
-          tableWrap.innerHTML = this.renderItemsTableShell();
-          this.renderItemsRows();
-          this.bindTableSortHeaders();
-        }
-      });
-    });
-
-    this.mountEl.querySelectorAll('[data-sort-country]').forEach((th) => {
-      th.addEventListener('click', () => {
-        const field = th.dataset.sortCountry;
-        if (this.countrySortField === field) {
-          this.countrySortDesc = !this.countrySortDesc;
-        } else {
-          this.countrySortField = field;
-          this.countrySortDesc = field !== 'name';
-        }
-        const tableWrap = this.mountEl.querySelector('[data-role="table-wrap"]');
-        if (tableWrap) {
-          tableWrap.innerHTML = this.renderCountriesTableShell();
-          this.renderCountriesRows();
-          this.bindTableSortHeaders();
-        }
-      });
-    });
+    this.bindTableSortHeaders();
   }
 
   bindTableSortHeaders() {
@@ -900,9 +866,11 @@ export class CompaniesView {
         }
         const tableWrap = this.mountEl.querySelector('[data-role="table-wrap"]');
         if (tableWrap) {
-          tableWrap.innerHTML = this.renderItemsTableShell();
-          this.renderItemsRows();
-          this.bindTableSortHeaders();
+          renderKeepingFocus(tableWrap, th, () => {
+            tableWrap.innerHTML = this.renderItemsTableShell();
+            this.renderItemsRows();
+            this.bindTableSortHeaders();
+          });
         }
       });
     });
@@ -918,9 +886,11 @@ export class CompaniesView {
         }
         const tableWrap = this.mountEl.querySelector('[data-role="table-wrap"]');
         if (tableWrap) {
-          tableWrap.innerHTML = this.renderCountriesTableShell();
-          this.renderCountriesRows();
-          this.bindTableSortHeaders();
+          renderKeepingFocus(tableWrap, th, () => {
+            tableWrap.innerHTML = this.renderCountriesTableShell();
+            this.renderCountriesRows();
+            this.bindTableSortHeaders();
+          });
         }
       });
     });

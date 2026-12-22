@@ -1,4 +1,5 @@
 import {signalPlot, stamp, midText} from './signalPlot.js';
+import { duration } from '../views/favoritesView.js';
 import { chartActions } from './chartActions.js';
 import { store } from '../store.js';
 import { escapeHtml, renderItemName } from '../utils/format.js';
@@ -326,10 +327,11 @@ export class ForecastHistoryChart {
     const status={with_only:'With first',with_then_against:'With first → Later against',against_first:'Against first',pending:'Pending',missing:'Missing',no_crossing:'No crossing'};
     const ends={active:'Still active',horizon_cap:'Horizon reached',gap:'Incomplete phase',neutral:'Faded',reversal:'Reversed'};
     const body=rows.map(r=>{
-      const [t,k,v,mid,end,reason,close,move,hi,ht,lo,lt,result,cross]=r;
+      const [t,k,v,mid,end,reason,close,move,hi,ht,lo,lt,result,cross,parent]=r;
       return `<article><strong>${['↓↓','↓','•','↑','↑↑'][v+2]} ${k==='reg'?'Regular':k==='str'?'Strong':'Level change only'}</strong>
         <div>Issued ${stamp(t)} · Mid ${midText(mid)} ₿</div>
-        <div>${ends[reason]} · ${stamp(end)} · ${Math.floor((end-t)/60)}m</div>
+        ${parent != null ? `<div>Run started ${stamp(parent)}</div>` : ''}
+        <div>${ends[reason]} · ${stamp(end)} · ${duration(end - t)}</div>
         <div>Mid ${midText(close)} ₿ · Directional move <b>${pct(move)}</b></div>
         <div>Best ${pct(hi)} · ${stamp(ht)}</div><div>Worst ${pct(lo)} · ${stamp(lt)}</div>
         ${result?`<b>±0.5% · ${status[result]} ${cross?'· '+stamp(cross):''}</b>`:''}</article>`;

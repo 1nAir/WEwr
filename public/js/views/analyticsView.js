@@ -753,7 +753,8 @@ export class AnalyticsView {
         this.filter = 'all';
         this.chartState.item = code;
         this.expandedItems.add(code);
-        this.render();
+        this.refreshTable();
+        this.historyChart?.selectItem(code);
         const row = this.mountEl.querySelector(`[data-an-row="${CSS.escape(code)}"]`);
         if (row) {
           row.scrollIntoView({ behavior: 'smooth', block: 'center' });
