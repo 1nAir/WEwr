@@ -50,14 +50,14 @@ export class ProfitabilityView {
             <tr>
               <th tabindex="0" aria-sort="${this.sortField === 'forecast_24h' ? (this.sortDesc ? 'descending' : 'ascending') : 'none'}" class="prof-col-item ${this.sortField === 'forecast_24h' ? 'sorted' : ''}" data-mobile-sort="forecast_24h" style="text-align:left">
                 <span class="desktop-only">Item</span>
-                <span class="mobile-only">Forecast ${this.renderSortArrow('forecast_24h')}</span>
+                <span class="mobile-only">Item · 24h ${this.renderSortArrow('forecast_24h')}</span>
               </th>
               <th tabindex="0" aria-sort="${this.sortField === 'forecast_24h' ? (this.sortDesc ? 'descending' : 'ascending') : 'none'}" class="desktop-only-col sortable ${this.sortField === 'forecast_24h' ? 'sorted' : ''}" data-sort="forecast_24h" style="text-align:left" title="Sort by 24h Price Forecast score">
                 24h Forecast ${this.renderSortArrow('forecast_24h')}
               </th>
               <th style="text-align:right">
-                <span class="desktop-only">Bid / Ask (₿)</span>
-                <span class="mobile-only">Bid / Ask</span>
+                <span class="desktop-only">Top 3 Bid / Ask (₿)</span>
+                <span class="mobile-only">Top 3<br>Bid / Ask</span>
               </th>
               <th tabindex="0" aria-sort="${this.sortField === 'min_pp' ? (this.sortDesc ? 'descending' : 'ascending') : 'none'}" class="sortable ${this.sortField === 'min_pp' ? 'sorted' : ''}" data-sort="min_pp" style="text-align:right">
                 Min ₿/PP ${this.renderSortArrow('min_pp')}
@@ -325,7 +325,9 @@ export class ProfitabilityView {
         } else {
           this.expandedItems.add(code);
         }
+        const focused=document.activeElement===row;
         this.renderTableRows();
+        if (focused) tbody.querySelector(`[data-item-row="${CSS.escape(code)}"]`)?.focus({preventScroll:true});
       });
     });
 
@@ -424,7 +426,7 @@ export class ProfitabilityView {
               <!-- Min ₿/PP Card -->
               <div class="recipe-card conservative">
                 <div class="recipe-card-header">
-                  <span class="recipe-card-title text-pp">Min ₿/PP</span>
+                  <span class="recipe-card-title text-pp">Fast · Min ₿/PP</span>
                   <span class="recipe-card-badge">${minBadgeText}</span>
                 </div>
                 <div class="formula-line">
@@ -447,7 +449,7 @@ export class ProfitabilityView {
               <!-- Max ₿/PP Card -->
               <div class="recipe-card optimistic">
                 <div class="recipe-card-header">
-                  <span class="recipe-card-title text-buy">Max ₿/PP</span>
+                  <span class="recipe-card-title text-buy">Own · Max ₿/PP</span>
                   <span class="recipe-card-badge">${maxBadgeText}</span>
                 </div>
                 <div class="formula-line">
@@ -486,6 +488,7 @@ export class ProfitabilityView {
           this.sortDesc = true;
         }
         this.render();
+        this.mountEl.querySelector(`th[data-sort="${field}"]`)?.focus({preventScroll:true});
       });
     });
 
@@ -501,6 +504,7 @@ export class ProfitabilityView {
           this.sortDesc = true;
         }
         this.render();
+        this.mountEl.querySelector('th[data-mobile-sort]')?.focus({preventScroll:true});
       });
     }
   }
@@ -509,7 +513,7 @@ export class ProfitabilityView {
     const chartMount = this.mountEl.querySelector('#profitability-history-mount');
     if (!chartMount) return;
 
-    this.cancelObserver = observeOnce(chartMount, async () => {
+    const load = async () => {
       try {
         const histData = await store.fetchSlice('profitability_history.json');
         if (!chartMount.isConnected) return;
@@ -535,9 +539,21 @@ export class ProfitabilityView {
           yFormatter: (v) => `${Number(v).toFixed(3)} ₿`,
         });
         this.chartWidget.setData(histData);
-      } catch (err) {
-        chartMount.innerHTML = `<div class="skeleton-loader">Failed to load history chart: ${escapeHtml(err.message)}</div>`;
+      } catch {
+        if (!chartMount.isConnected) return;
+        this.chartWidget?.destroy();
+        this.chartWidget = null;
+        chartMount.innerHTML = '<button class="action" type="button">Retry history</button>';
+        chartMount.firstChild.onclick = ensure;
+        return false;
       }
+      return true;
+    };
+    let pending;
+    const ensure = () => pending ||= load().then(ok => {
+      if (!ok) pending=null;
+      return ok;
     });
+    this.cancelObserver = observeOnce(chartMount, ensure);
   }
 }

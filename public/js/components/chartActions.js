@@ -75,11 +75,19 @@ export function chartActions(widget) {
       mount.querySelector(`[data-metric="${units[widget.activeMetric]}"]`)?.click();
     });
   }
-  const star = action('★','Show favorites',()=>{
+  let beforeMine;
+  const star = action('★ Mine','Show favorites',()=>{
     const picks = codes.filter(code=>store.prefs.favorites.includes(code));
     if (!picks.length) return;
     if (multi) {
-      widget.hiddenItems = new Set(codes.filter(c=>!picks.includes(c)));
+      if(beforeMine) {
+        widget.hiddenItems=beforeMine;
+        beforeMine=null;
+      } else {
+        beforeMine=new Set(widget.hiddenItems);
+        widget.hiddenItems = new Set(codes.filter(c=>!picks.includes(c)));
+      }
+      star.setAttribute('aria-pressed',String(!!beforeMine));
       widget.syncChipClasses();
       widget.updateChart();
     } else {
@@ -89,7 +97,26 @@ export function chartActions(widget) {
       if (only && !picks.includes(widget.selectedItem)) widget.selectItem(picks[0]);
     }
   });
-  const updateStar = ()=>star.hidden = !codes.some(c=>store.prefs.favorites.includes(c));
+  mount.querySelector('[data-action="preset-top"]')?.addEventListener('click',()=>{
+    beforeMine=null;
+    star.setAttribute('aria-pressed','false');
+  });
+  const updateStar = ()=>{
+    const empty=!codes.some(c=>store.prefs.favorites.includes(c));
+    if(empty && star.getAttribute('aria-pressed')==='true') {
+      if(multi && beforeMine) {
+        widget.hiddenItems=beforeMine;
+        beforeMine=null;
+        widget.syncChipClasses();
+        widget.updateChart();
+      } else {
+        mount.querySelectorAll('[data-fhc-item]').forEach(el=>el.hidden=false);
+      }
+      star.setAttribute('aria-pressed','false');
+    }
+    star.disabled=empty;
+    star.title=empty?'Choose favorites in My Market':'Show favorites';
+  };
   updateStar();
   window.addEventListener('preferences',updateStar);
   const full = action('⛶','Fullscreen',()=>{

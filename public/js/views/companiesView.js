@@ -171,7 +171,7 @@ export class CompaniesView {
             <path d="M13 13l4 4" stroke-linecap="round" />
           </svg>
           <input
-            type="search"
+            type="text"
             id="comp-country-search"
             name="country_search"
             aria-label="Search country"
@@ -325,10 +325,10 @@ export class CompaniesView {
       <table class="terminal-table">
         <thead>
           <tr>
-            <th tabindex="0" aria-sort="${sf === 'name' ? (sd ? 'descending' : 'ascending') : 'none'}" class="sortable ${sf === 'name' ? 'sorted' : ''}" data-sort-country="name" style="width:34%;text-align:left">
+            <th tabindex="0" aria-sort="${sf === 'name' ? (sd ? 'descending' : 'ascending') : 'none'}" class="sortable ${sf === 'name' ? 'sorted' : ''}" data-sort-country="name" style="width:38%;text-align:left">
               Country &amp; Tax ${this.renderSortArrow(sf, 'name', sd)}
             </th>
-            <th tabindex="0" aria-sort="${sf === 'companies' ? (sd ? 'descending' : 'ascending') : 'none'}" class="sortable ${sf === 'companies' ? 'sorted' : ''}" data-sort-country="companies" style="width:22%;text-align:right">
+            <th tabindex="0" aria-sort="${sf === 'companies' ? (sd ? 'descending' : 'ascending') : 'none'}" class="sortable ${sf === 'companies' ? 'sorted' : ''}" data-sort-country="companies" style="width:18%;text-align:right">
               Companies ${this.renderSortArrow(sf, 'companies', sd)}
             </th>
             <th tabindex="0" aria-sort="${sf === 'wages_hr' ? (sd ? 'descending' : 'ascending') : 'none'}" class="sortable ${sf === 'wages_hr' ? 'sorted' : ''}" data-sort-country="wages_hr" style="width:22%;text-align:right">
@@ -489,8 +489,8 @@ export class CompaniesView {
       <tr class="drawer-row">
         <td colspan="4">
           <div class="drawer-container">
-            <div class="signal-times">ΔPP 72h ${it.delta_pp_72h_pct == null ? '—' : (it.delta_pp_72h_pct>0?'+':'')+it.delta_pp_72h_pct+'%'}
-              · Δ Companies 72h ${it.delta_companies_72h == null ? '—' : (it.delta_companies_72h>0?'+':'')+it.delta_companies_72h}</div>
+            <div class="signal-times">3D · Output ${it.delta_pp_72h_pct == null ? '—' : (it.delta_pp_72h_pct>0?'+':'')+it.delta_pp_72h_pct+'%'}
+              · Companies ${it.delta_companies_72h == null ? '—' : (it.delta_companies_72h>0?'+':'')+it.delta_companies_72h}</div>
             <div class="drawer-cross-links" style="margin-top:0;margin-bottom:2px">
         ${store.watchButton(code)}
               <a href="#profitability?item=${encodeURIComponent(code)}" class="drawer-quick-link" data-stop-prop="1">Profitability ↗</a>
@@ -515,7 +515,7 @@ export class CompaniesView {
                   <span class="mono text-btc nowrap">${formatMetric(it.traded_pp_24h)} PP</span>
                 </div>
                 <div class="formula-result-banner">
-                  <span class="text-secondary">Traded vs Output (24h)</span>
+                  <span class="text-secondary">Traded vs Output (24h)<small>Sales can include stock from earlier days.</small></span>
                   <strong style="color:${mktTextColor}">${it.pp_24h > 0 ? formatPct(mktPct, 0) : 'N/A'} Traded</strong>
                 </div>
               </div>
@@ -567,14 +567,12 @@ export class CompaniesView {
     return Object.keys(countriesMap)
       .filter((cKey) => {
         const c = countriesMap[cKey];
+        if (this.hideEmptyCountries && !Number(c.companies)) return false;
         if (q) {
           return (
             cKey.toLowerCase().includes(q) ||
             (c.name && c.name.toLowerCase().includes(q))
           );
-        }
-        if (this.hideEmptyCountries && (Number(c.companies) || 0) === 0) {
-          return false;
         }
         return true;
       })
@@ -610,9 +608,12 @@ export class CompaniesView {
         <tr>
           <td colspan="4" class="text-center text-muted" style="padding:28px">
             No matching countries found.
+            ${this.hideEmptyCountries ? '<button class="action" data-empty>Show empty countries</button>' : ''}
           </td>
         </tr>
       `;
+      const show=tbody.querySelector('[data-empty]');
+      if (show) show.onclick=()=>this.mountEl.querySelector('[data-action="toggle-empty-countries"]')?.click();
       return;
     }
 
@@ -758,8 +759,8 @@ export class CompaniesView {
       <tr class="drawer-row">
         <td colspan="4">
           <div class="drawer-container">
-            <div class="signal-times">ΔPP 72h ${c.delta_pp_72h_pct == null ? '—' : c.delta_pp_72h_pct+'%'}
-              · Δ Companies 72h ${c.delta_companies_72h ?? '—'}</div>
+            <div class="signal-times">3D · Output ${c.delta_pp_72h_pct == null ? '—' : c.delta_pp_72h_pct+'%'}
+              · Companies ${c.delta_companies_72h ?? '—'}</div>
             <!-- 3-Card Country Wage & Tax Breakdown Grid -->
             <div class="comp-country-cards-grid">
               <div class="comp-stat-box">
@@ -934,10 +935,12 @@ export class CompaniesView {
     const chartMount = this.mountEl.querySelector('#companies-history-mount');
     if (!chartMount || this.subtab !== 'items') return;
 
-    this.cancelObserver = observeOnce(chartMount, async () => {
+    const load = async () => {
       try {
         if (!this.historyData) {
-          this.historyData = await store.fetchSlice('companies_history.json');
+          const data = await store.fetchSlice('companies_history.json');
+          if (!chartMount.isConnected) return;
+          this.historyData = data;
         }
 
         if (!chartMount.isConnected) return;
@@ -979,9 +982,21 @@ export class CompaniesView {
         });
 
         this.chartWidget.setData(this.historyData);
-      } catch (err) {
-        chartMount.innerHTML = `<div class="skeleton-loader">Failed to load Companies History: ${escapeHtml(err.message)}</div>`;
+      } catch {
+        if (!chartMount.isConnected) return;
+        this.chartWidget?.destroy();
+        this.chartWidget = null;
+        chartMount.innerHTML = '<button class="action" type="button">Retry history</button>';
+        chartMount.firstChild.onclick = ensure;
+        return false;
       }
+      return true;
+    };
+    let pending;
+    const ensure = () => pending ||= load().then(ok => {
+      if (!ok) pending=null;
+      return ok;
     });
+    this.cancelObserver = observeOnce(chartMount, ensure);
   }
 }
