@@ -1,3 +1,6 @@
+import { validSlice } from './contracts.js';
+import { escapeHtml } from './utils/format.js';
+
 const IS_LOCAL =
   typeof window !== 'undefined' &&
   (window.location.hostname === 'localhost' ||
@@ -21,7 +24,7 @@ class DataStore {
       if (Array.isArray(saved?.favorites)) this.prefs.favorites = [...new Set(saved.favorites)];
       if (saved?.chartPrefs && typeof saved.chartPrefs === 'object') this.prefs.chartPrefs = saved.chartPrefs;
       if (Number.isFinite(saved?.last_seen_events_ts)) this.prefs.last_seen_events_ts = saved.last_seen_events_ts;
-    } catch { /* Storage is optional in private browsing. */ }
+    } catch { this.sessionOnly=true; }
     this.inflight = new Map();
     this.meta = null;
     this.state = {
@@ -83,8 +86,7 @@ class DataStore {
         });
         if (!response.ok) continue;
         const data = await response.json();
-        if (!data || typeof data !== 'object' || Array.isArray(data)) continue;
-        if (filename === 'meta.json' && (!data.items || !data.timestamps)) continue;
+        if (!validSlice(filename, data)) continue;
         return data;
       } catch { /* Try the other data source, including after timeout. */ }
       finally { clearTimeout(timeout); }
@@ -92,9 +94,22 @@ class DataStore {
     throw new Error(`Unable to load ${filename}`);
   }
 
+  async paired(primary, secondary, base) {
+    let extra = await this.fetchSlice(secondary);
+    const matches = () => base.snapshot_ts === extra.snapshot_ts && base.model_version === extra.model_version;
+    if (!matches()) {
+      [base,extra] = await Promise.all([primary,secondary].map(file=>this.fetchSlice(file,true)));
+      if (!matches()) {
+        this.cache.delete(secondary);
+        throw new Error('Snapshot changed');
+      }
+    }
+    return [base,extra];
+  }
+
   save(patch) {
     Object.assign(this.prefs, patch);
-    try { localStorage.setItem('wealthrate_prefs_v1', JSON.stringify(this.prefs)); } catch { /* Session only */ }
+    try { localStorage.setItem('wealthrate_prefs_v1', JSON.stringify(this.prefs)); } catch { this.sessionOnly=true; }
     window.dispatchEvent(new Event('preferences'));
   }
 
@@ -106,7 +121,7 @@ class DataStore {
   watchButton(code) {
     const watching = this.prefs.favorites.includes(code);
     return `<button class="drawer-quick-link watch" data-watch="${encodeURIComponent(code)}"
-      aria-pressed="${watching}" data-stop-prop="1">${watching ? '★ Watching' : '☆ Watch'}</button>`;
+      aria-pressed="${watching}" data-stop-prop="1">${watching ? '★ Watching' : '☆ Watch'} ${escapeHtml(this.getItemMeta(code).name)}</button>`;
   }
 
   async ensureMeta(forceRefresh = false) {
