@@ -4,6 +4,7 @@ from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from statistics import median
 from src.research_archive import ages
+from src import signal_paths
 
 HORIZONS = {"6h": 21600, "24h": 86400}
 GAP = 1800
@@ -119,12 +120,16 @@ def roll_open(log, cut):
     """Persist state immediately BEFORE the first retained row, never a future result."""
     if cut <= 0:
         return
+    signal_paths.roll(log, cut)
     labels = log["labels"]
     carry = log.setdefault("fade_carry", {})
     edges = {x["effective_ts"] for x in log.get("spec_history", [])}
     for code, v in log["items"].items():
         for h in HORIZONS:
             prev = carry.get(code + h, {})
+            if not (0 < labels[0] - prev.get("ts", labels[0]) <= GAP and
+                    prev.get("model_version") == signal_paths.version(log, labels[0])):
+                prev = {}
             state = prev.get("state")
             for i, ts in enumerate(labels[:cut]):
                 old_ts = labels[i - 1] if i else prev.get("ts")
@@ -141,7 +146,7 @@ def roll_open(log, cut):
                     not gap and ts not in edges and starts(old, tier),
                     gap,
                 )
-            carry[code + h] = dict(ts=ts, tier=tier, state=state)
+            carry[code + h] = dict(ts=ts, tier=tier, state=state, model_version=signal_paths.version(log, ts))
 
 
 def build(log, history, analytics):
@@ -190,6 +195,9 @@ def build(log, history, analytics):
             arr = v["tier_" + h]
             series = []
             carry = log.get("fade_carry", {}).get(code + h, {})
+            if not (0 < labels[0] - carry.get("ts", labels[0]) <= GAP and
+                    carry.get("model_version") == signal_paths.version(log, labels[0])):
+                carry = {}
             state = carry.get("state")
             if state:
                 state = dict(state)

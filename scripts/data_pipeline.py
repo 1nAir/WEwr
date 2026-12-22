@@ -307,10 +307,57 @@ def git(*args):
     ).strip()
 
 
+def validate_exports(root):
+    summary = read(root / "summary.json")
+    if (root / "summary.json").stat().st_size > 20000:
+        raise ValueError("Oversized watchlist summary")
+    stamp = summary["timestamps"]["analytics"]
+    codes = set(summary["items"])
+    if not stamp or len(codes) != 23 or not isinstance(read(root / "analytics_results.json")["events"], list):
+        raise ValueError("Incomplete market export")
+    for key, schema in (("summary", 2), ("analytics_history", 2), ("analytics_which_way", 1),
+                        ("watchlist_history", 1), ("signal_performance", 1)):
+        data = read(root / (key + ".json"))
+        if (data["schema_version"] != schema or data["snapshot_ts"] != stamp
+                or data["model_version"] != summary["model_version"]):
+            raise ValueError("Inconsistent snapshot " + key)
+        if key == "analytics_which_way":
+            groups = sum(data["groups"].values(), [])
+            if set(groups) != codes or len(groups) != len(codes) or len(data["thresholds"]) != 12:
+                raise ValueError("Invalid item groups or thresholds")
+            for period in ("7d", "30d", "all"):
+                items = data["periods"][period]["items"]
+                if set(items) != codes:
+                    raise ValueError("Incomplete results")
+                for item in items.values():
+                    for h in ("6h","24h"):
+                        for side in ("bull","bear"):
+                            for strength in ("regular","strong"):
+                                cell = item[h][side][strength]
+                                n, pending, missing = cell["c"]
+                                rows = cell.get("t", [])
+                                if (min(n,pending,missing)<0 or len(rows)!=(12 if n else 0) or
+                                        any(not (0<=later<=w and a>=0 and w+a<=n) for w,a,later in rows)):
+                                    raise ValueError("Invalid result counts")
+            continue
+        if set(data["items"]) != codes:
+            raise ValueError("Incomplete " + key)
+        if key.endswith("_history"):
+            times = data["labels"]
+            fields = ["mid","s6","t6","s24","t24"] + (["bp"] if key=="watchlist_history" else [])
+            if (times[-1]!=stamp or any(len(it[f])!=len(times) for it in data["items"].values() for f in fields)
+                    or any(not 0<i<len(times) for i in data["gaps"])):
+                raise ValueError("Misaligned " + key)
+        if key=="signal_performance" and (data["threshold_tenths"] != 5 or
+                any(len(row)!=15 for it in data["items"].values() for h in ("6h","24h") for row in it[h])):
+            raise ValueError("Invalid signal records")
+
+
 def publish(job):
     dest = Path("data_branch/data_store")
     for attempt in range(3):
         base = git("rev-parse", "HEAD")
+        validate_exports(Path("public/data"))
         stage(Path("data_store"), dest, job)
         shutil.copytree("public/data", "data_branch/public/data", dirs_exist_ok=True)
         git("add", "--sparse", "-A", "--", "data_store", "public/data")

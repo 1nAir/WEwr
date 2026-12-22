@@ -1,0 +1,326 @@
+"""Causal signal episodes and independent first-passage statistics."""
+
+from bisect import bisect_left, bisect_right
+from math import isfinite
+
+from src import config
+
+LIMITS = (1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 15, 20)
+RAW = ["iron", "lead", "wood", "limestone", "grain", "coca", "petroleum"]
+CASES = ["case1", "case2", "scraps"]
+GROUPS = {
+    "raw": RAW,
+    "craft": sorted(set(config.ALL_MARKET_ITEMS) - set(RAW + CASES)),
+    "cases": CASES,
+}
+HOURS = {"6h": 21600, "24h": 86400}
+
+
+def valid_num(v):
+    return type(v) in (float, int) and isfinite(v)
+
+
+def mids_of(v):
+    return [
+        round(b * 1000) + round(a * 1000)
+        if valid_num(b) and valid_num(a) and 0 < b <= a
+        else None
+        for b, a in zip(v["best_bid"], v["best_ask"])
+    ]
+
+
+def version(log, ts):
+    return max(
+        (
+            e["effective_ts"]
+            for e in log.get("spec_history", [])
+            if e["effective_ts"] <= ts
+        ),
+        default=0,
+    )
+
+
+def header(log, schema=1):
+    ts = log.get("labels") or [0]
+    return {
+        "snapshot_ts": ts[-1],
+        "schema_version": schema,
+        "model_version": str(version(log, ts[-1])),
+        "coverage_start_ts": ts[0],
+        "coverage_end_ts": ts[-1],
+    }
+
+
+def carry_for(log, key):
+    state = log.get(key, {})
+    return state if isinstance(state, dict) else {}
+
+
+def scan(log, code, h, stop=None):
+    """Read only retained prefix when rolling. Unknown starts cannot promote."""
+    ts = log["labels"]
+    n = len(ts) if stop is None else stop
+    v = log["items"][code]
+    tiers, scores = v["tier_" + h], v.get("score_" + h) or [None] * n
+    prev = carry_for(log, "run_carry").get(code + h, {})
+    if not (
+        0 < ts[0] - prev.get("ts", ts[0]) <= 1800
+        and prev.get("model_version") == version(log, ts[0])
+    ):
+        prev = {}
+    last = prev.get("ts", 0)
+    old = prev.get("tier")
+    birth = prev.get("series_emit_ts")
+    strong = prev.get("run_state", "").endswith("_strong")
+    boundaries = {
+        bisect_left(ts, x["effective_ts"])
+        for x in log.get("spec_history", [])
+        if ts[0] <= x["effective_ts"] <= ts[n - 1]
+    }
+    events = []
+    zones = []
+    bad = []
+    breaks = []
+    for i in range(n):
+        t = ts[i]
+        x = tiers[i]
+        if t - last > 1800 or i in boundaries:
+            old = birth = None
+            strong = False
+            breaks.append(i)
+        last = t
+        if type(x) != int or not -2 <= x <= 2 or not valid_num(scores[i]):
+            old = birth = None
+            strong = False
+            bad.append(i)
+            continue
+        if x:
+            if not i or old != x:
+                zones.append([t, t, x])
+            elif zones:
+                zones[-1][1] = t
+        if x != old and old is not None:
+            if not x:
+                if birth is not None:
+                    events.append((i, 3, birth))
+                birth = None
+                strong = False
+            elif x * old <= 0:
+                strong = abs(x) == 2
+                birth = t
+                events.append((i, int(strong), None))
+            elif birth is not None:
+                events.append((i, 1 if abs(x) == 2 and not strong else 2, birth))
+                strong = True
+        old = x
+    sign = "bull" if old and old > 0 else "bear"
+    state = (
+        "unknown"
+        if old is None
+        else "neutral"
+        if not old
+        else "unknown_" + sign
+        if birth is None
+        else sign + ("_strong" if strong else "_reg")
+    )
+    return (
+        events,
+        zones,
+        bad,
+        breaks,
+        {
+            "ts": last,
+            "tier": old,
+            "score": scores[n - 1] if old is not None else None,
+            "model_version": version(log, last),
+            "series_emit_ts": birth,
+            "run_state": state,
+        },
+    )
+
+
+def roll(log, cut):
+    carry = log.setdefault("run_carry", {})
+    for code in log["items"]:
+        for h in HOURS:
+            carry[code + h] = scan(log, code, h, cut)[-1]
+
+
+def bucket():
+    return {"c": [0, 0, 0]}
+
+
+def evaluate(ts, tiers, mids, i, kind, parent, deadline, fault):
+    """A phase may end cleanly even when a later observation invalidates the path."""
+    last = bisect_right(ts, deadline) - 1
+    missing = fault <= last or (deadline <= ts[-1] and deadline - ts[last] > 1800)
+    state = 2 if missing else int(deadline > ts[-1])
+    m = mids[i]
+    direction = 1 if tiers[i] > 0 else -1
+    phase = "active" if state == 1 else "gap" if missing else "horizon_cap"
+    end = i
+    best = worst = i
+    hi = lo = 0
+    with_at = [None] * 12
+    against_at = [None] * 12
+    wi = ai = 0
+    active = True
+    track = not state and kind != 2
+    thresholds = [b * m for b in LIMITS] if track else None
+    if m:
+        for j in range(i + 1, min(last + 1, fault)):
+            d = direction * (mids[j] - m)
+            if active:
+                end = j
+                if d > hi:
+                    hi = d
+                    best = j
+                if d < lo:
+                    lo = d
+                    worst = j
+                if not tiers[j] or tiers[j] * direction < 0:
+                    phase = "neutral" if not tiers[j] else "reversal"
+                    active = False
+                    if not track:
+                        break
+            if track:
+                distance = d * 1000
+                while wi < 12 and distance >= thresholds[wi]:
+                    with_at[wi] = j
+                    wi += 1
+                while ai < 12 and -distance >= thresholds[ai]:
+                    against_at[ai] = j
+                    ai += 1
+                if wi == ai == 12 and not active:
+                    break
+    w, a = with_at[4], against_at[4]
+    status = cross = None
+    if kind != 2:
+        if state:
+            status = "missing" if state == 2 else "pending"
+        elif w and (not a or w < a):
+            status = "with_then_against" if a else "with_only"
+            cross = ts[w]
+        elif a:
+            status = "against_first"
+            cross = ts[a]
+        else:
+            status = "no_crossing"
+
+    def pct(j):
+        return round(100 * direction * (mids[j] - m) / m, 5)
+
+    rec = [
+        ts[i],
+        ("reg", "str", "chg")[kind],
+        tiers[i],
+        m / 2000 if m else None,
+        ts[end],
+        phase,
+        *(
+            [None] * 6
+            if phase == "gap" or not m
+            else [
+                mids[end] / 2000,
+                pct(end),
+                pct(best),
+                ts[best],
+                pct(worst),
+                ts[worst],
+            ]
+        ),
+        status,
+        cross,
+        parent,
+    ]
+    return rec, state, with_at, against_at
+
+
+def build(log, history):
+    ts = log.get("labels") or []
+    ww = dict(
+        **header(log),
+        thresholds=LIMITS,
+        default_threshold_idx=4,
+        groups=GROUPS,
+        periods={},
+    )
+    perf = dict(**header(log), threshold_tenths=5, items={})
+    history.update(header(log, 2))
+    if not ts:
+        return ww, perf
+    now = ts[-1]
+    lower = version(log, now)
+    for name, days in (("7d", 7), ("30d", 30), ("all", None)):
+        start = max(lower, now - days * 86400 if days else 0)
+        ww["periods"][name] = {
+            "coverage_start_ts": max(ts[0], start),
+            "coverage_end_ts": now,
+            "retention_limited": start < ts[0],
+            "items": {},
+        }
+    selected = [bisect_left(ts, t) for t in history["labels"]]
+
+    def gaps(indices):
+        return sorted(
+            {k for j in indices if 0 < (k := bisect_left(selected, j)) < len(selected)}
+        )
+
+    history["gaps"] = gaps(i for i in range(1, len(ts)) if ts[i] - ts[i - 1] > 1800)
+    for code, v in log["items"].items():
+        if code not in config.ALL_MARKET_ITEMS:
+            continue
+        mids = mids_of(v)
+        missing = [i for i, m in enumerate(mids) if not m]
+        chart = history["items"].setdefault(code, {})
+        chart["mg"] = gaps(missing)
+        chart["mid"] = [mids[j] / 2000 if mids[j] else None for j in selected]
+        perf["items"][code] = {}
+        for h, seconds in HOURS.items():
+            tiers = v["tier_" + h]
+            events, zones, bad, breaks, _ = scan(log, code, h)
+            faults = sorted(set(bad + missing + breaks)) + [len(ts)]
+            chart["z" + h[:-1]] = zones
+            chart["m" + h[:-1]] = [
+                [ts[i], k, tiers[i], mids[i] / 2000 if mids[i] else None]
+                for i, k, _ in events
+            ]
+            records = perf["items"][code][h] = []
+            periods = []
+            for p in ww["periods"].values():
+                dest = p["items"].setdefault(code, {})[h] = {
+                    side: {"regular": bucket(), "strong": bucket()}
+                    for side in ("bull", "bear")
+                }
+                periods.append((p["coverage_start_ts"], dest))
+            for i, k, parent in events:
+                if k == 3:
+                    continue
+                fault = i if not mids[i] else faults[bisect_right(faults, i)]
+                record, state, w, a = evaluate(
+                    ts, tiers, mids, i, k, parent, ts[i] + seconds, fault
+                )
+                records.append(record)
+                if k == 2 or ts[i] < lower:
+                    continue
+                cells = [
+                    dest["bull" if tiers[i] > 0 else "bear"][
+                        "strong" if k else "regular"
+                    ]
+                    for start, dest in periods
+                    if ts[i] >= start
+                ]
+                for cell in cells:
+                    cell["c"][state] += 1
+                    if state:
+                        continue
+                    if "t" not in cell:
+                        cell["t"] = [[0, 0, 0] for _ in LIMITS]
+                    for row, x, y in zip(cell["t"], w, a):
+                        if x and (not y or x < y):
+                            row[0] += 1
+                            if y:
+                                row[2] += 1
+                        elif y:
+                            row[1] += 1
+    return ww, perf

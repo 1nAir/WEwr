@@ -534,6 +534,7 @@ class MarketTradesAnalyzer:
                     "start_date": now.strftime("%Y-%m-%d"),
                     "end_date": now.strftime("%Y-%m-%d"),
                     "is_partial": False,
+                    "archived_items": None,
                     "items": items_summary,
                 }
             else:
@@ -830,6 +831,7 @@ class MarketTradesAnalyzer:
                     "start_date": min(start_candidates) if start_candidates else now.strftime("%Y-%m-%d"),
                     "end_date": max(end_candidates) if end_candidates else now.strftime("%Y-%m-%d"),
                     "is_partial": actual_cnt < target if p_key not in ("24h", "all") else False,
+                    "archived_items": archived_items(p_item_stats, p_profile_map, p_market_money),
                     "items": p_items_formatted,
                 }
 
@@ -888,3 +890,16 @@ class MarketTradesAnalyzer:
 
         return Storage.compact_history_archive({"labels": labels, "items": items})
 
+
+
+def archived_items(stats, profiles, total):
+    codes = [c for c, row in stats.items() if c not in config.ALL_MARKET_ITEMS
+             and any(row.get(k) for k in ("money","units","pp"))]
+    if not codes:
+        return None
+    money = sum(stats[c]["money"] for c in codes)
+    return dict(codes_count=len(codes), total_money=round(money, 2),
+                total_units=sum(stats[c]["units"] for c in codes),
+                total_pp=sum(stats[c]["pp"] for c in codes),
+                tx_count=sum(level["count"] for c in codes for level in profiles.get(c, {}).values()),
+                market_share_pct=round(100 * money / total, 2) if total else None)
