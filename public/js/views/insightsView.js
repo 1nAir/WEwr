@@ -1,5 +1,6 @@
 import { store } from '../store.js';
 import { insightFiles } from '../contracts.js';
+import { keepPlace } from '../utils/dom.js';
 import { escapeHtml } from '../utils/format.js';
 import { tier } from './favoritesView.js';
 
@@ -76,6 +77,10 @@ export class InsightsView {
       }
     }
     this.render();
+  }
+  refresh(data) {
+    this.data=data;
+    keepPlace(this.root,()=>this.render());
   }
   render(focus) {
     this.root.innerHTML=this.isEvents?this.events():this.results();

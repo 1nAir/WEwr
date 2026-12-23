@@ -1,6 +1,7 @@
 import { ForecastHistoryChart } from '../components/forecastHistoryChart.js';
 import { age, tier } from './favoritesView.js';
 import { store } from '../store.js';
+import { keepPlace, refreshHistory } from '../utils/dom.js';
 import {
   formatPrice,
   formatBtcShort,
@@ -42,6 +43,17 @@ export class AnalyticsView {
     this.historyData = null;
     this.render();
     this.loadHistory();
+  }
+
+  refresh(data) {
+    this.data = data;
+    keepPlace(this.mountEl, () => this.refreshTable());
+    this.stopHistory?.();
+    this.stopHistory = refreshHistory(store, 'analytics_history.json',
+      this.mountEl.querySelector('#analytics-history-chart-mount'), history => {
+        this.historyData = history;
+        this.mountHistoryChart();
+      }, data.timestamp);
   }
 
   async loadHistory() {

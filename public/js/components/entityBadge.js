@@ -12,7 +12,8 @@ export function renderEntityInline(entity, showTypeBadge = true) {
   const avatarUrl = entity.avatar_url ? escapeHtml(entity.avatar_url) : DEFAULT_AVATAR;
   const isFlag = type === 'country';
 
-  const badgeHtml = showTypeBadge
+  // Almost every participant is a user, so only the exceptions are marked.
+  const badgeHtml = showTypeBadge && type !== 'user'
     ? `<span class="entity-type-tag type-${escapeHtml(type)}">${escapeHtml(type.toUpperCase())}</span>`
     : '';
 

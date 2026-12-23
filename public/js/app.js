@@ -1,9 +1,10 @@
 import { GUIDE_CONTENT, GUIDE_TITLES } from './config.js';
 import { FavoritesView } from './views/favoritesView.js';
-import { insightFiles } from './contracts.js';
 import { InsightsView } from './views/insightsView.js';
 import { store } from './store.js';
 import { timeAgo } from './utils/format.js';
+import { SECTIONS, checkAfter, freshness, nextCheck, sliceTime } from './utils/freshness.js';
+import { userIsBusy } from './utils/dom.js';
 import { ProfitabilityView } from './views/profitabilityView.js';
 import { OrderBookView } from './views/orderbookView.js';
 import { TradesView } from './views/tradesView.js';
@@ -45,6 +46,7 @@ class WealthrateApp {
     this._routeSeq = 0;
     this.loadedViews = new Set();
     this._lastRouteKey = null;
+    this._quiet = 0; // Answers in a row without a newer snapshot
   }
 
   async start() {
@@ -60,7 +62,16 @@ class WealthrateApp {
     window.addEventListener('hashchange', () => this.handleRouteChange());
     window.addEventListener('preferences', () => this.updateTimestampDisplay());
     setInterval(() => this.updateTimestampDisplay(), 60000);
-    document.addEventListener('visibilitychange', () => this.updateTimestampDisplay());
+    const wake = () => {
+      this.updateTimestampDisplay();
+      if (document.hidden) return clearTimeout(this._freshTimer);
+      this._quiet = 0;
+      this.watchFreshness(true);
+    };
+    document.addEventListener('visibilitychange', wake);
+    window.addEventListener('pageshow', wake);
+    window.addEventListener('online', wake);
+    document.getElementById('new-data').onclick = () => this.applyManualUpdate();
     document.addEventListener('click', e => {
       const button = e.target.closest('[data-watch]');
       if (!button) return;
@@ -93,6 +104,9 @@ class WealthrateApp {
     const seq = ++this._routeSeq;
     const {section, subtab, params} = this.parseHash();
     const key = ['analytics','market'].includes(section) ? subtab : section;
+    const {file} = SECTIONS[key];
+    this.routeKey = key;
+    document.getElementById('new-data').hidden = true;
     const target = params.get('item');
     store.state.section = section;
     if (subtab) store.state[section + 'Subtab'] = subtab;
@@ -119,8 +133,7 @@ class WealthrateApp {
       if (seq !== this._routeSeq) return;
       const refresh = force || !this.loadedViews.has(key) || ['favorites','results','events'].includes(key);
       if (refresh) {
-        const slice = ({signals:'analytics',...insightFiles,favorites:'summary'})[key] || key;
-        await store.fetchSlice(slice + '.json', force);
+        await store.fetchSlice(file, force);
         if (seq !== this._routeSeq) return;
       }
       status.hidden = true;
@@ -135,7 +148,13 @@ class WealthrateApp {
         await view.init(false, subtab);
         if (seq !== this._routeSeq) return;
         this.loadedViews.add(key);
-      } else if (section === 'companies') view.setSubtab(subtab);
+      } else {
+        if (section === 'companies' && view.subtab !== subtab) view.setSubtab(subtab);
+        // The file may have been replaced while another screen was open.
+        const latest = store.cache.get(file);
+        if (latest && view.data !== latest) await view.refresh(latest);
+        if (seq !== this._routeSeq) return;
+      }
       if (key === 'leaderboards') {
         if (params.size) view.applyDeepLink({item:target,mode:params.get('mode'),window:params.get('window')});
       } else if (key === 'trades' && params.size) view.focusItem(target,params.get('window'));
@@ -149,8 +168,10 @@ class WealthrateApp {
         window.scrollTo({top:y, behavior:'instant'});
       }
       this.updateTimestampDisplay();
+      this.watchFreshness(true);
     } catch (error) {
       if (seq !== this._routeSeq) return;
+      clearTimeout(this._freshTimer);
       root.hidden = true;
       status.hidden = false;
       status.innerHTML = '<h2>Market data unavailable</h2><p>Check your connection and try again.</p><button class="action">Retry</button>';
@@ -158,12 +179,92 @@ class WealthrateApp {
     }
   }
 
+  /** Time of the data on screen, not of the newest snapshot meta.json knows about. */
+  shownTime() {
+    const {file, stamp} = SECTIONS[this.routeKey] || {};
+    return sliceTime(file || '', store.cache.get(file)) ?? store.meta?.timestamps?.[stamp];
+  }
+
+  /** Plans the next check. `now` runs it at once when the screen is already old. */
+  watchFreshness(now = false) {
+    clearTimeout(this._freshTimer);
+    const section = SECTIONS[this.routeKey], shown = this.shownTime();
+    if (document.hidden || !section || !shown || this._checking) return;
+    const wait = checkAfter(section.stamp) - (Date.now() / 1000 - shown);
+    if (wait > 0) {
+      this._freshTimer = setTimeout(() => this.checkFresh(), wait * 1000);
+      return;
+    }
+    // A check on another screen may have already told us about this one.
+    const known = store.meta?.timestamps?.[section.stamp] > shown;
+    if (now && (known || Date.now() - (this._checkedAt || 0) > 60000)) this.checkFresh();
+    else this._freshTimer = setTimeout(() => this.checkFresh(), nextCheck(this._quiet) * 1000);
+  }
+
+  async checkFresh() {
+    if (this._checking || document.hidden) return;
+    this._checking = true;
+    const seq = this._routeSeq, key = this.routeKey;
+    const {file, stamp, manual} = SECTIONS[key];
+    const shown = this.shownTime();
+    const current = () => seq === this._routeSeq;
+    try {
+      if (!(store.meta?.timestamps?.[stamp] > shown)) {
+        this._checkedAt = Date.now();
+        await store.refreshMeta();
+      }
+      const target = store.meta?.timestamps?.[stamp];
+      if (!(target > shown)) { this._quiet++; return; }
+      this._quiet = 0;
+      if (!current()) return;
+      if (manual) {
+        document.getElementById('new-data').hidden = false;
+        return;
+      }
+      if (await userIsBusy.settled(current)) await this.swapSlice(key, file, target, current);
+    } catch {
+      this._quiet++;
+    } finally {
+      this._checking = false;
+      if (current()) this.updateTimestampDisplay();
+      this.watchFreshness(!current());
+    }
+  }
+
+  async swapSlice(key, file, target, current) {
+    const data = await store.replaceSlice(file, target);
+    if (!data || !current() || !await userIsBusy.settled(current)) return false;
+    await this.views[key].refresh(data);
+    return true;
+  }
+
+  async applyManualUpdate() {
+    const button = document.getElementById('new-data'), key = this.routeKey, seq = this._routeSeq;
+    const {file, stamp} = SECTIONS[key];
+    button.disabled = true;
+    button.textContent = 'Updating…';
+    try {
+      if (await this.swapSlice(key, file, store.meta?.timestamps?.[stamp], () => seq === this._routeSeq)) {
+        button.hidden = true;
+        this.updateTimestampDisplay();
+      }
+    } finally {
+      button.disabled = false;
+      button.textContent = 'New data · Update';
+      this.watchFreshness();
+    }
+  }
+
   updateTimestampDisplay() {
     const meta = store.meta;
-    const {section, marketSubtab} = store.state;
-    const key = section === 'market' ? marketSubtab : section === 'favorites' ? 'orderbook' : section;
-    const ts = meta?.timestamps?.[key];
+    const {section} = store.state;
+    const {stamp} = SECTIONS[this.routeKey] || {};
+    const ts = this.shownTime();
     document.getElementById('header-updated-text').textContent = `Updated ${timeAgo(ts)}`;
+    const state = freshness(ts, stamp);
+    const pill = document.getElementById('header-updated-pill');
+    pill.querySelector('.status-dot').dataset.state = state;
+    pill.title = {fresh:'Data is fresh', late:'Data is late', stale:'Data is stale'}[state] || '';
     document.getElementById('footer-sync-info').textContent = ts ? 'Snapshot · ' + new Date(ts*1000).toLocaleString() : '—';
     const fav = document.getElementById('my-market');
     fav.classList.toggle('active', section === 'favorites');
@@ -185,6 +286,8 @@ class WealthrateApp {
           window.location.hash = `#market/${store.state.marketSubtab || 'orderbook'}`;
         } else if (sec === 'companies') {
           window.location.hash = `#companies/${store.state.companiesSubtab || 'items'}`;
+        } else if (sec === 'analytics') {
+          window.location.hash = `#analytics/${store.state.analyticsSubtab || 'signals'}`;
         } else {
           window.location.hash = `#${sec}`;
         }
@@ -206,6 +309,8 @@ class WealthrateApp {
         refreshBtn.classList.add('spinning');
         try {
           store.clearCache();
+          this._quiet = 0;
+          this._checkedAt = Date.now();
           this.loadedViews.clear();
           await this.handleRouteChange(true);
         } finally {
@@ -222,7 +327,7 @@ class WealthrateApp {
 
     if (guideBtn && modal && modalBody) {
       guideBtn.addEventListener('click', () => {
-        const key = store.state.section === 'market' ? store.state.marketSubtab : store.state.section;
+        const key = this.routeKey;
         if (modalTitle) {
           modalTitle.textContent = GUIDE_TITLES[key] || 'Guide & Formulas';
         }

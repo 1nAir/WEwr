@@ -1,4 +1,5 @@
 import { store } from '../store.js';
+import { keepPlace } from '../utils/dom.js';
 import { signalPlot } from '../components/signalPlot.js';
 import { escapeHtml, timeAgo, formatPrice, formatPPPrice, formatInt, formatSpreadPct } from '../utils/format.js';
 
@@ -45,6 +46,18 @@ export class FavoritesView {
     this.selected = new Set(store.prefs.favorites.filter(c=>this.codes.includes(c)));
     this.editing = !this.selected.size;
     this.render();
+  }
+  async refresh(data) {
+    if(this.editing || !this.selected.size) {
+      this.data=data;
+      this.series=null;
+      return;
+    }
+    let pair;
+    try { pair=await store.paired('summary.json','watchlist_history.json',data); }
+    catch { return; }
+    [this.data,this.series]=pair;
+    keepPlace(this.root,()=>this.render());
   }
   updateFreshness() {
     const box = this.root.querySelector('.sources');

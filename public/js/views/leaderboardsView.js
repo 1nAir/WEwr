@@ -10,6 +10,7 @@ import {
   formatDateRange,
   formatDateShort,
 } from '../utils/format.js';
+import { keepPlace } from '../utils/dom.js';
 import { renderEntityInline, renderTierPills } from '../components/entityBadge.js';
 
 const CANONICAL_LINE_ORDER = [
@@ -58,6 +59,11 @@ export class LeaderboardsView {
     await store.ensureMeta(forceRefresh);
     this.data = await store.fetchSlice('leaderboards.json', forceRefresh);
     this.render();
+  }
+
+  refresh(data) {
+    this.data = data;
+    keepPlace(this.mountEl, () => this.render());
   }
 
   applyDeepLink({ item = null, mode = null, window: winKey = null } = {}) {

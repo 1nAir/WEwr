@@ -10,7 +10,7 @@ import {
   escapeHtml,
   renderItemName,
 } from '../utils/format.js';
-import { observeOnce, renderKeepingFocus } from '../utils/dom.js';
+import { observeOnce, renderKeepingFocus, keepPlace, refreshHistory } from '../utils/dom.js';
 import { renderSparklineSvg } from '../components/sparkline.js';
 import { HistoryChartWidget } from '../components/historyChart.js';
 
@@ -48,6 +48,24 @@ export class OrderBookView {
     this.render();
   }
 
+  refresh(data) {
+    // A simulated order is tied to its price. The tier number shifts with the new book.
+    for (const [side, picks] of [['buy', this.buySimSelection], ['sell', this.sellSimSelection]]) {
+      for (const [code, tier] of picks) {
+        const price = this.data.items[code]?.[side]?.ladder?.[tier]?.p;
+        const next = (data.items[code]?.[side]?.ladder || [])
+          .findLastIndex(row => side === 'buy' ? row.p >= price - 1e-9 : row.p <= price + 1e-9);
+        if (next < 0) picks.delete(code);
+        else picks.set(code, next);
+      }
+    }
+    this.data = data;
+    keepPlace(this.mountEl, () => this.renderTableRows());
+    this.stopHistory?.();
+    this.stopHistory = refreshHistory(store, 'orderbook_history.json',
+      this.mountEl.querySelector('#orderbook-history-mount'), history => this.chartWidget?.refreshData(history));
+  }
+
   focusItem(code) {
     if (!code || !this.data?.items?.[code]) return;
     this.expandedItems.add(code);
@@ -60,6 +78,7 @@ export class OrderBookView {
 
   render() {
     this.cancelObserver?.();
+    this.stopHistory?.();
     this.chartWidget?.destroy();
     this.chartWidget = null;
     if (!this.mountEl || !this.data) return;
@@ -69,9 +88,8 @@ export class OrderBookView {
         <table class="terminal-table ob-table">
           <thead>
             <tr>
-              <th tabindex="0" aria-sort="${this.sortField === 'buy_pressure' ? (this.sortDesc ? 'descending' : 'ascending') : 'none'}" class="sortable ${this.sortField === 'buy_pressure' ? 'sorted' : ''}" data-sort="buy_pressure" style="text-align:left" title="Sort by Buy Pressure (%) — distance-weighted Order Book Imbalance (H=1%)">
-                <span class="desktop-only">Buy Pressure</span>
-                <span class="mobile-only">Pressure</span>
+              <th tabindex="0" aria-sort="${this.sortField === 'buy_pressure' ? (this.sortDesc ? 'descending' : 'ascending') : 'none'}" class="sortable ${this.sortField === 'buy_pressure' ? 'sorted' : ''}" data-sort="buy_pressure" style="text-align:left" title="Sort by Buy Pressure (%)">
+                Item · Pressure
                 ${this.renderSortArrow('buy_pressure')}
               </th>
               <th tabindex="0" aria-sort="${this.sortField === 'spread' ? (this.sortDesc ? 'descending' : 'ascending') : 'none'}" class="sortable ${this.sortField === 'spread' ? 'sorted' : ''}" data-sort="spread" style="text-align:right" title="Sort by Spread (%)">
@@ -136,12 +154,12 @@ export class OrderBookView {
     }
     if (ppPerUnit === 1) {
       return {
-        main: `${formatCompact(pp)} PP`,
+        main: formatCompact(pp),
         subHtml: `~${escapeHtml(formatBtcShort(btc))} ₿`,
       };
     }
     return {
-      main: `${formatCompact(pp)} PP`,
+      main: formatCompact(pp),
       subHtml: `~${escapeHtml(formatBtcShort(btc))} ₿<span class="desktop-only"> • ${escapeHtml(formatCompact(units))} pcs</span>`,
     };
   }
@@ -286,11 +304,11 @@ export class OrderBookView {
                   ${renderItemName(meta)}
                 </div>
                 <div class="liquidity-group">
-                  <div class="liquidity-bar-track" title="Buy Pressure (Weighted Depth, H=1%): ${buyPressurePct}% Buy (${formatCompact(buyWeighted)} ₿ eff.) / ${100 - buyPressurePct}% Sell (${formatCompact(sellWeighted)} ₿ eff.)">
+                  <div class="liquidity-bar-track" title="Buy Pressure: ${buyPressurePct}% Buy (${formatCompact(buyWeighted)} ₿ eff.) / ${100 - buyPressurePct}% Sell (${formatCompact(sellWeighted)} ₿ eff.)">
                     <div class="liquidity-bar-buy" style="width:${buyPressurePct}%"></div>
                     <div class="liquidity-bar-sell"></div>
                   </div>
-                  <span class="liquidity-pct ${buyPressurePct >= 50 ? 'text-buy' : 'text-sell'}" title="Buy Pressure (Weighted Order Book Imbalance, H=1%)">${buyPressurePct}%</span>
+                  <span class="liquidity-pct ${buyPressurePct >= 50 ? 'text-buy' : 'text-sell'}" title="Buy Pressure">${buyPressurePct}%</span>
                 </div>
               </div>
             </div>
@@ -310,11 +328,11 @@ export class OrderBookView {
             `}
           </td>
           <td class="text-right">
-            <span class="metric-primary text-buy">${escapeHtml(buyDisp.main)}</span>
-            <span class="metric-sub">${escapeHtml(buyDisp.sub)}</span>
+            <span class="metric-primary text-buy nowrap">${escapeHtml(buyDisp.main)}</span>
+            <span class="metric-sub nowrap">${escapeHtml(buyDisp.sub)}</span>
           </td>
           <td class="text-right">
-            <span class="metric-primary text-sell">${escapeHtml(sellDisp.main)}</span>
+            <span class="metric-primary text-sell nowrap">${escapeHtml(sellDisp.main)}</span>
             <span class="metric-sub">${sellDisp.subHtml}</span>
           </td>
         </tr>
@@ -401,7 +419,6 @@ export class OrderBookView {
                   Buy: <span class="text-buy nowrap">${formatMoney(it.buy?.total_money_btc)} ₿</span> (<span class="nowrap">${meta.pp > 0 ? `${formatInt(it.buy?.total_pp)} PP` : `${formatInt(it.buy?.total_units)} pcs`}</span>) •
                   Sell: <span class="text-sell nowrap">${sellMainLabel}</span> (<span class="nowrap">~${formatMoney(it.sell?.total_value_btc)} ₿</span>)
                 </div>
-                ${crossLinksHtml}
               </div>
 
               <div class="sparkline-box" title="7-Day Order Book Depth Trend (Green: Buy, Coral: Sell)">
@@ -439,6 +456,7 @@ export class OrderBookView {
               ${buyBookHtml}
               ${sellBookHtml}
             </div>
+            ${crossLinksHtml}
           </div>
         </td>
       </tr>

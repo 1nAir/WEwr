@@ -142,6 +142,12 @@ export class HistoryChartWidget {
     this.updateChart();
   }
 
+  /** Newer snapshot: period, metric and chosen lines stay. */
+  refreshData(historyData) {
+    this.historyData = historyData;
+    this.updateChart();
+  }
+
   getSeriesMap() {
     return (this.historyData && this.historyData[this.historyKey]) || {};
   }

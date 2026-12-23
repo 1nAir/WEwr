@@ -340,3 +340,16 @@ summary::-webkit-details-marker { display:none; }
 .way-coverage {
   margin-top: 2px; font-size: 0.75rem; color: var(--text-secondary);
 }
+
+/* Snapshot age and manual update of the large files */
+.status-dot[data-state=late] { background:var(--color-btc); box-shadow:0 0 8px var(--color-btc); }
+.status-dot[data-state=stale] { background:var(--color-sell); box-shadow:0 0 8px var(--color-sell); }
+.status-dot[data-state=unknown] { background:var(--text-dim); box-shadow:none; }
+#new-data {
+  position:fixed; z-index:400; left:50%; bottom:max(18px,env(safe-area-inset-bottom)); transform:translateX(-50%);
+  border-color:var(--accent-primary-hover); background:#29294c; box-shadow:var(--shadow-card); white-space:nowrap;
+}
+.th-note { display:block; font-size:.68rem; font-weight:500; color:var(--text-muted); text-transform:none; letter-spacing:0; white-space:nowrap; }
+.drawer-container > .drawer-cross-links { margin-top:0; }
+.guide-formulas summary { cursor:pointer; padding:6px 0; color:var(--accent-primary-hover); }
+.guide-formulas > div { margin-top:8px; }
