@@ -416,7 +416,7 @@ export class HistoryChartWidget {
 
   setCursor(x) {
     const chart = this.chartInstance;
-    if (!chart) return;
+    if (!chart || !this.times.length) return;
     let time = null;
     if (x != null) {
       const at = chart.scales.x.getValueForPixel(x);

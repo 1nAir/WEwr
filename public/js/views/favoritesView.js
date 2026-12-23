@@ -49,18 +49,20 @@ export class FavoritesView {
     if (this.selected.size && !this.editing && location.hash.startsWith('#favorites')) store.markRead(store.meta);
   }
 
+  /** False when the price history of this snapshot is not published yet. The old cards stay. */
   async refresh(data) {
     if (this.editing || !this.selected.size) {
       this.data = data;
       this.series = null;
-      return;
+      return true;
     }
     let pair;
     try { pair = await store.paired('summary.json', 'watchlist_history.json', data); }
-    catch { return; }
+    catch { return false; }
     [this.data, this.series] = pair;
     keepPlace(this.root, () => this.render());
     this.seen();
+    return true;
   }
 
   /** Sources matter only when one of them is behind. */

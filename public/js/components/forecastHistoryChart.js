@@ -100,10 +100,12 @@ export class ForecastHistoryChart {
     this.updateChart();
   }
 
-  /** Opens a link: an item is already chosen, `ts` is optional. */
-  jump(horizon, ts) {
+  /** Opens a link, `ts` is optional. The address already says all of this, so it stays as it is. */
+  jump({ item, horizon, ts, period }) {
     this.forget();
+    if (this.codes().includes(item)) this.item = item;
     this.horizon = horizon;
+    this.period = period;
     if (ts) {
       this.mark = findMark(this.marks(), ts);
       if (!this.mark) this.lost = ts;
@@ -240,9 +242,11 @@ export class ForecastHistoryChart {
         if (!this.mark) return;
       }
       rows = extra.items[item]?.[horizon] || [];
-    } catch {
+    } catch (error) {
       if (!current()) return;
-      this.renderResult('<button type="button" class="action">Retry signal details</button>').firstChild.onclick = () => this.inspect();
+      const why = error?.code === 'SNAPSHOT_CHANGED' ? '<p>A newer snapshot is being published. Try again in a moment.</p>' : '';
+      this.renderResult(why + '<button type="button" class="action">Retry signal details</button>')
+        .querySelector('button').onclick = () => this.inspect();
       return;
     }
     this.showResult(rowsFor(rows, mark, this.marks()));

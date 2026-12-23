@@ -79,8 +79,8 @@ export class AnalyticsView {
   }
 
   jump() {
-    if (!this.pendingJump || !this.historyChart) return;
-    this.historyChart.jump(...this.pendingJump);
+    if (!this.pendingJump || !this.historyChart || !this.historyData) return;
+    this.historyChart.jump({ ...this.pendingJump, period: this.chartState.period });
     this.pendingJump = null;
   }
 
@@ -88,14 +88,17 @@ export class AnalyticsView {
   focusItem(code, params = new URLSearchParams()) {
     if (!this.data?.items?.[code]) return;
     if (PERIODS.some(p => p.key === params.get('period'))) this.chartState.period = params.get('period');
-    this.selectItem(code);
     const horizon = params.get('horizon');
     if (['6h', '24h'].includes(horizon)) {
-      this.pendingJump = [horizon, Number(params.get('ts'))];
+      // selectItem() would rewrite the address and lose the signal time.
+      this.chartState.item = code;
+      this.showSelected();
+      this.pendingJump = { item: code, horizon, ts: Number(params.get('ts')) };
       this.jump();
       return;
     }
     this.pendingJump = null;
+    this.selectItem(code);
     this.filter = 'all';
     if (!this.wide.matches) this.expandedItems.add(code);
     this.refreshTable();
@@ -104,6 +107,7 @@ export class AnalyticsView {
 
   /** The chart follows the last opened item. */
   selectItem(code) {
+    this.pendingJump = null;
     this.chartState.item = code;
     this.showSelected();
     if (!this.historyChart) return;

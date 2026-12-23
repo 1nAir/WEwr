@@ -15,7 +15,7 @@ import { CompaniesView } from './views/companiesView.js';
 /**
  * Main Application Controller & Hash Router for Wealthrate v2.1.
  */
-class WealthrateApp {
+export class WealthrateApp {
   constructor() {
     this.profitabilityView = new ProfitabilityView(
       document.getElementById('profitability-mount')
@@ -182,7 +182,9 @@ class WealthrateApp {
   /** Time of the data on screen, not of the newest snapshot meta.json knows about. */
   shownTime() {
     const {file, stamp} = SECTIONS[this.routeKey] || {};
-    return sliceTime(file || '', store.cache.get(file)) ?? store.meta?.timestamps?.[stamp];
+    // The cache can be ahead of the screen while a screen waits for its second file.
+    const time = data => sliceTime(file || '', data);
+    return time(this.views[this.routeKey]?.data) ?? time(store.cache.get(file)) ?? store.meta?.timestamps?.[stamp];
   }
 
   /** Plans the next check. `now` runs it at once when the screen is already old. */
@@ -215,13 +217,15 @@ class WealthrateApp {
       }
       const target = store.meta?.timestamps?.[stamp];
       if (!(target > shown)) { this._quiet++; return; }
-      this._quiet = 0;
       if (!current()) return;
       if (manual) {
+        this._quiet = 0;
         document.getElementById('new-data').hidden = false;
         return;
       }
-      if (await userIsBusy.settled(current)) await this.swapSlice(key, file, target, current);
+      if (!await userIsBusy.settled(current)) return;
+      if (await this.swapSlice(key, file, target, current)) this._quiet = 0;
+      else if (current()) this._quiet++;
     } catch {
       this._quiet++;
     } finally {
@@ -231,11 +235,15 @@ class WealthrateApp {
     }
   }
 
+  /** False leaves the old data on screen and in the cache. */
   async swapSlice(key, file, target, current) {
+    const old = store.cache.get(file);
     const data = await store.replaceSlice(file, target);
     if (!data || !current() || !await userIsBusy.settled(current)) return false;
-    await this.views[key].refresh(data);
-    return true;
+    if (await this.views[key].refresh(data) !== false) return true;
+    // On another screen, or on this one opened again, the newer file is already in use.
+    if (old && current()) store.cache.set(file, old);
+    return false;
   }
 
   async applyManualUpdate() {

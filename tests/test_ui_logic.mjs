@@ -243,4 +243,64 @@ try {
   assert.equal(fade('#ff0000', 0.2), '#ff000033');
 }
 
+// My Market keeps its old cards, header time and cache while the price history is behind
+{
+  globalThis.document = { addEventListener() {}, hidden: false };
+  globalThis.window = globalThis; globalThis.addEventListener ||= () => {};
+  globalThis.location = { hash: '#favorites' };
+  const { WealthrateApp } = await import('../public/js/app.js');
+  const { FavoritesView } = await import('../public/js/views/favoritesView.js');
+  const { AnalyticsView } = await import('../public/js/views/analyticsView.js');
+  const keep = { replaceSlice: store.replaceSlice, paired: store.paired, refreshMeta: store.refreshMeta, meta: store.meta };
+  const file = 'summary.json', T1 = { snapshot_ts: 100 }, T2 = { snapshot_ts: 200 };
+  store.meta = { timestamps: { analytics: 200 } };
+  store.replaceSlice = async () => { store.cache.set(file, T2); return T2; };
+  store.paired = async () => { store.cache.set(file, T2); throw Object.assign(new Error(), { code: 'SNAPSHOT_CHANGED' }); };
+
+  const view = Object.assign(Object.create(FavoritesView.prototype), { data: T1, selected: new Set(['iron']), editing: false });
+  const app = Object.assign(Object.create(WealthrateApp.prototype), {
+    views: { favorites: view }, routeKey: 'favorites', _routeSeq: 1, _quiet: 0, updateTimestampDisplay() {}, watchFreshness() { this.planned = true; },
+  });
+  globalThis.document.querySelector = () => null;
+  store.cache.set(file, T1);
+  assert.equal(await app.swapSlice('favorites', file, 200, () => true), false);
+  assert.deepEqual([view.data, store.cache.get(file), app.shownTime()], [T1, T1, 100]);
+  for (const quiet of [1, 2, 3]) {
+    await app.checkFresh();
+    assert.deepEqual([app._quiet, app.planned, app.shownTime()], [quiet, true, 100], 'Retries slow down');
+  }
+  // The screen was closed and opened again while the first attempt was still waiting
+  let open = true;
+  store.paired = async () => { open = false; throw new Error(); };
+  assert.equal(await app.swapSlice('favorites', file, 200, () => open), false);
+  assert.equal(store.cache.get(file), T2, 'The reopened screen already uses the newer file');
+  // The cache alone never moves the time in the header
+  assert.equal(app.shownTime(), 100);
+
+  // The second file arrives
+  Object.assign(view, { render() {}, seen() {}, root: { contains: () => false } });
+  globalThis.scrollY = 0;
+  store.cache.set(file, T1);
+  store.paired = async (a, b, data) => [data, {}];
+  await app.checkFresh();
+  assert.deepEqual([app._quiet, app.shownTime(), store.cache.get(file)], [0, 200, T2]);
+  Object.assign(store, keep);
+  store.clearCache();
+
+  // A link to a signal reaches the chart whole, now or after the history loads
+  const jumps = [], chart = { period: '7d', jump: link => jumps.push(link), selectItem: () => assert.fail('This would rewrite the address') };
+  const signals = Object.assign(Object.create(AnalyticsView.prototype), {
+    data: { items: { iron: {} } }, chartState: { item: 'wood', period: '7d', horizon: '24h' }, showSelected() {}, historyChart: chart, historyData: {},
+  });
+  const link = { item: 'iron', horizon: '6h', ts: 123, period: '7d' }, params = new URLSearchParams('item=iron&horizon=6h&ts=123');
+  signals.focusItem('iron', params);
+  assert.deepEqual(jumps, [link]);
+  signals.historyData = null;
+  signals.focusItem('iron', params);
+  assert.equal(jumps.length, 1, 'Waits for the history');
+  signals.historyData = {};
+  signals.jump();
+  assert.deepEqual(jumps, [link, link]);
+}
+
 console.log('Series, freshness and slice replacement passed');
