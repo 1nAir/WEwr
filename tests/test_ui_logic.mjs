@@ -216,4 +216,31 @@ try {
   store.save = save;
 }
 
+// Charts with many lines
+{
+  const { lastOf, changeOf, defaultCodes, rankRows, dashesOf, spreadLabels, fade } = await import('../public/js/utils/multiLine.js');
+  assert.equal(lastOf([1, 2, null]), 2);
+  assert.equal(lastOf([null]), null);
+  assert.equal(changeOf([null, 2, 5, null]), 3);
+  assert.equal(changeOf([null]), null);
+
+  const row = (code, last, change) => ({ code, last, change, meta: { name: code } });
+  assert.deepEqual(rankRows([row('d', null, null), row('c', 1, 0), row('b', 1, 0), row('a', 1, 2), row('e', 3, -1)]).map(r => r.code),
+    ['e', 'a', 'b', 'c', 'd'], 'Value, then change, then name, empty rows last');
+
+  const values = { a: 48, b: 90, c: null, d: 5 };
+  assert.deepEqual(defaultCodes(['a', 'b', 'c', 'd'], c => values[c], v => Math.abs(v - 50), 2), ['d', 'b']);
+  assert.deepEqual(defaultCodes(['c', 'a', 'b'], c => values[c], v => v), ['b', 'a', 'c']);
+
+  const lines = [['lead', 'lightAmmo', 'ammo', 'heavyAmmo'], ['iron', 'steel']];
+  assert.deepEqual([...dashesOf(new Set(['steel', 'heavyAmmo', 'ammo', 'lead']), lines)], [['ammo', [7, 3]], ['heavyAmmo', [2, 3]]],
+    'The dash follows the production line, not the order of clicks');
+
+  for (const centers of [[10, 11, 12], [195, 196, 200], [0, 100, 200], [100, 100, 100, 100, 100, 100, 100, 100]]) {
+    const out = spreadLabels(centers, 22, 0, 200);
+    assert.ok(out.every((y, i) => y >= 11 - 1e-9 && y <= 189 && (!i || y - out[i - 1] >= 22 - 1e-9)), String(out));
+  }
+  assert.equal(fade('#ff0000', 0.2), '#ff000033');
+}
+
 console.log('Series, freshness and slice replacement passed');

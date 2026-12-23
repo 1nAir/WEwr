@@ -939,7 +939,7 @@ export class CompaniesView {
         this.chartWidget = new HistoryChartWidget({
           mountEl: chartMount,
           title: 'Companies History — By Items',
-          historyKey: 'items',
+          state: this.chartState ||= {},
           metrics: [
             {
               key: 'traded_pct',
@@ -968,9 +968,6 @@ export class CompaniesView {
             },
           ],
           defaultMetric: 'traded_pct',
-          defaultVisibleCount: 5,
-          defaultVisibleSort: 'top',
-          includeCases: false,
         });
 
         this.chartWidget.setData(this.historyData);

@@ -1,27 +1,16 @@
-import { chartActions } from './chartActions.js';
+import { bindFullscreen } from './chartActions.js';
 import { store } from '../store.js';
 import { buildLinearTimeTicks, escapeHtml, renderItemName } from '../utils/format.js';
+import { change, niceTicks, priceDomain } from '../utils/series.js';
+import {
+  dashesOf, defaultCodes, fade, lastOf, spreadLabels, rankRows, changeOf,
+} from '../utils/multiLine.js';
 
-const CANONICAL_LINE_ORDER = [
-  'fish', 'cookedFish',
-  'livestock', 'steak',
-  'grain', 'bread',
-  'coca', 'cocaine',
-  'petroleum', 'oil',
-  'lead', 'lightAmmo', 'ammo', 'heavyAmmo',
-  'iron', 'steel',
-  'limestone', 'concrete',
-  'wood', 'paper',
-  'case1', 'case2', 'case3', 'scraps',
-];
+const LABEL_LIMIT = 8;   // More lines than this need the full ranking instead of end labels
+const ROW = 22;
+const LINK = 14;         // Room between the plot and the ranking for the connecting lines
+const PERIODS = [['24h', '24h', 24], ['3d', '3d', 72], ['7d', '7d', 168], ['30d', '30d', 720], ['all', 'All', 0]];
 
-/**
- * Reusable Historical Chart.js Manager:
- * - Period Filters (24H, 3D, 7D, All Time) & Metric Switchers
- * - Custom Vertical Crosshair + Multi-Column Desktop Floating Tooltip (never clipped)
- * - Mobile Touch Scrubbing Readout + Interactive Icon Chip Grid with Live Values
- *   sorted by Production Line, with a single Toggle All switch placed first.
- */
 /**
  * Android Chrome can leave Chart.js canvases stuck at a tiny size after the tab is
  * backgrounded and restored (ResizeObserver captures transient zero/partial layout).
@@ -52,747 +41,509 @@ if (typeof document !== 'undefined') {
   window.addEventListener('orientationchange', scheduleChartResize);
 }
 
+/**
+ * History of many items on one plot. Every line has a button on the right with its name and value.
+ * - layout 'rail': all items, ranked from top to bottom.
+ * - layout 'labels': a few chosen items, each button sits next to the end of its line.
+ * `state` belongs to the view, so the chosen lines survive a rebuild of the chart.
+ */
 export class HistoryChartWidget {
   constructor({
-    mountEl,
-    title,
-    periods = [
-      { key: '24h', label: '24H', hours: 24 },
-      { key: '3d', label: '3D', hours: 72 },
-      { key: '7d', label: '7D', hours: 168 },
-      { key: '30d', label: '30D', hours: 720 },
-      { key: 'all', label: 'All Time', hours: 0 },
-    ],
-    metrics = [],
-    defaultPeriod = '24h',
-    defaultMetric = '',
-    includeCases = false,
-    historyKey = 'items',
-    customEntities = null,
-    defaultVisibleCount = 0,
-    defaultVisibleSort = 'order', // 'order' | 'extreme50' | 'top'
-    yFormatter = (v) => v,
+    mountEl, title, layout = 'labels', unit = '', metrics = [], defaultMetric = '', includeCases = false,
+    yFormatter = v => v, state = {},
   }) {
-    this.mountEl = mountEl;
-    this.title = title;
-    this.periods = periods;
-    this.metrics = metrics;
+    Object.assign(this, { mountEl, title, layout, unit, metrics, includeCases, yFormatter, state });
+    state.selected ||= new Set(); // Highlighted lines
+    state.shown ||= 'auto';       // 'auto', 'top', 'mine', 'all' or a Set picked by hand
     const pref = store.prefs.chartPrefs[title];
-    this.activePeriod = periods.some(p=>p.key===pref?.period) ? pref.period : defaultPeriod;
-    this.activeMetric = defaultMetric || (metrics[0] && metrics[0].key) || '';
-    if (metrics.some(m=>m.key===pref?.metric)) this.activeMetric = pref.metric;
-    this.includeCases = includeCases;
-    this.historyKey = historyKey;
-    this.customEntities = customEntities;
-    this.defaultVisibleCount = defaultVisibleCount;
-    this.defaultVisibleSort = defaultVisibleSort;
-    this.yFormatter = yFormatter;
-
+    this.activePeriod = PERIODS.some(([key]) => key === pref?.period) ? pref.period : '24h';
+    this.activeMetric = [pref?.metric, defaultMetric].find(key => metrics.some(m => m.key === key)) || metrics[0].key;
     this.historyData = null;
     this.chartInstance = null;
-    this.hiddenItems = new Set();
-    this.activeHoverIndex = null;
-    this.currentSlicedLabels = [];
-    this.currentDatasets = [];
+    this.cursor = null;           // Time under the pointer
+    this.hovered = null;
+    this.rows = new Map();        // code → button
+    this.lines = [];
     liveChartWidgets.add(this);
   }
 
   destroy() {
-    this.cleanActions?.();
-    if (this.chartInstance) {
-      this.chartInstance.destroy();
-      this.chartInstance = null;
-    }
+    this.closeFull?.();
+    this.stop?.abort();
+    this.chartInstance?.destroy();
+    this.chartInstance = null;
     liveChartWidgets.delete(this);
   }
 
-  applyDefaultVisiblePreset() {
-    if (this.defaultVisibleCount <= 0) return;
-    let codes = this.getAvailableItemCodes();
-    const mDef = this.getActiveMetricDef();
-    const sortMode =
-      mDef && mDef.presetSort ? mDef.presetSort : this.defaultVisibleSort;
-
-    if (sortMode === 'extreme50' || sortMode === 'top') {
-      const ranks = new Map(codes.map(code => {
-        const value = this.getLatestValueForCode(code);
-        if (!Number.isFinite(value)) return [code, null];
-        return [code, sortMode === 'extreme50' ? Math.abs(value - 50) : value];
-      }));
-      codes = [...codes].sort((a, b) => {
-        const x = ranks.get(a), y = ranks.get(b);
-        if (x == null || y == null) return Number(x == null) - Number(y == null);
-        return y - x;
-      });
-    }
-    this.hiddenItems.clear();
-    codes.slice(this.defaultVisibleCount).forEach((c) => this.hiddenItems.add(c));
-  }
-
   setData(historyData) {
-    if (this.chartInstance) {
-      this.chartInstance.destroy();
-      this.chartInstance = null;
-    }
+    this.chartInstance?.destroy();
+    this.chartInstance = null;
     this.historyData = historyData;
-    if (this.defaultVisibleCount > 0) {
-      this.applyDefaultVisiblePreset();
-    }
     this.renderShell();
     this.updateChart();
   }
 
-  /** Newer snapshot: period, metric and chosen lines stay. */
+  /** Newer snapshot: period, metric, chosen and highlighted lines stay. */
   refreshData(historyData) {
     this.historyData = historyData;
     this.updateChart();
   }
 
-  getSeriesMap() {
-    return (this.historyData && this.historyData[this.historyKey]) || {};
+  get metric() {
+    return this.metrics.find(m => m.key === this.activeMetric);
   }
 
-  getEntityMeta(code) {
-    if (this.customEntities && this.customEntities[code]) {
-      return this.customEntities[code];
-    }
-    return store.getItemMeta(code);
+  series(code) {
+    const item = this.historyData?.items?.[code];
+    if (!item) return [];
+    return this.metric.getSeries?.(item, store.getItemMeta(code)) || item[this.activeMetric] || [];
   }
 
-  getAvailableItemCodes() {
-    const itemsMap = this.getSeriesMap();
-    if (this.customEntities) {
-      return Object.keys(this.customEntities).filter((code) => code in itemsMap);
-    }
-    const prodLines = store.meta && store.meta.production_lines;
-    const orderedRef = prodLines
-      ? Object.values(prodLines).flat()
-      : CANONICAL_LINE_ORDER;
-    const orderIdx = new Map(orderedRef.map((c, idx) => [c, idx]));
-
-    return Object.keys(itemsMap)
-      .filter((code) => {
-        const meta = this.getEntityMeta(code);
-        return meta.pp > 0 || (this.includeCases && !['total_pp','hourly_pp'].includes(this.activeMetric));
-      })
-      .sort((a, b) => {
-        const idxA = orderIdx.has(a) ? orderIdx.get(a) : 999;
-        const idxB = orderIdx.has(b) ? orderIdx.get(b) : 999;
-        return idxA - idxB;
-      });
+  /** Items that have this metric, in production line order. */
+  codes() {
+    const order = Object.values(store.meta?.production_lines || {}).flat();
+    const place = code => { const i = order.indexOf(code); return i < 0 ? order.length : i; };
+    const cases = this.includeCases && !['total_pp', 'hourly_pp'].includes(this.activeMetric);
+    return Object.keys(this.historyData?.items || {})
+      .filter(code => cases || store.getItemMeta(code).pp > 0)
+      .sort((a, b) => place(a) - place(b));
   }
 
-  getActiveMetricDef() {
-    return (
-      this.metrics.find((m) => m.key === this.activeMetric) ||
-      this.metrics[0] ||
-      null
-    );
+  mine(codes = this.codes()) {
+    return store.prefs.favorites.filter(code => codes.includes(code));
   }
 
-  resolveItemSeries(seriesObj, meta) {
-    if (!seriesObj) return [];
-    const mDef = this.getActiveMetricDef();
-    if (mDef && typeof mDef.getSeries === 'function') {
-      return mDef.getSeries(seriesObj, meta) || [];
-    }
-    return seriesObj[this.activeMetric] || [];
+  top(codes = this.codes()) {
+    const rank = this.metric.presetSort === 'extreme50' ? v => Math.abs(v - 50) : v => v;
+    return defaultCodes(codes, code => lastOf(this.series(code)), rank);
   }
 
-  formatAxisVal(v) {
-    const mDef = this.getActiveMetricDef();
-    if (mDef && typeof mDef.yFormatter === 'function') {
-      return mDef.yFormatter(v);
-    }
-    return this.yFormatter(v);
+  shownCodes() {
+    const codes = this.codes(), { shown } = this.state;
+    if (this.layout === 'rail' || shown === 'all') return codes;
+    const mine = this.mine(codes);
+    const picked = shown instanceof Set ? [...shown]
+      : shown === 'mine' && mine.length ? mine
+        : shown === 'auto' && mine.length ? mine.slice(0, 5) : this.top(codes);
+    return codes.filter(code => picked.includes(code));
   }
 
-  formatItemVal(v, meta) {
-    const mDef = this.getActiveMetricDef();
-    if (mDef && typeof mDef.itemFormatter === 'function') {
-      return mDef.itemFormatter(v, meta);
-    }
-    if (mDef && typeof mDef.yFormatter === 'function') {
-      return mDef.yFormatter(v);
-    }
-    return this.yFormatter(v);
+  axisText(v) {
+    return (this.metric.yFormatter || this.yFormatter)(v);
   }
 
-  getLatestValueForCode(code) {
-    const itemsMap = this.getSeriesMap();
-    const meta = this.getEntityMeta(code);
-    const arr = this.resolveItemSeries(itemsMap[code], meta);
-    for (let i = arr.length - 1; i >= 0; i--) {
-      const v = arr[i];
-      if (v !== null && v !== undefined) {
-        return Number(v);
-      }
-    }
-    return null;
+  valueText(v) {
+    return (this.metric.itemFormatter || this.metric.yFormatter || this.yFormatter)(v);
   }
 
-  isolateEntity(code) {
-    const allCodes = this.getAvailableItemCodes();
-    if (!allCodes.includes(code)) return;
-    allCodes.forEach((c) => {
-      if (c !== code) this.hiddenItems.add(c);
-    });
-    this.hiddenItems.delete(code);
-    this.syncChipClasses();
-    this.updateChart();
-  }
-
-  renderShell() {
-    this.cleanActions?.();
-    if (!this.mountEl) return;
-
-    const periodBtns = this.periods
-      .map(
-        (p) => `
-        <button type="button" class="filter-pill ${p.key === this.activePeriod ? 'active' : ''}" data-period="${p.key}">
-          ${escapeHtml(p.label)}
-        </button>`
-      )
-      .join('');
-
-    const metricBtns = this.metrics
-      .map(
-        (m) => `
-        <button type="button" class="filter-pill ${m.key === this.activeMetric ? 'active' : ''}" data-metric="${m.key}">
-          ${escapeHtml(m.label)}
-        </button>`
-      )
-      .join('');
-
-    const itemCodes = this.getAvailableItemCodes();
-    const allHidden = itemCodes.length > 0 && this.hiddenItems.size >= itemCodes.length;
-
-    const toggleAllBtnHtml = `
-      <button
-        type="button"
-        class="chart-item-chip chart-toggle-all-chip ${allHidden ? 'is-hidden' : ''}"
-        data-action="toggle-all"
-        title="Click to toggle all items ON / OFF"
-      >
-        <span class="chart-chip-bar" style="background:var(--accent-primary)"></span>
-        <span class="chart-chip-name">⚡ Toggle All</span>
-      </button>
-    `;
-
-    const topPresetBtnHtml =
-      this.defaultVisibleCount > 0
-        ? `
-      <button
-        type="button"
-        class="chart-item-chip chart-preset-chip"
-        data-action="preset-top"
-        title="Show Top ${this.defaultVisibleCount} items for the active metric"
-      >
-        <span class="chart-chip-bar" style="background:var(--color-btc)"></span>
-        <span class="chart-chip-name">Top ${this.defaultVisibleCount}</span>
-      </button>
-    `
-        : '';
-
-    const chipsHtml = itemCodes
-      .map((code) => {
-        const meta = this.getEntityMeta(code);
-        const isHidden = this.hiddenItems.has(code);
-        const latestVal = this.getLatestValueForCode(code);
-        const iconOrBadgeHtml = meta.iconUrl
-          ? `<img src="${escapeHtml(meta.iconUrl)}" alt="" class="chart-chip-icon" loading="lazy" onerror="this.onerror=null;this.src='assets/guide.webp';" />`
-          : meta.badgeText
-            ? `<span class="country-code-badge chart-chip-badge">${escapeHtml(meta.badgeText)}</span>`
-            : `<img src="assets/${escapeHtml(code)}.webp" alt="" class="chart-chip-icon" loading="lazy" />`;
-        return `
-          <button
-            type="button"
-            class="chart-item-chip ${isHidden ? 'is-hidden' : ''}"
-            data-item-code="${escapeHtml(code)}"
-            style="--chip-color: ${escapeHtml(meta.color)}"
-            title="Click to toggle • Double-click to isolate ${escapeHtml(meta.name)}"
-          >
-            <span class="chart-chip-bar" style="background:${escapeHtml(meta.color)}"></span>
-            ${iconOrBadgeHtml}
-            <span class="chart-chip-name">${renderItemName(meta)}</span>
-            <span class="chart-chip-val mono" data-chip-val="${escapeHtml(code)}">
-              ${latestVal != null ? escapeHtml(this.formatItemVal(latestVal, meta)) : '—'}
-            </span>
-          </button>
-        `;
-      })
-      .join('');
-
-    this.mountEl.innerHTML = `
-      <div class="chart-panel">
-        <div class="chart-header">
-          <div class="chart-title-group">
-            <div class="chart-title">${escapeHtml(this.title)}</div>
-            <span class="chart-scrub-badge mono" data-role="scrub-time">Latest Snapshot</span>
-          </div>
-          <div class="chart-controls">
-            <div class="filter-pills" data-role="periods">${periodBtns}</div>
-            <div class="filter-pills" data-role="metrics">${metricBtns}</div>
-          </div>
-        </div>
-
-        <div class="chart-canvas-container" data-role="canvas-wrap">
-          <canvas data-role="canvas"></canvas>
-          <div class="chart-html-tooltip" data-role="html-tooltip" hidden></div>
-        </div>
-
-        <!-- Compact Interactive Item Chips with Live Scrubbed Values -->
-        <div class="chart-chips-grid ${itemCodes.length > 25 ? 'is-scrollable' : ''}" data-role="chips-grid">
-          ${toggleAllBtnHtml}
-          ${topPresetBtnHtml}
-          ${chipsHtml}
-        </div>
-      </div>
-    `;
-
-    this.bindEvents();
-    chartActions(this);
+  changeText(v) {
+    const text = String(this.valueText(Math.abs(v)));
+    return Number(text.replace(/[^\d.]/g, '')) ? (v > 0 ? '+' : '−') + text : '0';
   }
 
   savePreference() {
-    store.save({chartPrefs: {...store.prefs.chartPrefs,
-      [this.title]: {metric:this.activeMetric,period:this.activePeriod}}});
+    store.save({ chartPrefs: { ...store.prefs.chartPrefs, [this.title]: { metric: this.activeMetric, period: this.activePeriod } } });
+  }
+
+  renderShell() {
+    this.closeFull?.();
+    this.stop?.abort();
+    this.stop = new AbortController();
+    this.rows.clear();
+    const rail = this.layout === 'rail';
+    const metrics = rail
+      ? `<div class="segments" role="group" aria-label="Metric">${this.metrics.map(m =>
+        `<button type="button" data-metric="${m.key}">${escapeHtml(m.short || m.label)}</button>`).join('')}</div>`
+      : `<select class="multi-metric" aria-label="Metric">${this.metrics.map(m =>
+        `<option value="${m.key}">${escapeHtml(m.label)}</option>`).join('')}</select>`;
+    const items = rail
+      ? `<div class="segments" role="group" aria-label="Highlight">
+          <button type="button" data-light="all"></button><button type="button" data-light="mine">★ Mine</button></div>`
+      : `<div class="multi-items"><button type="button" class="action" data-items aria-expanded="false"></button>
+          <div class="multi-panel" hidden></div></div>`;
+    this.mountEl.innerHTML = `<div class="chart-panel multi-chart is-${this.layout}">
+      <div class="multi-top"><div class="chart-title">${escapeHtml(this.title)}</div>
+        <span class="multi-note" data-note></span>
+        <button type="button" class="action sig-full" data-full></button></div>
+      <div class="multi-tools">${metrics}${items}</div>
+      <div class="multi-plot"><div class="multi-canvas"><canvas role="img"></canvas></div>
+        <div class="multi-rail"></div><p class="multi-empty" hidden></p></div>
+      <div class="segments multi-range" role="group" aria-label="Period">${PERIODS.map(([key, label]) =>
+        `<button type="button" data-period="${key}">${label}</button>`).join('')}</div></div>`;
+    this.bindEvents();
+    bindFullscreen(this, this.mountEl.querySelector('[data-full]'));
   }
 
   bindEvents() {
-    this.mountEl.querySelectorAll('[data-period]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.activePeriod = btn.dataset.period;
-        this.savePreference();
-        this.mountEl
-          .querySelectorAll('[data-period]')
-          .forEach((b) => b.classList.toggle('active', b === btn));
-        this.updateChart();
-      });
-    });
-
-    this.mountEl.querySelectorAll('[data-metric]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const expanded = !!this.closeFull;
-        this.activeMetric = btn.dataset.metric;
-        this.savePreference();
-        this.solo = false;
-        this.restore = null;
-        this.setData(this.historyData);
-        if (expanded) this.mountEl.querySelector('[aria-label="Fullscreen"]').click();
-        this.updateChipValues(null);
-      });
-    });
-
-    const btnToggleAll = this.mountEl.querySelector('[data-action="toggle-all"]');
-    if (btnToggleAll) {
-      btnToggleAll.addEventListener('click', () => {
-        const allCodes = this.getAvailableItemCodes();
-        if (this.hiddenItems.size < allCodes.length) {
-          allCodes.forEach((c) => this.hiddenItems.add(c));
-        } else {
-          this.hiddenItems.clear();
-        }
-        this.syncChipClasses();
-        this.updateChart();
-      });
-    }
-
-    const btnTopPreset = this.mountEl.querySelector('[data-action="preset-top"]');
-    if (btnTopPreset) {
-      btnTopPreset.addEventListener('click', () => {
-        this.applyDefaultVisiblePreset();
-        this.syncChipClasses();
-        this.updateChart();
-      });
-    }
-
-    this.mountEl.querySelectorAll('[data-item-code]').forEach((el) => {
-      const code = el.dataset.itemCode;
-      el.addEventListener('click', () => {
-        if (this.hiddenItems.has(code)) {
-          this.hiddenItems.delete(code);
-        } else {
-          this.hiddenItems.add(code);
-        }
-        this.syncChipClasses();
-        this.updateChart();
-      });
-
-      el.addEventListener('dblclick', (e) => {
-        e.preventDefault();
-        const allCodes = this.getAvailableItemCodes();
-        allCodes.forEach((c) => {
-          if (c !== code) this.hiddenItems.add(c);
-        });
-        this.hiddenItems.delete(code);
-        this.syncChipClasses();
-        this.updateChart();
-      });
-    });
-
-    const canvasWrap = this.mountEl.querySelector('[data-role="canvas-wrap"]');
-    if (canvasWrap) {
-      canvasWrap.addEventListener('mouseleave', () => {
-        this.hideExternalTooltip();
-        this.updateChipValues(null);
-      });
-    }
-  }
-
-  syncChipClasses() {
-    this.mountEl.querySelectorAll('[data-item-code]').forEach((el) => {
-      el.classList.toggle('is-hidden', this.hiddenItems.has(el.dataset.itemCode));
-    });
-    const btnToggleAll = this.mountEl.querySelector('[data-action="toggle-all"]');
-    if (btnToggleAll) {
-      const allCodes = this.getAvailableItemCodes();
-      btnToggleAll.classList.toggle(
-        'is-hidden',
-        allCodes.length > 0 && this.hiddenItems.size >= allCodes.length
-      );
-    }
-  }
-
-  updateChipValues(dataIndex = null) {
-    const scrubTimeEl = this.mountEl.querySelector('[data-role="scrub-time"]');
-    if (dataIndex === null || !this.currentSlicedLabels.length) {
-      if (scrubTimeEl) {
-        scrubTimeEl.textContent = 'Latest Snapshot';
-        scrubTimeEl.classList.remove('is-scrubbing');
-      }
-      for (const ds of this.currentDatasets) {
-        const valEl = this.mountEl.querySelector(`[data-chip-val="${ds.itemCode}"]`);
-        if (!valEl) continue;
-        const meta = this.getEntityMeta(ds.itemCode);
-        let lastVal = null;
-        for (let i = ds.data.length - 1; i >= 0; i--) {
-          const pt = ds.data[i];
-          const v = pt && typeof pt === 'object' ? pt.y : pt;
-          if (v !== null && v !== undefined) {
-            lastVal = v;
-            break;
-          }
-        }
-        valEl.textContent = lastVal !== null ? this.formatItemVal(lastVal, meta) : '—';
-      }
-      return;
-    }
-
-    if (scrubTimeEl) {
-      scrubTimeEl.textContent = `📍 ${this.currentSlicedLabels[dataIndex] || ''}`;
-      scrubTimeEl.classList.add('is-scrubbing');
-    }
-
-    for (const ds of this.currentDatasets) {
-      const valEl = this.mountEl.querySelector(`[data-chip-val="${ds.itemCode}"]`);
-      if (!valEl) continue;
-      const meta = this.getEntityMeta(ds.itemCode);
-      const pt = ds.data[dataIndex];
-      const v = pt && typeof pt === 'object' ? pt.y : pt;
-      valEl.textContent = v !== null && v !== undefined ? this.formatItemVal(v, meta) : '—';
-    }
-  }
-
-  hideExternalTooltip() {
-    const tooltipEl = this.mountEl.querySelector('[data-role="html-tooltip"]');
-    if (tooltipEl) {
-      tooltipEl.hidden = true;
-    }
-  }
-
-  renderExternalTooltip(context) {
-    const { chart, tooltip } = context;
-    const tooltipEl = this.mountEl.querySelector('[data-role="html-tooltip"]');
-    if (!tooltipEl) return;
-
-    if (tooltip.opacity === 0 || !tooltip.dataPoints || !tooltip.dataPoints.length) {
-      tooltipEl.hidden = true;
-      this.updateChipValues(null);
-      return;
-    }
-
-    const dataIndex = tooltip.dataPoints[0].dataIndex;
-    this.updateChipValues(dataIndex);
-
-    const isMobile = window.innerWidth <= 768;
-    const extractY = (dp) => {
-      if (dp.raw && typeof dp.raw === 'object') return dp.raw.y;
-      if (dp.parsed && dp.parsed.y !== undefined) return dp.parsed.y;
-      return dp.raw;
+    const { signal } = this.stop, $ = selector => this.mountEl.querySelector(selector);
+    const on = (el, type, handler) => el?.addEventListener(type, handler, { signal });
+    const setMetric = key => {
+      this.activeMetric = key;
+      this.savePreference();
+      this.closePanel?.();
+      this.updateChart();
     };
-    const visiblePoints = tooltip.dataPoints
-      .map((dp) => ({ dp, val: extractY(dp) }))
-      .filter((entry) => entry.val !== null && entry.val !== undefined && Number.isFinite(Number(entry.val)))
-      .sort((a, b) => Number(b.val) - Number(a.val));
+    this.mountEl.querySelectorAll('[data-metric]').forEach(btn => on(btn, 'click', () => setMetric(btn.dataset.metric)));
+    on($('.multi-metric'), 'change', e => setMetric(e.target.value));
+    this.mountEl.querySelectorAll('[data-period]').forEach(btn => on(btn, 'click', () => {
+      this.activePeriod = btn.dataset.period;
+      this.savePreference();
+      this.updateChart();
+    }));
+    this.mountEl.querySelectorAll('[data-light]').forEach(btn => on(btn, 'click', () => {
+      this.state.selected = new Set(btn.dataset.light === 'mine' ? this.mine() : []);
+      this.paint();
+    }));
+    if ($('[data-items]')) this.bindPanel(on);
 
-    // On mobile, if more than 4 lines are active, don't cover the chart with a big box —
-    // the live values update directly in the commodity chips below and header badge above!
-    if (isMobile && visiblePoints.length > 4) {
-      tooltipEl.hidden = true;
-      return;
-    }
+    let favorites = store.prefs.favorites.join();
+    on(window, 'preferences', () => {
+      if (favorites === (favorites = store.prefs.favorites.join())) return;
+      if (this.layout === 'rail') this.paint(); else this.updateChart();
+    });
 
-    const title = this.currentSlicedLabels[dataIndex] || '';
-    const rowsHtml = visiblePoints
-      .map(({ dp, val }) => {
-        const code = dp.dataset.itemCode;
-        const meta = this.getEntityMeta(code);
-        return `
-          <div class="chart-tt-item">
-            <span class="chart-tt-left">
-              <span class="chart-tt-dot" style="background:${escapeHtml(meta.color)}"></span>
-              <span class="chart-tt-name">${escapeHtml(meta.short || meta.name)}</span>
-            </span>
-            <span class="chart-tt-val mono">${escapeHtml(this.formatItemVal(val, meta))}</span>
-          </div>
-        `;
-      })
-      .join('');
+    const canvas = $('canvas'), rail = $('.multi-rail');
+    const track = e => this.setCursor(e.offsetX);
+    on(canvas, 'pointerdown', track);
+    on(canvas, 'pointermove', track);
+    on(canvas, 'pointerleave', e => { if (e.pointerType === 'mouse') this.setCursor(null); });
+    on(document, 'pointerdown', e => { if (this.cursor != null && e.target !== canvas) this.setCursor(null); });
 
-    const useTwoCols = !isMobile && visiblePoints.length > 6;
-    tooltipEl.innerHTML = `
-      <div class="chart-tt-header mono">${escapeHtml(title)}</div>
-      <div class="chart-tt-grid ${useTwoCols ? 'two-cols' : 'one-col'}">
-        ${rowsHtml}
-      </div>
-    `;
-    tooltipEl.hidden = false;
+    const hover = code => { if (code !== this.hovered) { this.hovered = code; this.paint(); } };
+    const rowOf = e => e.target.closest('[data-line]')?.dataset.line || null;
+    on(rail, 'pointerover', e => { if (e.pointerType === 'mouse') hover(rowOf(e)); });
+    on(rail, 'pointerleave', () => hover(null));
+    on(rail, 'focusin', e => { if (e.target.matches(':focus-visible')) hover(rowOf(e)); });
+    on(rail, 'focusout', () => hover(null));
+    on(rail, 'click', e => {
+      const code = rowOf(e);
+      if (!code) return;
+      const picked = this.selection();
+      if (!picked.delete(code)) picked.add(code);
+      this.state.selected = picked;
+      this.paint();
+    });
+  }
 
-    const canvasWidth = chart.width || 600;
-    const area = chart.chartArea || { left: 56, right: canvasWidth - 14, top: 8, bottom: (chart.height || 300) - 24 };
-    const midX = (area.left + area.right) / 2;
-    const caretX = tooltip.caretX || 0;
-    const maxH = Math.max(120, Math.round(area.bottom - area.top - 14));
-    tooltipEl.style.maxHeight = `${maxH}px`;
+  bindPanel(on) {
+    const button = this.mountEl.querySelector('[data-items]'), panel = this.mountEl.querySelector('.multi-panel');
+    const toggle = open => {
+      panel.hidden = !open;
+      button.setAttribute('aria-expanded', String(open));
+      if (open) this.fillPanel(panel);
+    };
+    this.closePanel = () => { if (!panel.hidden) toggle(false); };
+    on(button, 'click', () => toggle(panel.hidden));
+    on(button.parentElement, 'keydown', e => {
+      if (e.key !== 'Escape' || panel.hidden) return;
+      e.stopPropagation(); // Full screen stays open
+      toggle(false);
+      button.focus();
+    });
+    on(document, 'pointerdown', e => { if (!button.parentElement.contains(e.target)) this.closePanel(); });
+    on(panel, 'click', e => {
+      const preset = e.target.closest('[data-shown]')?.dataset.shown;
+      if (!preset) return;
+      this.state.shown = preset;
+      this.updateChart();
+      this.fillPanel(panel);
+      panel.querySelector(`[data-shown=${preset}]`).focus({ preventScroll: true });
+    });
+    on(panel, 'change', e => {
+      const codes = new Set(this.state.shown instanceof Set ? this.state.shown : this.shownCodes());
+      if (e.target.checked) codes.add(e.target.value); else codes.delete(e.target.value);
+      this.state.shown = codes;
+      this.updateChart();
+      this.markPresets(panel);
+    });
+  }
 
-    if (isMobile) {
-      tooltipEl.style.left = `${Math.max(8, Math.round(area.left) + 6)}px`;
-      tooltipEl.style.right = 'auto';
-      tooltipEl.style.top = `${Math.max(6, Math.round(area.top) + 4)}px`;
-    } else if (caretX > midX) {
-      tooltipEl.style.left = `${Math.round(area.left) + 10}px`;
-      tooltipEl.style.right = 'auto';
-      tooltipEl.style.top = `${Math.max(8, Math.round(area.top) + 6)}px`;
-    } else {
-      tooltipEl.style.left = 'auto';
-      tooltipEl.style.right = `${Math.max(10, Math.round(canvasWidth - area.right) + 10)}px`;
-      tooltipEl.style.top = `${Math.max(8, Math.round(area.top) + 6)}px`;
-    }
+  fillPanel(panel) {
+    const shown = this.shownCodes();
+    const presets = [['mine', '★ Mine'], ['top', 'Top 5'], ['all', 'All']];
+    panel.innerHTML = `<div class="segments">${presets.map(([key, label]) =>
+      `<button type="button" data-shown="${key}">${label}</button>`).join('')}</div>
+      <div class="multi-list">${this.codes().map(code => {
+    const meta = store.getItemMeta(code);
+    return `<label><input type="checkbox" value="${escapeHtml(code)}" ${shown.includes(code) ? 'checked' : ''}/>
+      ${this.icon(code, meta)}<span>${renderItemName(meta)}</span></label>`;
+  }).join('')}</div>`;
+    this.markPresets(panel);
+  }
+
+  markPresets(panel) {
+    const codes = this.codes(), shown = this.shownCodes(), mine = this.mine(codes);
+    const same = list => list.length === shown.length && list.every(code => shown.includes(code));
+    const pressed = { mine: mine.length && same(mine), top: same(this.top(codes)), all: same(codes) };
+    panel.querySelectorAll('[data-shown]').forEach(btn => btn.setAttribute('aria-pressed', String(!!pressed[btn.dataset.shown])));
+    this.markMine(panel.querySelector('[data-shown=mine]'), mine);
+  }
+
+  markMine(button, mine) {
+    button.disabled = !mine.length;
+    button.title = mine.length ? '' : 'Choose favorites in My Market';
+  }
+
+  icon(code, meta) {
+    return `<img src="${escapeHtml(meta.iconUrl || `assets/${code}.webp`)}" alt="" width="14" height="14"/>`;
+  }
+
+  /** Highlighted lines that are on screen now. */
+  selection() {
+    return new Set(this.lines.map(line => line.code).filter(code => this.state.selected.has(code)));
+  }
+
+  /** First index of the active period and a note when a series starts later than the file. */
+  start(labels) {
+    const hours = PERIODS.find(([key]) => key === this.activePeriod)[2];
+    if (hours) return [labels.findIndex(ts => ts >= labels.at(-1) - hours * 3600), ''];
+    if (this.activeMetric !== 'buy_pressure_pct') return [0, ''];
+    const items = Object.values(this.historyData.items || {});
+    const first = labels.findIndex((_, i) => items.some(item => Number.isFinite(item.buy_pressure_pct?.[i])));
+    return first > 0 ? [first, 'From ' + new Date(labels[first] * 1000).toLocaleDateString([], { month: 'short', day: 'numeric' })] : [0, ''];
   }
 
   updateChart() {
-    if (!this.historyData || !window.Chart) return;
-    const rawLabels = this.historyData.labels || [];
-    const itemsMap = this.getSeriesMap();
-    if (!rawLabels.length) return;
+    const labels = this.historyData?.labels || [], codes = this.codes();
+    const [from, note] = labels.length ? this.start(labels) : [0, ''];
+    const noZero = ['hourly_vwap', 'min_pp', 'max_pp'].includes(this.activeMetric);
+    this.times = labels.slice(from).map(Number);
+    this.note = note || this.unit;
+    this.lines = rankRows(this.shownCodes().map(code => {
+      const values = this.series(code).slice(from).map(v => v == null || (v === 0 && noZero) ? null : Number(v));
+      return { code, meta: store.getItemMeta(code), values, last: lastOf(values), change: changeOf(values) };
+    }));
 
-    this.hideExternalTooltip();
+    const ranked = this.layout === 'rail' || this.lines.length > LABEL_LIMIT;
+    const plot = this.mountEl.querySelector('.multi-plot');
+    plot.classList.toggle('is-ranked', ranked);
+    plot.style.setProperty('--rows', this.lines.length);
+    this.ranked = ranked;
+    this.hovered = null;
+    const problem = !window.Chart ? 'The chart could not load. Reload the page.'
+      : !this.lines.length ? 'Choose items to see their history.' : !this.times.length ? 'No history yet.' : '';
+    const empty = plot.querySelector('.multi-empty');
+    empty.hidden = !problem;
+    empty.textContent = problem;
+    this.renderRows();
+    this.syncControls(codes);
+    if (window.Chart && this.times.length) this.draw();
+    this.paint();
+    this.chartInstance?.resize(); // The plot can be taller or shorter now
+  }
 
-    const pObj = this.periods.find((p) => p.key === this.activePeriod) || this.periods[0];
-    const latestTs = rawLabels[rawLabels.length - 1];
-    const cutoffTs = pObj.hours > 0 ? latestTs - pObj.hours * 3600 : 0;
+  syncControls(codes) {
+    const press = (name, value) => this.mountEl.querySelectorAll(`[data-${name}]`).forEach(btn =>
+      btn.setAttribute('aria-pressed', String(btn.dataset[name] === value)));
+    press('metric', this.activeMetric);
+    press('period', this.activePeriod);
+    const select = this.mountEl.querySelector('.multi-metric');
+    if (select) select.value = this.activeMetric;
+    const all = this.mountEl.querySelector('[data-light=all]'), items = this.mountEl.querySelector('[data-items]');
+    if (all) all.textContent = `All ${codes.length}`;
+    if (items) items.textContent = `Items · ${this.lines.length} ▾`;
+  }
 
-    let startIdx = 0;
-    if (cutoffTs > 0) {
-      const found = rawLabels.findIndex((ts) => ts >= cutoffTs);
-      startIdx = found >= 0 ? found : Math.max(0, rawLabels.length - 48);
-    }
-
-    const tools = this.mountEl.querySelector('.chart-actions');
-    tools.querySelector('small')?.remove();
-    if (this.activeMetric === 'buy_pressure_pct' && !pObj.hours) {
-      const first = rawLabels.findIndex((_,i)=>Object.values(itemsMap).some(s=>Number.isFinite(s.buy_pressure_pct?.[i])));
-      if (first>=0) {
-        startIdx = first;
-        const badge = document.createElement('small');
-        badge.textContent = 'From ' + new Date(rawLabels[first]*1000).toLocaleDateString();
-        tools.prepend(badge);
+  /** Buttons are reused, so the focus stays on the same item. */
+  renderRows() {
+    const rail = this.mountEl.querySelector('.multi-rail'), focused = document.activeElement;
+    const next = new Map(this.lines.map(({ code, meta }) => {
+      let row = this.rows.get(code);
+      if (!row) {
+        row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'multi-row';
+        row.dataset.line = code;
+        row.title = meta.name;
+        row.style.setProperty('--line', meta.color);
+        row.innerHTML = `<i></i>${this.icon(code, meta)}<span>${renderItemName(meta)}</span><b></b><small></small>`;
       }
-    }
-    const slicedTimestamps = rawLabels.slice(startIdx).map((ts) => Number(ts));
-    const xMin = slicedTimestamps[0];
-    const xMax = slicedTimestamps[slicedTimestamps.length - 1];
-    const spanHrs = (xMax - xMin) / 3600;
-    const slicedLabels = slicedTimestamps.map((ts) => {
-      const d = new Date(ts * 1000);
-      const timeStr = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
-      if (spanHrs <= 26) {
-        return timeStr;
-      }
-      const dateStr = d.toLocaleDateString([], { month: 'short', day: 'numeric' });
-      return `${dateStr}, ${timeStr}`;
+      return [code, row];
+    }));
+    this.rows = next;
+    rail.replaceChildren(...next.values());
+    if (rail.contains(focused) && focused !== document.activeElement) focused.focus({ preventScroll: true });
+  }
+
+  /** Puts every button next to its place in the plot. Runs after each layout of the chart. */
+  placeRows(chart) {
+    const { top, bottom } = chart.chartArea, count = this.lines.length;
+    const height = this.ranked ? (bottom - top) / count : ROW;
+    const centers = this.ranked
+      ? this.lines.map((_, i) => top + height * (i + 0.5))
+      : spreadLabels(this.lines.map(l => l.last == null ? bottom : chart.scales.y.getPixelForValue(l.last)), ROW, top, bottom);
+    this.lines.forEach((line, i) => {
+      line.y = centers[i];
+      const { style } = this.rows.get(line.code);
+      style.top = `${centers[i] - height / 2}px`;
+      style.height = `${height}px`;
     });
+  }
 
-    const isMobile = typeof window !== 'undefined' && window.innerWidth <= 768;
-    const maxXTicks = isMobile ? 4 : 7;
-    const formatTick = (tsVal) => {
-      if (!Number.isFinite(tsVal)) return '';
-      const d = new Date(tsVal * 1000);
-      if (spanHrs <= 26) {
-        return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+  /** Colors, dashes and values. Nothing moves here. */
+  paint() {
+    const picked = this.selection(), order = Object.values(store.meta?.production_lines || {});
+    const dashes = dashesOf(picked, order);
+    const strong = code => picked.has(code) || code === this.hovered;
+    const quiet = code => !strong(code) && (picked.size > 0 || this.hovered);
+    for (const line of this.lines) {
+      const row = this.rows.get(line.code), { color } = line.meta;
+      line.link = fade(color, strong(line.code) ? 0.9 : 0.2);
+      line.dash = dashes.get(line.code) || [];
+      row.setAttribute('aria-pressed', String(picked.has(line.code)));
+      row.classList.toggle('is-dim', picked.size > 0 && !strong(line.code));
+      row.classList.toggle('is-dashed', line.dash.length > 0);
+      if (line.dataset) {
+        Object.assign(line.dataset, {
+          borderColor: quiet(line.code) ? fade(color, picked.size ? 0.14 : 0.3) : color,
+          borderWidth: line.code === this.hovered ? 3 : picked.has(line.code) ? 2.2 : 1.6,
+          borderDash: line.dash,
+          order: line.code === this.hovered ? 0 : picked.has(line.code) ? 1 : 2,
+        });
       }
-      return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
-    };
-
-    const datasets = [];
-    const orderedCodes = this.getAvailableItemCodes();
-    for (const code of orderedCodes) {
-      const seriesObj = itemsMap[code];
-      if (!seriesObj) continue;
-      const meta = this.getEntityMeta(code);
-      if (!this.customEntities && !this.includeCases && meta.pp === 0) continue;
-      const rawSeries = this.resolveItemSeries(seriesObj, meta);
-      if (!rawSeries.length) continue;
-
-      const slicedPoints = rawSeries.slice(startIdx).map((v, k) => ({
-        x: slicedTimestamps[k],
-        y: ((v === 0 && ['hourly_vwap','min_pp','max_pp'].includes(this.activeMetric))) || v === null || v === undefined ? null : Number(v),
-      }));
-
-      datasets.push({
-        label: meta.name,
-        itemCode: code,
-        data: slicedPoints,
-        borderColor: meta.color,
-        backgroundColor: meta.color,
-        borderWidth: 1.8,
-        pointRadius: 0,
-        pointHoverRadius: 4,
-        tension: 0.25,
-        spanGaps: false,
-        hidden: this.hiddenItems.has(code),
-      });
     }
+    if (this.layout === 'rail') {
+      const mine = this.mine();
+      const isMine = picked.size > 0 && picked.size === mine.length && mine.every(code => picked.has(code));
+      const button = this.mountEl.querySelector('[data-light=mine]');
+      button.setAttribute('aria-pressed', String(isMine));
+      this.mountEl.querySelector('[data-light=all]').setAttribute('aria-pressed', String(!picked.size));
+      this.markMine(button, mine);
+    }
+    this.chartInstance?.update('none');
+    this.showValues();
+  }
 
-    this.currentSlicedLabels = slicedLabels;
-    this.currentDatasets = datasets;
-    this.updateChipValues(null);
+  setCursor(x) {
+    const chart = this.chartInstance;
+    if (!chart) return;
+    let time = null;
+    if (x != null) {
+      const at = chart.scales.x.getValueForPixel(x);
+      time = this.times.reduce((best, ts) => Math.abs(ts - at) < Math.abs(best - at) ? ts : best);
+    }
+    if (time === this.cursor) return;
+    this.cursor = time;
+    this.showValues();
+    chart.draw();
+  }
 
-    const canvas = this.mountEl.querySelector('[data-role="canvas"]');
-    if (!canvas) return;
+  /** Values at the cursor, or the latest ones. The order of the rows stays. */
+  showValues() {
+    const at = this.cursor == null ? -1 : this.times.indexOf(this.cursor);
+    if (at < 0) this.cursor = null;
+    for (const { code, values, last, change: total } of this.lines) {
+      const value = at < 0 ? last : values[at] ?? null;
+      const moved = at < 0 ? total : value == null ? null : changeOf(values.slice(0, at + 1));
+      const [text, delta] = [this.rows.get(code).querySelector('b'), this.rows.get(code).querySelector('small')];
+      text.textContent = value == null ? '—' : this.valueText(value);
+      delta.textContent = moved == null ? '' : this.changeText(moved);
+      delta.className = this.layout !== 'rail' || delta.textContent === '0' ? '' : moved > 0 ? 'text-buy' : 'text-sell';
+    }
+    const note = this.mountEl.querySelector('[data-note]');
+    note.classList.toggle('is-moment', at >= 0);
+    note.textContent = at < 0 ? this.note : new Date(this.cursor * 1000)
+      .toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+  }
 
-    const mDef = this.getActiveMetricDef();
-    const yMin = mDef && mDef.yMin !== undefined ? mDef.yMin : undefined;
-    const yMax = mDef && mDef.yMax !== undefined ? mDef.yMax : undefined;
-    const yStepSize = mDef && mDef.yStepSize !== undefined ? mDef.yStepSize : undefined;
+  domain() {
+    const { yMin, yMax } = this.metric;
+    if (yMin !== undefined) return [yMin, yMax];
+    const range = priceDomain(this.lines.flatMap(line => { const { lo, hi } = change(line.values); return [lo, hi]; }));
+    if (!range) return [0, 1];
+    const pad = (range[1] - range[0]) * 0.04;
+    return [range[0] >= 0 ? Math.max(0, range[0] - pad) : range[0] - pad, range[1] + pad];
+  }
 
+  draw() {
+    const [min, max] = this.domain(), times = this.times;
+    const short = times.at(-1) - times[0] <= 26 * 3600;
+    const datasets = this.lines.map(line => line.dataset = {
+      label: line.meta.name,
+      data: line.values.map((y, i) => ({ x: times[i], y })),
+      pointRadius: 0,
+      pointHoverRadius: 0,
+      tension: 0,
+      spanGaps: false,
+    });
+    const x = {
+      type: 'linear', min: times[0], max: times.at(-1),
+      afterBuildTicks: axis => {
+        const width = axis.width || axis.maxWidth, at = ts => (ts - axis.min) / (axis.max - axis.min) * width;
+        axis.ticks = buildLinearTimeTicks(axis.min, axis.max, width < 420 ? 4 : 7).filter(t => at(t.value) > 18 && at(t.value) < width - 18);
+      },
+      afterFit: axis => { axis.height = 24; },
+      border: { display: false },
+      grid: { display: false },
+      ticks: {
+        color: '#8b98b0', maxRotation: 0, font: { family: 'Inter, sans-serif', size: 11 },
+        callback: ts => {
+          const d = new Date(ts * 1000);
+          return short ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
+            : d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+        },
+      },
+    };
+    const y = {
+      min, max,
+      afterBuildTicks: axis => {
+        const sets = [4, 5, 6, 7].map(count => niceTicks(axis.min, axis.max, count).ticks);
+        const off = ticks => Math.abs(ticks.length - 4.5);
+        axis.ticks = sets.reduce((best, ticks) => off(ticks) <= off(best) ? ticks : best).map(value => ({ value }));
+      },
+      border: { display: false },
+      grid: { color: 'rgba(255,255,255,.06)', drawTicks: false },
+      ticks: {
+        mirror: true, padding: 0, labelOffset: -8, z: 1, color: '#a9b4c8', autoSkip: false,
+        textStrokeColor: '#0d121d', textStrokeWidth: 3,
+        font: { family: 'Inter, sans-serif', size: 11 }, callback: v => this.axisText(v),
+      },
+    };
+    this.mountEl.querySelector('canvas').setAttribute('aria-label', `${this.title}, ${this.metric.label}: ${this.lines.length} items`);
     if (this.chartInstance) {
       this.chartInstance.data.datasets = datasets;
-      this.chartInstance.options.scales.x.min = xMin;
-      this.chartInstance.options.scales.x.max = xMax;
-      this.chartInstance.options.scales.x.afterBuildTicks = (axis) => {
-        axis.ticks = buildLinearTimeTicks(axis.min, axis.max, maxXTicks);
-      };
-      this.chartInstance.options.scales.x.ticks.maxTicksLimit = maxXTicks;
-      this.chartInstance.options.scales.x.ticks.callback = (val) => formatTick(val);
-      this.chartInstance.options.scales.y.min = yMin;
-      this.chartInstance.options.scales.y.max = yMax;
-      this.chartInstance.options.scales.y.ticks.stepSize = yStepSize;
-      this.chartInstance.options.scales.y.ticks.callback = (v) => this.formatAxisVal(v);
-      this.chartInstance.update('none');
-      return;
+      this.chartInstance.options.scales = { x, y };
+      return; // paint() follows and updates once
     }
-
-    const refLinePlugin = {
-      id: 'metricRefLine',
-      beforeDatasetsDraw: (chart) => {
-        const activeDef = this.getActiveMetricDef();
-        if (!activeDef || activeDef.refLine === undefined) return;
-        const yScale = chart.scales.y;
-        const area = chart.chartArea;
-        if (!yScale || !area) return;
-        const y = yScale.getPixelForValue(activeDef.refLine);
-        if (y < area.top || y > area.bottom) return;
-        const ctx = chart.ctx;
-        ctx.save();
-        ctx.beginPath();
-        ctx.moveTo(area.left, y);
-        ctx.lineTo(area.right, y);
-        ctx.lineWidth = 1.2;
-        ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
-        ctx.setLineDash([5, 4]);
-        ctx.stroke();
-        ctx.restore();
-      },
-    };
-
-    const crosshairPlugin = {
-      id: 'verticalCrosshair',
-      afterDraw: (chart) => {
-        if (chart.tooltip?._active && chart.tooltip._active.length) {
-          const activePoint = chart.tooltip._active[0];
-          const ctx = chart.ctx;
-          const x = activePoint.element.x;
-          const topY = chart.scales.y.top;
-          const bottomY = chart.scales.y.bottom;
-
-          ctx.save();
-          ctx.beginPath();
-          ctx.moveTo(x, topY);
-          ctx.lineTo(x, bottomY);
-          ctx.lineWidth = 1;
-          ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
-          ctx.setLineDash([4, 4]);
-          ctx.stroke();
-          ctx.restore();
-        }
-      },
-    };
-
-    this.chartInstance = new window.Chart(canvas.getContext('2d'), {
+    this.chartInstance = new window.Chart(this.mountEl.querySelector('canvas').getContext('2d'), {
       type: 'line',
-      data: {
-        datasets,
-      },
-      plugins: [refLinePlugin, crosshairPlugin],
+      data: { datasets },
+      plugins: [{ id: 'multiLine', afterLayout: chart => this.placeRows(chart), beforeDatasetsDraw: chart => this.drawRefLine(chart), afterDraw: chart => this.drawLinks(chart) }],
       options: {
         responsive: true,
         maintainAspectRatio: false,
-        interaction: {
-          mode: 'index',
-          axis: 'x',
-          intersect: false,
-        },
-        plugins: {
-          legend: { display: false },
-          tooltip: {
-            enabled: false,
-            external: (ctx) => this.renderExternalTooltip(ctx),
-          },
-        },
-        scales: {
-          x: {
-            type: 'linear',
-            min: xMin,
-            max: xMax,
-            afterBuildTicks: (axis) => {
-              axis.ticks = buildLinearTimeTicks(axis.min, axis.max, maxXTicks);
-            },
-            grid: { color: 'rgba(255, 255, 255, 0.04)' },
-            ticks: {
-              color: '#64748b',
-              maxRotation: 0,
-              minRotation: 0,
-              autoSkip: true,
-              maxTicksLimit: maxXTicks,
-              font: { family: 'JetBrains Mono', size: 10 },
-              callback: (val) => formatTick(val),
-            },
-          },
-          y: {
-            min: yMin,
-            max: yMax,
-            grid: { color: 'rgba(255, 255, 255, 0.05)' },
-            ticks: {
-              color: '#94a3b8',
-              stepSize: yStepSize,
-              font: { family: 'JetBrains Mono', size: 11 },
-              callback: (v) => this.formatAxisVal(v),
-            },
-          },
-        },
+        events: [], // The widget follows the pointer itself
+        layout: { padding: { top: 16, right: LINK } },
+        plugins: { legend: { display: false }, tooltip: { enabled: false } },
+        scales: { x, y },
       },
     });
+  }
+
+  drawRefLine({ ctx, chartArea: area, scales }) {
+    if (this.metric.refLine === undefined) return;
+    const y = scales.y.getPixelForValue(this.metric.refLine);
+    this.stroke(ctx, 'rgba(148,163,184,.4)', [5, 4], [[area.left, y], [area.right, y]]);
+  }
+
+  drawLinks({ ctx, chartArea: area, scales }) {
+    for (const { last, y, link } of this.lines) {
+      if (last != null && y != null) this.stroke(ctx, link, [], [[area.right, scales.y.getPixelForValue(last)], [area.right + LINK, y]]);
+    }
+    if (this.cursor == null) return;
+    const x = scales.x.getPixelForValue(this.cursor);
+    this.stroke(ctx, 'rgba(214,222,239,.55)', [], [[x, area.top], [x, area.bottom]]);
+  }
+
+  stroke(ctx, color, dash, [from, to]) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(...from);
+    ctx.lineTo(...to);
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = color;
+    ctx.setLineDash(dash);
+    ctx.stroke();
+    ctx.restore();
   }
 }

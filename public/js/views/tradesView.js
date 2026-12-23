@@ -549,6 +549,7 @@ export class TradesView {
         this.chartWidget = new HistoryChartWidget({
           mountEl: chartMount,
           title: 'Market Transactions History',
+          state: this.chartState ||= {},
           metrics: [
             {
               key: 'hourly_money',
@@ -581,8 +582,6 @@ export class TradesView {
             },
           ],
           defaultMetric: 'hourly_money',
-          defaultVisibleCount: 5,
-          defaultVisibleSort: 'top',
           includeCases: true,
           yFormatter: (v) => formatCompact(v),
         });

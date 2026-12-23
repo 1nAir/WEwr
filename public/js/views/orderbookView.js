@@ -854,6 +854,7 @@ export class OrderBookView {
         this.chartWidget = new HistoryChartWidget({
           mountEl: chartMount,
           title: 'Order Book History',
+          state: this.chartState ||= {},
           metrics: [
             {
               key: 'buy_pressure_pct',
@@ -863,7 +864,6 @@ export class OrderBookView {
                 seriesObj.buy_pressure_pct || seriesObj.liquidity_pct || [],
               yMin: 0,
               yMax: 100,
-              yStepSize: 20,
               refLine: 50,
               yFormatter: (v) => `${Math.round(Number(v))}%`,
               itemFormatter: (v) => `${Number(v).toFixed(1)}%`,
@@ -893,8 +893,6 @@ export class OrderBookView {
             },
           ],
           defaultMetric: 'buy_pressure_pct',
-          defaultVisibleCount: 5,
-          defaultVisibleSort: 'extreme50',
           includeCases: true,
           yFormatter: (v) => formatCompact(v),
         });

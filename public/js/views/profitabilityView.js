@@ -12,7 +12,8 @@ export class ProfitabilityView {
     this.mountEl = mountEl;
     this.mobile = matchMedia('(max-width: 768px)');
     this.mobile.addEventListener('change', () => {
-      if (this.data) this.render();
+      // Only the rows differ. The chart stays, also in full screen.
+      if (this.data) keepPlace(this.mountEl, () => this.renderTableRows());
     });
     this.data = null;
     this.sortField = 'min_pp'; // 'min_pp' | 'max_pp' | 'forecast_24h'
@@ -529,23 +530,26 @@ export class ProfitabilityView {
         this.chartWidget = new HistoryChartWidget({
           mountEl: chartMount,
           title: 'Profitability History',
+          layout: 'rail',
+          unit: '₿ per PP',
+          state: this.chartState ||= {},
           metrics: [
             {
               key: 'min_pp',
               label: 'Min ₿/PP',
+              short: 'Min',
               yFormatter: (v) => `${Number(v).toFixed(3)} ₿`,
               itemFormatter: (v) => Number(v).toFixed(3),
             },
             {
               key: 'max_pp',
               label: 'Max ₿/PP',
+              short: 'Max',
               yFormatter: (v) => `${Number(v).toFixed(3)} ₿`,
               itemFormatter: (v) => Number(v).toFixed(3),
             },
           ],
           defaultMetric: 'min_pp',
-          includeCases: false,
-          yFormatter: (v) => `${Number(v).toFixed(3)} ₿`,
         });
         this.chartWidget.setData(histData);
       } catch {
