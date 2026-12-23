@@ -28,7 +28,7 @@ export function signalPlot(root, data, code, horizon, hours, { selected = null, 
   const end = all.at(-1), from = hours ? Math.max(all[0], end - hours * 3600) : all[0];
   const start = lower(all, from), times = all.slice(start), last = times.length - 1;
   const cut = name => row[name]?.slice(start) || [];
-  const mids = cut('mid'), scores = cut('s' + key), tiers = cut('t' + key), pressure = cut('bp');
+  const mids = cut('mid'), scores = cut('s' + key), tiers = cut('t' + key);
   const gaps = new Set(data.gaps.map(i => i - start));
   const reach = lineGap(times);
   const marks = row['m' + key] || [];
@@ -114,7 +114,7 @@ export function signalPlot(root, data, code, horizon, hours, { selected = null, 
     const tier = missing ? null : tiers[cursor];
     svg.setAttribute('aria-valuenow', cursor);
     svg.setAttribute('aria-valuetext', stamp(ts) + (missing ? ', no data at this time' : `, price ${midText(mids[cursor])}, ${ok(tier) ? tierWord(tier) : 'no signal data'}`));
-    onCursor?.({ ts, missing, mid: missing ? null : mids[cursor], tier, bp: missing ? null : pressure[cursor], live: cursor === last && at == null });
+    onCursor?.({ ts, missing, mid: missing ? null : mids[cursor], tier, index: cursor, live: cursor === last && at == null });
   }
 
   const rest = () => { const i = home(); show(i, true); };
