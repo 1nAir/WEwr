@@ -438,3 +438,11 @@ summary::-webkit-details-marker { display:none; }
   .signals-table .change-quotes { font-size:12px; }
   .signals-table .signal-transition { grid-template-columns:.58fr 1.65fr 1.3fr 1fr .78fr; font-size:12px; }
 }
+
+/* Header, tabs and footer: readable text and comfortable targets on every screen. */
+.nav-tab, .subnav-pill { min-height:36px; }
+.nav-tab.active { background:#5558e3; }
+.icon-btn { min-width:36px; min-height:36px; }
+.brand-subtitle, .primary-nav .nav-tab, .terminal-footer, .terminal-footer .mono, .signals-table .sort-arrow { font-size:max(11px,.76rem); }
+#view-analytics .subnav-pill, #view-market .subnav-pill { font-size:max(11px,.8rem); }
+.signal-why summary { padding:9px 0; }
