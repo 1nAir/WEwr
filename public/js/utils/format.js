@@ -58,8 +58,9 @@ export function formatSpreadPct(bid, ask, fallbackPct = null) {
   const b = Number(bid);
   const a = Number(ask);
   let pct = null;
-  if (bid !== null && ask !== null && Number.isFinite(b) && Number.isFinite(a) && b > 0 && a >= b) {
-    pct = ((a - b) / b) * 100;
+  if (bid !== null && ask !== null && Number.isFinite(b) && Number.isFinite(a) && b > 0 && a > 0) {
+    // Bid and Ask are read separately, so Bid can end up above Ask. That is no spread, not a negative one.
+    pct = (Math.max(0, a - b) / b) * 100;
   } else if (fallbackPct !== null && fallbackPct !== undefined && Number.isFinite(Number(fallbackPct))) {
     pct = Number(fallbackPct);
   }

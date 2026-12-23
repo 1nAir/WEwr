@@ -8,14 +8,7 @@ from src import signal_paths
 
 HORIZONS = {"6h": 21600, "24h": 86400}
 GAP = 1800
-
-
-def mid_ticks(bid, ask):
-    return (
-        round(bid * 1000) + round(ask * 1000)
-        if bid and ask and 0 < bid <= ask
-        else None
-    )
+mid_ticks = signal_paths.pair_ticks
 
 
 def movement(start, end):
@@ -171,7 +164,7 @@ def build(log, history, analytics):
         return events.setdefault((code, ts), dict(item=code, ts=ts, changes=[]))
 
     for code, v in log["items"].items():
-        mids = [mid_ticks(b, a) for b, a in zip(v["best_bid"], v["best_ask"])]
+        mids = signal_paths.mids_of(v)
         hot = v.get("is_hot_vol", [])
         if hot:
             t = next((ts for ts, flag in zip(labels, hot) if flag is not None), None)

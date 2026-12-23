@@ -54,6 +54,13 @@ try {
   globalThis.fetch=async()=>new Response(JSON.stringify(good));
   assert.deepEqual(await store.fetchSlice('analytics_results.json'),good);
 
+  // A bid above the ask is a skew between two requests, not a negative spread
+  {
+    const { formatSpreadPct } = await import('../public/js/utils/format.js');
+    assert.equal(formatSpreadPct(1.01, 1, -0.99), '0.00%');
+    assert.equal(formatSpreadPct(1, 1.01), '1.00%');
+    assert.equal(formatSpreadPct(null, 1, null), '—');
+  }
   // Revision-pinned contract validation & unified spread rounding
   const makePerf=ts=>({schema_version:1,snapshot_ts:ts,model_version:'v1',coverage_start_ts:ts-3600,coverage_end_ts:ts,threshold_tenths:5,items:{steel:{'6h':[],'24h':[]}}});
   const perfDoc=makePerf(1700000000);

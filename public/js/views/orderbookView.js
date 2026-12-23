@@ -183,7 +183,7 @@ export class OrderBookView {
           cmp = (metaA?.name || a).localeCompare(metaB?.name || b);
         }
       } else if (this.sortField === 'spread') {
-        cmp = (Number(itA.spread_pct) || 0) - (Number(itB.spread_pct) || 0);
+        cmp = Math.max(0, Number(itA.spread_pct) || 0) - Math.max(0, Number(itB.spread_pct) || 0);
       } else if (this.sortField === 'buy_btc') {
         const mA = Number(itA.buy?.total_money_btc || 0);
         const mB = Number(itB.buy?.total_money_btc || 0);
@@ -291,6 +291,7 @@ export class OrderBookView {
         this.computeBuyPressure(it);
       const hasSpread = it.best_bid > 0 && it.best_ask > 0;
       const spreadLabel = formatSpreadPct(it.best_bid, it.best_ask, it.spread_pct);
+      const spreadBtc = it.spread_btc < 0 ? '0.000' : formatPrice(it.spread_btc);
       const spreadQualityClass = it.spread_pct > 5.0 ? 'spread-wide' : 'spread-normal';
 
       rowsHtml.push(`
@@ -315,9 +316,9 @@ export class OrderBookView {
           </td>
           <td class="text-right">
             ${hasSpread ? `
-              <span class="metric-primary ${spreadQualityClass}" title="Spread: ${spreadLabel} (${formatPrice(it.spread_btc)} ₿)">
+              <span class="metric-primary ${spreadQualityClass}" title="Spread: ${spreadLabel} (${spreadBtc} ₿)">
                 ${spreadLabel}
-                <span class="desktop-only text-muted mono" style="font-size:0.7rem;font-weight:normal">(${formatPrice(it.spread_btc)} ₿)</span>
+                <span class="desktop-only text-muted mono" style="font-size:0.7rem;font-weight:normal">(${spreadBtc} ₿)</span>
               </span>
               <span class="metric-sub mono ob-bid-ask-line nowrap" title="Best Bid: ${formatPrice(it.best_bid)} ₿ / Best Ask: ${formatPrice(it.best_ask)} ₿">
                 <span class="text-buy">${formatPrice(it.best_bid)}</span><span class="text-muted">·</span><span class="text-sell">${formatPrice(it.best_ask)}</span>

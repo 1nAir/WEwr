@@ -1,6 +1,6 @@
 import unittest
 
-from src import market_exports
+from src import forecast_results, market_exports
 from src import signal_paths as paths
 from src.analyzers.trades import archived_items
 
@@ -142,6 +142,40 @@ class Paths(unittest.TestCase):
             hist,
         )
         self.assertEqual(watch["items"]["steel"]["bp"], [42, None, None, 55])
+
+    def test_crossed_quotes(self):
+        cases = [
+            (1.0, 1.0, 2000),
+            (1.0, 1.01, 2010),
+            (1.01, 1.0, 2010),  # Exactly 1% above Ask
+            (1.011, 1.0, None),  # One tick more
+            (0.101, 0.1, 201),
+            (0.102, 0.1, None),
+            (0, 1.0, None),
+            (1.0, 0, None),
+            (None, 1.0, None),
+            (1.0, None, None),
+        ]
+        for bid, ask, ticks in cases:
+            with self.subTest(bid=bid, ask=ask):
+                self.assertEqual(paths.pair_ticks(bid, ask), ticks)
+                self.assertEqual(paths.mids_of({"best_bid": [bid], "best_ask": [ask]}), [ticks])
+                front = {"periods": {"24h": {"items": {"steel": {"total_money": 1, "vwap": 1, "poc_price": 1}}}}}
+                market_exports.enrich_trades(front, {"steel": {"best_bid": bid, "best_ask": ask}})
+                move = front["periods"]["24h"]["items"]["steel"]["mid_vs_vwap_pct"]
+                self.assertEqual(move, None if ticks is None else round(ticks / 20 - 100, 2))
+
+    def test_crossed_quotes_in_event_outcomes(self):
+        # A fade needs a price on both ends. One skewed pair no longer erases it.
+        log = series([0, 1, 1, 0, 0])
+        steel = log["items"]["steel"]
+        steel["best_bid"][3] = round(steel["best_ask"][3] * 1.01, 3)
+        reference = paths.mids_of(steel)
+        self.assertNotIn(None, reference)
+        history = {"labels": log["labels"], "items": {"steel": {}}}
+        forecast_results.build(log, history, {"items": {}})
+        perf = export(log)[1][0]
+        self.assertEqual((perf[4], perf[5]), (log["labels"][3], "neutral"))
 
     def test_archives(self):
         self.assertIsNone(archived_items({}, {}, 1))

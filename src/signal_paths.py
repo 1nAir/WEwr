@@ -20,13 +20,20 @@ def valid_num(v):
     return type(v) in (float, int) and isfinite(v)
 
 
+def pair_ticks(bid, ask):
+    """Bid plus Ask in ticks, so Mid is half of it. None when the pair is unusable.
+
+    Bid and Ask come from separate requests. The price can move between them and
+    leave Bid slightly above Ask, up to 1% is such a skew and not a broken pair.
+    """
+    if not (valid_num(bid) and valid_num(ask)):
+        return None
+    b, a = round(bid * 1000), round(ask * 1000)
+    return b + a if 0 < b and 0 < a and b * 100 <= a * 101 else None
+
+
 def mids_of(v):
-    return [
-        round(b * 1000) + round(a * 1000)
-        if valid_num(b) and valid_num(a) and 0 < b <= a
-        else None
-        for b, a in zip(v["best_bid"], v["best_ask"])
-    ]
+    return [pair_ticks(b, a) for b, a in zip(v["best_bid"], v["best_ask"])]
 
 
 def version(log, ts):

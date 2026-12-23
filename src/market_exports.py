@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 
 from src import config
 from src.research_archive import dump, read, epoch
+from src.signal_paths import pair_ticks
 
 
 def split_scan(fetched, old, updated, t):
@@ -188,7 +189,7 @@ def enrich_trades(front, ob):
         for code, item in p.get("items", {}).items():
             book = (ob or {}).get(code, {})
             b, a = book.get("best_bid"), book.get("best_ask")
-            mid = (a + b) / 2 if a and b and a >= b > 0 else None
+            mid = (a + b) / 2 if pair_ticks(b, a) else None
             item.update(
                 market_share_pct=round(
                     100 * item["total_money"] / p["total_market_money"], 2
