@@ -1,5 +1,5 @@
 import { store } from '../store.js';
-import { ForecastHistoryChart } from '../components/forecastHistoryChart.js';
+import { signalPlot } from '../components/signalPlot.js';
 import { escapeHtml, timeAgo, formatPrice, formatPPPrice, formatInt } from '../utils/format.js';
 
 export const delta = n => Number.isFinite(n) ? `${n > 0 ? '+' : ''}${n.toFixed(2)}%` : '—';
@@ -23,12 +23,22 @@ function signal(f) {
 export class FavoritesView {
   constructor() {
     this.root = document.getElementById('view-favorites');
-    this.root.onclick = e => this.handle(e.target.closest('button'));
+    this.horizon='6h';
+    this.hours=24;
+    this.open=new Set();
+    this.root.onclick=e=>{
+      const card=e.target.closest('.market-card');
+      const btn=e.target.closest('button');
+      if(btn)this.handle(btn);
+      else if(card && !card.classList.contains('expanded'))this.handle(card.querySelector('[data-show]'));
+    };
   }
   async init() {
+    this.request=null;
+    this.series=null;
     this.data = await store.fetchSlice('summary.json');
     this.codes = Object.keys(this.data.items);
-    this.selected = new Set(this.codes.filter(c => store.prefs.favorites.includes(c)));
+    this.selected = new Set(store.prefs.favorites.filter(c=>this.codes.includes(c)));
     this.editing = !this.selected.size;
     this.render();
   }
@@ -41,100 +51,121 @@ export class FavoritesView {
       ['Companies',ts.companies,21600]].map(([label,t,limit]) =>
       `<span class="${!t || Date.now()/1000-t>limit?'text-btc':''}">${label} · ${timeAgo(t)}</span>`).join(' ');
   }
+  notice() {
+    this.root.querySelector('[data-storage]').textContent=store.sessionOnly?'Saved for this session only. Device storage unavailable.':'';
+  }
   handle(button) {
     if (!button) return;
     const {edit,pick,remove,show} = button.dataset;
     if (edit != null) {
-      if (this.editing) store.save({favorites:[...this.selected]});
+      this.request=null;
       this.editing = !this.editing;
       this.render();
     } else if (pick) {
       if (this.selected.has(pick)) this.selected.delete(pick);
       else this.selected.add(pick);
+      store.save({favorites:[...this.selected]});
+      this.root.querySelector('[data-total]').textContent=this.selected.size;
+      this.notice();
       button.setAttribute('aria-pressed',String(this.selected.has(pick)));
       button.querySelector('span').textContent = this.selected.has(pick)?'★':'☆';
     } else if (remove) {
       this.selected.delete(remove);
+      this.open.delete(remove);
       store.save({favorites:[...this.selected]});
       this.editing = !this.selected.size;
       this.render();
-    } else if (show != null) this.toggleHistory(show);
+    } else if (show) {
+      if(this.open.has(show))this.open.delete(show);
+      else this.open.add(show);
+      const card=button.closest('.market-card');
+      const open=this.open.has(show);
+      card.classList.toggle('expanded',open);
+      button.setAttribute('aria-expanded',String(open));
+      button.querySelector('[data-caret]').textContent=open?'⌃':'⌄';
+      card.querySelector('[id]').hidden=!open;
+      this.plot(card);
+      if(open && card.getBoundingClientRect().bottom>innerHeight) card.scrollIntoView({block:'start'});
+    } else if (button.hasAttribute('data-retry')) this.history();
+    else if (button.dataset.hours || button.dataset.horizon) {
+      if(button.dataset.hours)this.hours=Number(button.dataset.hours);
+      else this.horizon=button.dataset.horizon;
+      this.render();
+    }
   }
-  async toggleHistory(code) {
-    const box = this.root.querySelector('.signal-history');
-    const btn = this.root.querySelector('[data-show=""]');
-    const opening = box.hidden || !!code;
-    box.hidden = !opening;
-    btn.setAttribute('aria-expanded',String(opening));
-    btn.textContent = opening ? 'Hide Signal History' : 'Show Signal History';
-    if (!opening) {
-      this.chart?.destroy();
-      this.chart = null;
-      box.replaceChildren();
-      return;
+  async history() {
+    if (!this.selected.size || this.editing || this.series || this.request) return;
+    const token=this.request=Symbol();
+    try {
+      const [base,series]=await store.paired('summary.json','watchlist_history.json',this.data);
+      if(token!==this.request)return;
+      this.request=null;
+      this.data=base;
+      this.series=series;
+      this.render();
+    } catch {
+      if(token!==this.request)return;
+      this.request=null;
+      const target=this.root.querySelector('.watch-status');
+      if(target)target.innerHTML='<button class="action" data-retry>Retry price history</button>';
     }
-    if (this.chart) this.chart.selectItem(code);
-    else {
-      box.textContent = 'Loading history…';
-      try {
-        const data = await store.fetchSlice('analytics_history.json');
-        if (!box.isConnected || box.hidden || this.chart) return;
-        const items = Object.fromEntries(Object.entries(data.items).filter(([key])=>this.selected.has(key)));
-        this.chart = new ForecastHistoryChart({mountEl:box, initialItem:code || this.active});
-        this.chart.setData({...data,items});
-      } catch {
-        box.textContent = 'Signal history unavailable. Close and reopen to retry.';
-      }
-    }
-    box.scrollIntoView({block:'start'});
+  }
+  plot(card) {
+    const code=card.dataset.item, box=card.querySelector('.price-view');
+    if(!this.series)return;
+    signalPlot(box,this.series,code,this.horizon,this.hours,{mini:!card.classList.contains('expanded')});
   }
   render() {
-    this.chart?.destroy();
-    this.chart = null;
-    this.root.innerHTML = `<section class="review-panel watchlist">
-      <div class="tool-row">
-        <h2>★ My Market</h2>
-        <a class="watch-events" href="#analytics/events">Events ↗</a>
-        <button class="action" data-edit>${this.editing?'Done':'Edit favorites'}</button>
-      </div>
-      <p class="sources"></p>
-      ${this.editing ? `<p>Choose the items you want to watch on this device.</p>
-        <div class="pick-grid">${this.codes.map(c=>`<button class="action" data-pick="${escapeHtml(c)}" aria-pressed="${this.selected.has(c)}">
-          <span>${this.selected.has(c)?'★':'☆'}</span> ${escapeHtml(store.getItemMeta(c).name)}</button>`).join('')}</div>` :
-        this.selected.size ? `<div class="watch-grid column-labels"><span>Item</span><span>Bid / Ask</span><span>Spread</span><span>24h</span></div>
-        ${[...this.selected].map(code=>this.row(code)).join('')}
-        <button class="action" data-show="" aria-expanded="false">Show Signal History</button>` :
-        '<p>No favorites yet. Use Edit favorites to begin.</p>'}
-      </section><div class="signal-history" hidden></div>`;
+    const focus=this.root.contains(document.activeElement)?document.activeElement.dataset:null;
+    const segment=(key,list,current)=>`<div class="segments" role="group" aria-label="${key==='hours'?'Chart range':'Forecast horizon'}"><small>${key==='hours'?'Range':'Signal'}</small>${list.map(([value,label])=>`<button data-${key}="${value}" aria-pressed="${value===current}">${label}</button>`).join('')}</div>`;
+    this.root.innerHTML=`<section class="review-panel watchlist">
+      <div class="tool-row"><h2>★ My Market <small data-total>${this.selected.size}</small></h2><a class="watch-events" href="#analytics/events">Events ↗</a>
+        <button class="action" data-edit>${this.editing?'Done':'Edit'}</button></div>
+      <div class="sources"></div><small role="status" data-storage></small>
+      ${this.editing ? `<p>Choose items to watch on this device.</p><div class="pick-grid">
+        ${this.codes.map(c=>`<button class="action" data-pick="${escapeHtml(c)}" aria-pressed="${this.selected.has(c)}">
+          <span>${this.selected.has(c)?'★':'☆'}</span><img src="assets/${encodeURIComponent(c)}.webp" width="21" height="21" alt="">
+          ${escapeHtml(store.getItemMeta(c).name)}</button>`).join('')}</div>`:
+      this.selected.size ? `<div class="watch-tools">
+        ${segment('horizon',[['6h','6h'],['24h','24h']],this.horizon)}
+        ${segment('hours',[[24,'24H'],[72,'3D'],[168,'7D']],this.hours)}</div>
+        <div class="watch-status">${this.series?'':'Loading history…'}</div>
+        <div class="market-cards">${[...this.selected].map(code=>this.row(code)).join('')}</div>`:
+        '<p>No favorites yet. Use Edit favorites to begin.</p>'}</section>`;
     this.updateFreshness();
-    this.root.querySelectorAll('details').forEach(el=>el.ontoggle=()=>{
-      if (el.open) {
-        this.active = el.dataset.item;
-        this.chart?.selectItem(this.active);
-      }
-    });
+    this.notice();
+    this.root.querySelectorAll('.market-card').forEach(el=>this.plot(el));
+    for (const key of ['edit','horizon','hours','show']) if(focus?.[key]!=null)
+      this.root.querySelector(`[data-${key}="${CSS.escape(focus[key])}"]`)?.focus({preventScroll:true});
+    this.history();
   }
   row(code) {
-    const it = this.data.items[code], meta = store.getItemMeta(code);
-    const wall = it.wall, id = encodeURIComponent(code);
-    const link = (path,title) => `<a class="drawer-quick-link" href="#${path}?item=${id}">${title} ↗</a>`;
-    const quote = (name,side) => `<div>${name} <b>${formatPrice(it[side])}</b>
-      <small>${it[side+'_top1_qty']==null?'—':formatInt(it[side+'_top1_qty'])} pcs</small></div>`;
-    return `<details data-item="${id}"><summary class="watch-grid">
-      <strong><img src="assets/${id}.webp" alt="">${escapeHtml(meta.name)}</strong>
-      <span><b class="text-buy">${formatPrice(it.bid)}</b><br><b class="text-sell">${formatPrice(it.ask)}</b></span>
-      <span>${Number.isFinite(it.spread_pct) ? it.spread_pct.toFixed(2)+'%' : '—'}</span><span>${signal(it.f24)}</span></summary>
-      <div class="watch-card">
-        <div class="pick-grid">${quote('Sell now (Bid)','bid')}${quote('Buy now (Ask)','ask')}</div>
-        <p>Buy pressure ${pct(it.bp_h1)} · ${wall?`${wall.side} wall ${formatInt(wall.btc)} ₿ ~${wall.clear_hrs}h`:'Wall —'}</p>
-        <div>Sell now ${delta(it.bid_vs_vwap_pct)} · Buy now ${delta(it.ask_vs_vwap_pct)} vs 24h VWAP</div>
-        <p>Compares quotes with the average trade price. Excludes trading costs.</p>
-        <div class="pick-grid"><div>6h ${signal(it.f6)}</div><div>24h ${signal(it.f24)}</div></div>
-        ${meta.pp>0 ? `<p>Fast / Own ${formatPPPrice(it.min_pp)} / ${formatPPPrice(it.max_pp)} ₿/PP · 3d Supply ΔPP ${delta(it.delta_pp_72h_pct)}</p>`:''}
+    const it=this.data.items[code], meta=store.getItemMeta(code),id=encodeURIComponent(code);
+    const expanded=this.open.has(code);
+    const link=(path,title)=>`<a class="drawer-quick-link" href="#${path}?item=${id}">${title} ↗</a>`;
+    const wall=side=>{
+      const w=it.walls[side];
+      return w?`${formatInt(w[0])} ₿ · ${Number.isFinite(w[1])?'~'+w[1]+'h':'—'}`:'—';
+    };
+    const metric=(label,value)=>`<div><small>${label}</small>${value}</div>`;
+    return `<article data-item="${id}" class="market-card ${expanded?'expanded':''}">
+      <button class="market-head" data-show="${id}" aria-expanded="${expanded}" aria-controls="detail-${id}">
+        <span title="${escapeHtml(meta.name)}"><img src="assets/${id}.webp" alt="">${escapeHtml(meta.short||meta.name)}</span>
+        <span>Spread ${Number.isFinite(it.spread_pct)?it.spread_pct.toFixed(2)+'%':'—'} <b data-caret>${expanded?'⌃':'⌄'}</b></span>
+      </button>
+      <div class="market-pair"><span>Best Bid <b class="text-buy">${formatPrice(it.bid)}</b></span>
+        <span>Best Ask <b class="text-sell">${formatPrice(it.ask)}</b></span></div>
+      <div class="price-view"></div>
+      <div class="market-pair"><span>6h ${signal(it.f6)}</span><span>24h ${signal(it.f24)}</span></div>
+      <div id="detail-${id}" ${expanded?'':'hidden'}>
+        <div class="market-extra">
+          ${metric('Bid wall',wall('bid'))}${metric('Ask wall',wall('ask'))}
+          ${metric('Bid vs 24h VWAP',delta(it.bid_vs_vwap_pct))}${metric('Ask vs 24h VWAP',delta(it.ask_vs_vwap_pct))}
+          ${meta.pp>0?metric('Fast ₿/PP',formatPPPrice(it.min_pp))+metric('Own ₿/PP',formatPPPrice(it.max_pp)):''}
+        </div>
         <div class="drawer-cross-links">${link('market/orderbook','Order Book')}${link('market/trades','Trades')}
           ${link('analytics/signals','Analytics')}${meta.pp>0?link('profitability','Profitability'):''}
-          <button class="drawer-quick-link" data-show="${id}">History ↓</button>
           <button class="drawer-quick-link" data-remove="${id}">★ Remove</button></div>
-      </div></details>`;
+      </div></article>`;
   }
 }

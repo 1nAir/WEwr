@@ -9,7 +9,7 @@ import {
   escapeHtml,
   renderItemName,
 } from '../utils/format.js';
-import { observeOnce } from '../utils/dom.js';
+import { observeOnce, renderKeepingFocus } from '../utils/dom.js';
 import { renderSparklineSvg } from '../components/sparkline.js';
 import { HistoryChartWidget } from '../components/historyChart.js';
 
@@ -300,7 +300,7 @@ export class OrderBookView {
                 <span class="desktop-only text-muted mono" style="font-size:0.7rem;font-weight:normal">(${formatPrice(it.spread_btc)} ₿)</span>
               </span>
               <span class="metric-sub mono ob-bid-ask-line nowrap" title="Best Bid: ${formatPrice(it.best_bid)} ₿ / Best Ask: ${formatPrice(it.best_ask)} ₿">
-                <span class="text-buy">${formatPrice(it.best_bid)}</span><span class="text-muted">↔</span><span class="text-sell">${formatPrice(it.best_ask)}</span>
+                <span class="text-buy">${formatPrice(it.best_bid)}</span><span class="text-muted">·</span><span class="text-sell">${formatPrice(it.best_ask)}</span>
               </span>
             ` : `
               <span class="metric-primary text-muted">—</span>
@@ -428,7 +428,7 @@ export class OrderBookView {
 
             ${
               mobileMode === 'both'
-                ? `<div class="mobile-only" style="display:block">${splitBookHtml}</div>`
+                ? `<div class="mobile-only">${splitBookHtml}</div>`
                 : ''
             }
 
@@ -564,7 +564,7 @@ export class OrderBookView {
                 <div class="depth-buyout-card-header">
                   <div class="depth-buyout-card-title">
                     <span>${isBuy ? '⚡' : '🛒'}</span>
-                    <strong>${isBuy ? 'Sellout down to' : 'Buyout up to'} ${formatPrice(row.p)} ₿:</strong>
+                    <strong>${isBuy ? 'Sell to bids down to' : 'Buy from asks up to'} ${formatPrice(row.p)} ₿:</strong>
                     <span class="text-muted mono" style="font-size:0.7rem">(Avg: ${formatPrice(avgExec)} ₿ · Slip ${bestPrice ? (Math.abs(avgExec/bestPrice-1)*100).toFixed(2)+'%' : '—'})</span>
                   </div>
                   <button
@@ -720,7 +720,7 @@ export class OrderBookView {
     }
 
     return `
-      <small>Overview · cumulative pcs · choose Buy or Sell to simulate</small>
+      <small>Qty per price · bars show cumulative depth · choose Buy or Sell to simulate</small>
       <table class="split-t-book">
         <thead>
           <tr>
@@ -747,7 +747,7 @@ export class OrderBookView {
           this.sortField = field;
           this.sortDesc = true;
         }
-        this.render();
+        renderKeepingFocus(this.mountEl, th, () => this.render());
       });
     });
   }
@@ -761,7 +761,7 @@ export class OrderBookView {
         } else {
           this.expandedItems.add(code);
         }
-        this.renderTableRows();
+        renderKeepingFocus(tbody, row, () => this.renderTableRows());
       });
     });
 
@@ -771,7 +771,7 @@ export class OrderBookView {
         const code = btn.dataset.switchCode;
         const mode = btn.dataset.mode;
         this.mobileBookMode.set(code, mode);
-        this.renderTableRows();
+        renderKeepingFocus(tbody, btn, () => this.renderTableRows());
       });
     });
 
@@ -787,7 +787,7 @@ export class OrderBookView {
         } else {
           targetSet.add(code);
         }
-        this.renderTableRows();
+        renderKeepingFocus(tbody, btn, () => this.renderTableRows());
       });
     });
 
@@ -827,7 +827,7 @@ export class OrderBookView {
     const chartMount = this.mountEl.querySelector('#orderbook-history-mount');
     if (!chartMount) return;
 
-    this.cancelObserver = observeOnce(chartMount, async () => {
+    const load = async () => {
       try {
         const histData = await store.fetchSlice('orderbook_history.json');
         if (!chartMount.isConnected) return;
@@ -879,9 +879,21 @@ export class OrderBookView {
           yFormatter: (v) => formatCompact(v),
         });
         this.chartWidget.setData(histData);
-      } catch (err) {
-        chartMount.innerHTML = `<div class="skeleton-loader">Failed to load order book history: ${escapeHtml(err.message)}</div>`;
+      } catch {
+        if (!chartMount.isConnected) return;
+        this.chartWidget?.destroy();
+        this.chartWidget = null;
+        chartMount.innerHTML = '<button class="action" type="button">Retry history</button>';
+        chartMount.firstChild.onclick = ensure;
+        return false;
       }
+      return true;
+    };
+    let pending;
+    const ensure = () => pending ||= load().then(ok => {
+      if (!ok) pending=null;
+      return ok;
     });
+    this.cancelObserver = observeOnce(chartMount, ensure);
   }
 }

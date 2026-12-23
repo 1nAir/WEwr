@@ -30,7 +30,7 @@ export class AnalyticsView {
       item: null,
       period: '7d',
       horizon: '24h',
-      mode: 'price',
+
     };
   }
 
@@ -73,6 +73,7 @@ export class AnalyticsView {
   focusItem(code, params = new URLSearchParams()) {
     if (!this.data?.items?.[code]) return;
     this.chartState.item = code;
+    if (['24h','3d','7d','30d','all'].includes(params.get('period'))) this.chartState.period=params.get('period');
     this.filter = 'all';
     this.expandedItems.add(code);
     this.render();
@@ -86,10 +87,47 @@ export class AnalyticsView {
     }
   }
 
+  recentChanges(it) {
+    return ['6h', '24h'].flatMap(horizon => {
+      const f = it[`forecast_${horizon}`];
+      if (!Number.isInteger(f?.tier) || !Number.isInteger(f.prev_tier) ||
+          Math.abs(f.tier) > 2 || Math.abs(f.prev_tier) > 2 || f.prev_tier === f.tier || f.tier_age_lower_bound ||
+          !Number.isFinite(f.tier_age_sec) || f.tier_age_sec < 0 || f.tier_age_sec > 3600) return [];
+      return [{ horizon, f }];
+    }).sort((a, b) => a.f.tier_age_sec - b.f.tier_age_sec);
+  }
+
   changed(it) {
-    return [it.forecast_6h,it.forecast_24h].some(f =>
-      Boolean(f?.tier) && f.prev_tier != null && f.tier_age_sec != null &&
-      !f.tier_age_lower_bound && f.tier_age_sec <= 3600);
+    return this.recentChanges(it).length > 0;
+  }
+
+  renderChangeRow(it, meta, expanded) {
+    const badge = n => {
+      const { cls, arrows } = this.getTierMeta(n);
+      return `<span class="forecast-badge ${cls}">${arrows}</span>`;
+    };
+    const lines = this.recentChanges(it).map(({ horizon, f }) => {
+      const from = f.prev_tier, to = f.tier;
+      const label = !to ? 'Faded' : !from ? 'New' : from * to < 0 ? 'Reversed' :
+        Math.abs(to) > Math.abs(from) ? 'Stronger' : 'Weaker';
+      return `<div class="signal-transition">
+        <span>${horizon}</span>
+        <span class="signal-path">${badge(from)} → ${badge(to)}</span>
+        <span>${label}</span>
+        <b class="mono ${to > 0 ? 'text-buy' : to < 0 ? 'text-sell' : 'text-muted'}">${this.formatSigned(f.score, 2)}</b>
+        <time>${age(f)}</time>
+      </div>`;
+    }).join('');
+    return `<tr tabindex="0" aria-expanded="${expanded}" class="item-row ${expanded ? 'expanded' : ''}" data-an-row="${escapeHtml(it.code)}">
+      <td colspan="4"><div class="change-entry">
+        <div class="product-cell"><span class="expand-caret">▶</span>
+          <img src="assets/${escapeHtml(it.code)}.webp" alt="" class="item-icon" />
+          ${renderItemName(meta)}
+          <span class="change-quotes mono">Bid ${formatPrice(it.best_bid)} · Ask ${formatPrice(it.best_ask)}</span>
+        </div>
+        <div>${lines}</div>
+      </div></td>
+    </tr>`;
   }
 
   getTierMeta(tier) {
@@ -159,6 +197,11 @@ export class AnalyticsView {
       return true;
     });
 
+    if (this.filter === 'changed') {
+      const latest = it => this.recentChanges(it)[0].f.tier_age_sec;
+      return filtered.sort((a, b) => latest(a) - latest(b) || a.code.localeCompare(b.code));
+    }
+
     const value = it => this.sortField === 'vol_spike_x' ? it.vol_spike_x :
       it[this.sortField === 'score_6h' ? 'forecast_6h' : 'forecast_24h']?.score;
     return filtered.sort((a,b) => {
@@ -194,15 +237,6 @@ export class AnalyticsView {
 
     const pulse = this.data.market_pulse || {};
     const counts = this.getFilterCounts();
-
-    let totalBull24 = 0;
-    let totalBear24 = 0;
-    for (const it of this.getAllItemsList()) {
-      const t24 = Number(it.forecast_24h?.tier || 0);
-      if (t24 >= 1) totalBull24 += 1;
-      else if (t24 <= -1) totalBear24 += 1;
-    }
-
     const hotCodes = pulse.hot_anomalies || [];
     const hotChipsHtml = hotCodes.length
       ? hotCodes
@@ -225,52 +259,32 @@ export class AnalyticsView {
             `;
           })
           .join('')
-      : `<div class="text-muted" style="font-size:0.76rem">Quiet tape — no item ≥ 3.0× hourly vol</div>`;
+      : '';
 
     this.mountEl.innerHTML = `
       <div class="analytics-stack">
-      <!-- Top Signal & Anomaly Strip -->
-      <div class="analytics-pulse-grid">
-        <div class="pulse-card pulse-card-clickable" data-quick-filter="strong" title="Filter Strong Signals">
-          <div class="pulse-card-label">🎯 Forecast Signals</div>
-          <div class="pulse-card-main mono">
-            <span class="text-buy">↑↑ ${pulse.strong_bull_24h || 0}</span>
-            <span class="text-dim">/</span>
-            <span class="text-sell">↓↓ ${pulse.strong_bear_24h || 0}</span>
-            <span class="text-muted" style="font-size:0.72rem;font-weight:500">24h Strong</span>
-          </div>
-          <div class="pulse-card-sub mono">
-            6h Strong: <span class="text-buy">↑↑ ${pulse.strong_bull_6h || 0}</span> / <span class="text-sell">↓↓ ${pulse.strong_bear_6h || 0}</span>
-            <span class="text-dim"> • </span>
-            All 24h: <span class="text-buy">${totalBull24}↑</span> / <span class="text-sell">${totalBear24}↓</span>
-          </div>
-        </div>
-
-        <div class="pulse-card pulse-card-hot ${hotCodes.length?'':'is-quiet'}" title="≥ 3.0× avg &amp; ≥ 5,000 ₿">
-          <div class="pulse-card-label">🔥 Hot Vol ${hotCodes.length?'':'· None'}</div>
-          <div class="hot-anomalies-row">
-            ${hotChipsHtml}
-          </div>
-        </div>
-      </div>
-
-      <!-- Compact Filter Pills -->
-      <div class="analytics-filter-bar analytics-filter-row" role="tablist">
-        <div class="analytics-filter-left">
-          ${this.renderFilterPill('all', 'All', counts.all)}
-          ${this.renderFilterPill('strong', 'Strong', counts.strong)}
-          ${this.renderFilterPill('hot', 'Hot Vol', counts.hot)}
-          ${this.renderFilterPill('changed', 'Changed 1h', counts.changed)}
-        </div>
-        <button type="button" class="filter-pill quick-jump-pill" data-action="jump-analytics-history" title="Jump to Live Forecast History chart">
-          📈 History ↓
+      <div class="signal-summary">
+        <button type="button" data-quick-filter="strong" aria-pressed="${this.filter === 'strong'}">
+          <span class="pulse-card-label">Strong signals</span>
+          ${['6h','24h'].map(h => `<span class="mono">${h}
+            <b class="text-buy">↑↑ ${pulse['strong_bull_'+h] || 0}</b>
+            <b class="text-sell">↓↓ ${pulse['strong_bear_'+h] || 0}</b>
+          </span>`).join('')}
         </button>
+        <button type="button" class="filter-pill quick-jump-pill" data-action="jump-analytics-history">History ↓</button>
+      </div>
+      ${hotChipsHtml ? `<div class="hot-anomalies-row" aria-label="Hot volume">${hotChipsHtml}</div>` : ''}
+      <div class="analytics-filter-bar signal-filters" role="group" aria-label="Filter signals">
+        ${this.renderFilterPill('all', 'All', counts.all)}
+        ${this.renderFilterPill('strong', 'Strong', counts.strong)}
+        ${this.renderFilterPill('hot', 'Hot Vol', counts.hot)}
+        ${this.renderFilterPill('changed', 'Changes 1h', counts.changed)}
       </div>
 
       <!-- Main Analytics Screener Table (4 lock-aligned columns on all screens) -->
       <div class="table-card">
         <table class="terminal-table analytics-table">
-          <thead>
+          <thead ${this.filter === 'changed' ? 'hidden' : ''}>
             <tr>
               <th style="width:32%;text-align:left">
                 Item
@@ -320,7 +334,7 @@ export class AnalyticsView {
       initialItem: this.chartState.item || topItem,
       initialPeriod: this.chartState.period,
       initialHorizon: this.chartState.horizon,
-      initialMode: this.chartState.mode,
+      onHistory: data => { this.historyData=data; },
       onStateChange: (st) => {
         this.chartState = { ...this.chartState, ...st };
       },
@@ -331,7 +345,7 @@ export class AnalyticsView {
   renderFilterPill(id, label, count) {
     const active = this.filter === id ? 'active' : '';
     return `
-      <button type="button" class="filter-pill ${active}" data-filter="${id}" title="${id==='strong'?'Strong 6h or 24h':label}">
+      <button type="button" class="filter-pill ${active}" aria-pressed="${Boolean(active)}" data-filter="${id}" title="${id==='strong'?'Strong 6h or 24h':label}">
         <span>${label}</span>
         <span class="count-tag">${count}</span>
       </button>
@@ -376,6 +390,11 @@ export class AnalyticsView {
       const code = it.code;
       const meta = store.getItemMeta(code);
       const isExpanded = this.expandedItems.has(code);
+      if (this.filter === 'changed') {
+        rowsHtml.push(this.renderChangeRow(it, meta, isExpanded));
+        if (isExpanded) rowsHtml.push(this.renderExpandedDrawer(code, it, meta));
+        continue;
+      }
       const f6 = it.forecast_6h || {};
       const f24 = it.forecast_24h || {};
 
@@ -466,7 +485,9 @@ export class AnalyticsView {
           this.chartState.item = code;
           if (this.historyChart) this.historyChart.selectItem(code);
         }
+        const focused=document.activeElement===row;
         this.renderTableRows();
+        if (focused) tbody.querySelector(`[data-an-row="${CSS.escape(code)}"]`)?.focus({preventScroll:true});
       });
     });
 
@@ -689,11 +710,32 @@ export class AnalyticsView {
     `;
   }
 
+  refreshTable() {
+    const root = this.mountEl;
+    root.querySelector('.analytics-table thead').hidden = this.filter === 'changed';
+    root.querySelectorAll('[data-quick-filter]').forEach(btn=>{
+      btn.setAttribute('aria-pressed',String(btn.dataset.quickFilter===this.filter));
+    });
+    root.querySelectorAll('[data-filter]').forEach(btn => {
+      const on = btn.dataset.filter === this.filter;
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-pressed', String(on));
+    });
+    root.querySelectorAll('th[data-sort]').forEach(th => {
+      const on = th.dataset.sort === this.sortField;
+      th.classList.toggle('sorted', on);
+      th.setAttribute('aria-sort', on ? (this.sortDesc ? 'descending' : 'ascending') : 'none');
+      th.querySelector('.sort-arrow')?.remove();
+      if (on) th.insertAdjacentHTML('beforeend', this.renderSortArrow(this.sortField));
+    });
+    this.renderTableRows();
+  }
+
   bindToolbarEvents() {
     this.mountEl.querySelectorAll('[data-filter]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.filter = btn.dataset.filter;
-        this.render();
+        this.refreshTable();
       });
     });
 
@@ -701,7 +743,7 @@ export class AnalyticsView {
       card.addEventListener('click', () => {
         const target = card.dataset.quickFilter;
         this.filter = this.filter === target ? 'all' : target;
-        this.render();
+        this.refreshTable();
       });
     });
 
@@ -711,7 +753,8 @@ export class AnalyticsView {
         this.filter = 'all';
         this.chartState.item = code;
         this.expandedItems.add(code);
-        this.render();
+        this.refreshTable();
+        this.historyChart?.selectItem(code);
         const row = this.mountEl.querySelector(`[data-an-row="${CSS.escape(code)}"]`);
         if (row) {
           row.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -728,7 +771,7 @@ export class AnalyticsView {
           this.sortField = field;
           this.sortDesc = true;
         }
-        this.render();
+        this.refreshTable();
       });
     });
 

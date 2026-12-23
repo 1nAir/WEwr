@@ -1,5 +1,6 @@
 import { GUIDE_CONTENT, GUIDE_TITLES } from './config.js';
 import { FavoritesView } from './views/favoritesView.js';
+import { insightFiles } from './contracts.js';
 import { InsightsView } from './views/insightsView.js';
 import { store } from './store.js';
 import { timeAgo } from './utils/format.js';
@@ -118,7 +119,7 @@ class WealthrateApp {
       if (seq !== this._routeSeq) return;
       const refresh = force || !this.loadedViews.has(key) || ['favorites','results','events'].includes(key);
       if (refresh) {
-        const slice = ({signals:'analytics',results:'analytics_results',events:'analytics_results',favorites:'summary'})[key] || key;
+        const slice = ({signals:'analytics',...insightFiles,favorites:'summary'})[key] || key;
         await store.fetchSlice(slice + '.json', force);
         if (seq !== this._routeSeq) return;
       }
@@ -140,6 +141,12 @@ class WealthrateApp {
       } else if (key === 'trades' && params.size) view.focusItem(target,params.get('window'));
       else if (target && Object.hasOwn(store.meta.items,target) && subtab !== 'countries') {
         view.focusItem?.(target, params);
+      }
+      if (key === 'events' && view.returnTo) {
+        const {y, href} = view.returnTo;
+        view.returnTo = null;
+        [...root.querySelectorAll('.event-row')].find(link=>link.hash===href)?.focus({preventScroll:true});
+        window.scrollTo({top:y, behavior:'instant'});
       }
       this.updateTimestampDisplay();
     } catch (error) {
@@ -165,7 +172,7 @@ class WealthrateApp {
     document.querySelectorAll('[data-watch]').forEach(el => {
       const on = store.prefs.favorites.includes(decodeURIComponent(el.dataset.watch));
       el.setAttribute('aria-pressed', String(on));
-      el.textContent = on ? '★ Watching' : '☆ Watch';
+      el.textContent = (on ? '★ Watching ' : '☆ Watch ') + store.getItemMeta(decodeURIComponent(el.dataset.watch)).name;
     });
     if (section === 'favorites') this.views.favorites.updateFreshness();
   }

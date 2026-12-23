@@ -66,14 +66,14 @@ export const GUIDE_CONTENT = {
     </div>
   `,
   favorites: `<p>Watch items from a drawer or Edit favorites. Your choices stay on this device. Bid is the price offered to buy from you, Ask the price to buy now. Differences from VWAP compare quotes to trades.</p>`,
-  analytics: `<p>Signals sort by absolute score. Results count the first signal after Neutral or a reversal. Match follows the signal, Flat stays within ±0.001%. The first valid quote from the target through 20 minutes later determines the outcome. Events cover the latest 24 hours.</p>
+  analytics: `<p>Signals sort by absolute score. Results track which mid-price boundary was reached first. Regular and Strong have independent entry prices, clocks and outcomes. Events cover the latest 24 hours.</p>
     <div style="display:flex;flex-direction:column;gap:8px;font-size:0.83rem">
       <div><strong class="text-buy">24h Forecast (Primary Directional Signal)</strong> — Combines near-book structure (<code>72h Buy Pressure Z</code>, <code>24h OFI</code>) with production fundamentals (<code>7d Mean Reversion</code>, <code>3d ΔPP/hr</code>, <code>Relative Margin</code>).</div>
       <div><strong class="text-pp">6h Timing (Tactical Filter)</strong> — Short-term order-book pressure (<code>Buy Pressure H=1%</code>, <code>H1–H5 Slope</code>, <code>72h Z-Score</code>, <code>6h OFI</code>). Best used for limit-order placement and avoiding entries against near-term flow.</div>
       <div><strong class="text-btc">🔥 Hot Vol &amp; Taker 1h%</strong> — Flags abnormal volume surges (<code>Vol 1h ≥ 3.0×</code> normal hourly rate and <code>≥ 5,000 ₿</code>) alongside aggressive buyer share to catch news/patch moves early.</div>
       <div><strong>Wall Depth (₿) &amp; Clear Time</strong> — Distance-weighted near-book wall size (<code>H=2%</code>, in ₿) and estimated hours for normal 24h hourly volume to absorb it. Check wall depth before sizing large orders on thin markets.</div>
       <div><strong>3d Supply (ΔPP/hr)</strong> — 72-hour change in active global company production. Falling production tightens supply (bullish); rising production adds future sell pressure (bearish).</div>
-      <div><strong>Live Forecast History</strong> — Plots recorded live forecasts from the audit log (no retroactive recalculation): switch between <code>Price &amp; Signals</code> (Mid Price + shaded Strong zones + forward outcome check) and <code>Forecast vs Actual %</code> (shifted past forecast vs realized % move).</div>
+      <div><strong>Live Forecast History</strong> — Price &amp; Signals shows recorded Mid and Score. Tap a signal for its entry, active phase and first ±0.5% crossing. Directional moves exclude trading costs.</div>
       <div class="text-muted" style="font-size:0.78rem">Note: <strong>Cases &amp; Scraps</strong> have no company production, so their 24h forecast relies solely on order-book pressure and 7d price reversion — treat their 24h signals as lower-confidence than manufactured items.</div>
     </div>
   `,

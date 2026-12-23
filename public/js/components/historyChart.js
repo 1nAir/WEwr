@@ -283,7 +283,7 @@ export class HistoryChartWidget {
         title="Show Top ${this.defaultVisibleCount} items for the active metric"
       >
         <span class="chart-chip-bar" style="background:var(--color-btc)"></span>
-        <span class="chart-chip-name">★ Top ${this.defaultVisibleCount}</span>
+        <span class="chart-chip-name">Top ${this.defaultVisibleCount}</span>
       </button>
     `
         : '';

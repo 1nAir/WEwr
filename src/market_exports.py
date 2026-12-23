@@ -351,6 +351,9 @@ def overview(meta, analytics, prof, books, trades, companies):
             ask_top1_qty=qty("sell"),
             bp_h1=a.get("bp_h1"),
             wall=forecast_wall(a),
+            walls={side: [a[key], a.get("clear_"+direction+"_hrs")]
+                   if a.get(key) else None
+                   for side,direction,key in (("bid","buy","buy_w2_btc"),("ask","sell","sell_w2_btc"))},
             vwap_24h=vwap,
             bid_vs_vwap_pct=diff(bid, vwap),
             ask_vs_vwap_pct=diff(ask, vwap),
@@ -361,3 +364,25 @@ def overview(meta, analytics, prof, books, trades, companies):
             delta_pp_72h_pct=comp.get("delta_pp_72h_pct"),
         )
     return data
+
+
+def build_watchlist_history(log, signals, history):
+    from bisect import bisect_left, bisect_right
+    from src.signal_paths import header
+
+    labels = history["labels"]
+    start = bisect_left(labels, labels[-1] - 604800) if labels else 0
+    times = labels[start:]
+    src = signals.get("labels", [])
+    indices = [bisect_right(src, t) - 1 for t in times]
+    out = header(log)
+    out.update(labels=times, coverage_start_ts=times[0] if times else 0,
+               gaps=[i-start for i in history.get("gaps", []) if i > start],
+               thresholds=history["thresholds"], cal_groups=history["cal_groups"], items={})
+    for code, row in history["items"].items():
+        pressure = signals.get("items", {}).get(code, {}).get("bp_h1", [])
+        data = {k:row[k][start:] for k in ("mid","s6","s24","t6","t24")}
+        data["bp"] = [pressure[j] if 0 <= j < len(pressure) and t-src[j] <= 900 else None
+                      for j,t in zip(indices, times)]
+        out["items"][code] = data
+    return out

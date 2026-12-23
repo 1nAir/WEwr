@@ -1599,6 +1599,7 @@ class Storage:
             }
 
         return {
+            "raw_cutoff_ts": raw_cutoff,
             "timestamp": sliced_labels[-1],
             "labels": sliced_labels,
             "thresholds": thresholds,
@@ -2374,6 +2375,12 @@ class Storage:
             "production_lines": config.PRODUCTION_LINES,
         }
         results = forecast_results.build(forecast_log, analytics_history_payload, analytics_payload)
+        from src import signal_paths
+        which, performance = signal_paths.build(forecast_log, analytics_history_payload)
+        watch = views.build_watchlist_history(forecast_log, sig_hist or {}, analytics_history_payload)
+        for filename, payload in (("analytics_which_way", which), ("signal_performance", performance),
+                                  ("watchlist_history", watch)):
+            Storage._write_json(os.path.join(config.PUBLIC_DATA_DIR, filename + ".json"), payload)
         meta_payload["last_event_ts_by_item"] = results["last_event_ts_by_item"]
         Storage._write_json(os.path.join(config.PUBLIC_DATA_DIR,"analytics_results.json"),results)
         Storage._write_json(config.FE_META_FILE, meta_payload, compact=True)
@@ -2671,6 +2678,8 @@ class Storage:
             }
         summary = views.overview(meta_payload, analytics_payload, prof_snap, ob_snap,
                                  frontend_trades, comp_items_out)
+        summary.update(signal_paths.header(forecast_log, 2))
+        summary["coverage_start_ts"] = summary["snapshot_ts"]
         Storage._write_json(os.path.join(config.PUBLIC_DATA_DIR,"summary.json"),summary)
         comp_summary = dict((comp_snap or {}).get("summary") or {})
         glob_hist = comp_hist.get("global", {})

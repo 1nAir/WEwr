@@ -1,0 +1,62 @@
+export const insightFiles = {results:'analytics_which_way', events:'analytics_results'};
+const object = v => !!v && typeof v === 'object' && !Array.isArray(v);
+const items = v => object(v) && Object.keys(v).length && Object.values(v).every(object);
+const integer = v => Number.isSafeInteger(v) && v >= 0;
+const versions = {summary:2,analytics_history:2,watchlist_history:1,analytics_which_way:1,signal_performance:1};
+const fields = {
+  profitability_history:['min_pp','max_pp','bid','ask'], trades_history:['hourly_units','hourly_money','hourly_pp','hourly_vwap','hourly_tx'],
+  companies_history:['companies','pp_hr','wages_hr','traded_pct'], orderbook_history:['buy_money_btc','sell_supply','total_units','total_pp','buy_pressure_pct','spread_pct'],
+  analytics_history:['mid','s6','s24','t6','t24'],watchlist_history:['mid','s6','s24','t6','t24','bp']
+};
+function counts(cell) {
+  if (!Array.isArray(cell?.c) || cell.c.length!==3 || !cell.c.every(integer)) return false;
+  const n=cell.c[0];
+  if (!n) return cell.t==null;
+  return Array.isArray(cell.t) && cell.t.length===12 && cell.t.every(r=>
+    Array.isArray(r) && r.length===3 && r.every(integer) && r[0]+r[1]<=n && r[2]<=r[0]);
+}
+function results(d) {
+  if (!Array.isArray(d.thresholds) || String(d.thresholds)!=='1,2,3,4,5,6,7,8,10,12,15,20') return false;
+  const codes=['raw','craft','cases'].flatMap(key=>d.groups[key]);
+  return codes.length===23 && new Set(codes).size===23 && ['7d','30d','all'].every(p=>{
+    const period=d.periods[p];
+    return integer(period.coverage_start_ts) && period.coverage_end_ts===d.snapshot_ts &&
+      codes.every(c=>['6h','24h'].every(h=>['bull','bear'].every(s=>{
+        const x=period.items[c][h][s];
+        return counts(x.regular) && counts(x.strong);
+      })));
+  });
+}
+export function validSlice(filename,d) {
+  if (!object(d)) return false;
+  const key=filename.replace('.json','');
+  if (key in versions && (d.schema_version!==versions[key] || !integer(d.snapshot_ts) || !d.model_version || d.coverage_end_ts!==d.snapshot_ts || !integer(d.coverage_start_ts) || d.coverage_start_ts>d.snapshot_ts)) return false;
+  if (key==='meta') return items(d.items) && object(d.timestamps);
+  if (key==='leaderboards') return object(d.by_item) && object(d.periods_info);
+  if (key==='companies') return object(d.by_items) && object(d.by_countries) && object(d.summary);
+  if (key==='analytics_results') return Array.isArray(d.events) && d.events.every(e=>
+    typeof e.item==='string' && integer(e.ts) && Array.isArray(e.changes) &&
+    e.changes.every(c=>['6h','24h'].includes(c.horizon) && Number.isInteger(c.to_tier)));
+  if (key==='analytics_which_way') return results(d);
+  if (key in fields) {
+    const t=d.labels;
+    if (!Array.isArray(t) || !t.every((v,i)=>integer(v) && (!i || t[i-1]<v)) || !object(d.items)) return false;
+    if (key in versions && t.length && (d.snapshot_ts!==t.at(-1) || !Array.isArray(d.gaps) ||
+      !d.gaps.every(i=>integer(i) && i>0 && i<t.length))) return false;
+    return (!t.length || items(d.items)) && Object.values(d.items).every(row=>
+      fields[key].every(f=>Array.isArray(row[f]) && row[f].length===t.length && row[f].every(v=>v==null || Number.isFinite(v))) &&
+      (key!=='analytics_history' || (Array.isArray(row.mg) && row.mg.every(i=>integer(i) && i>0 && i<t.length) &&
+        ['m6','m24','z6','z24'].every(f=>Array.isArray(row[f]) && row[f].every(r=>
+          Array.isArray(r) && r.length===(f[0]==='m'?4:3) && r.every(v=>v===null || Number.isFinite(v)))))));
+  }
+  if (!items(d.items)) return false;
+  if (key==='signal_performance') return d.threshold_tenths===5 && Object.values(d.items).every(row=>
+    ['6h','24h'].every(h=>Array.isArray(row[h]) && row[h].every(r=>Array.isArray(r) && r.length===15 && integer(r[0]) && ['reg','str','chg'].includes(r[1]))));
+  if (key==='summary') return d.snapshot_ts===d.timestamps?.analytics && Object.values(d.items).every(v=>
+    object(v.walls) && ['bid','ask'].every(side=>{
+      const w=v.walls[side];
+      return w===null || (Array.isArray(w) && w.length===2 && Number.isFinite(w[0]) && (w[1]===null || Number.isFinite(w[1])));
+    }) && object(v.f6) && object(v.f24));
+  if (key==='trades') return ['24h','7d','30d','all'].every(p=>items(d.periods?.[p]?.items));
+  return integer(d.timestamp);
+}

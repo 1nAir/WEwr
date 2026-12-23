@@ -11,7 +11,7 @@ import {
   renderItemName,
   formatDateRange,
 } from '../utils/format.js';
-import { observeOnce } from '../utils/dom.js';
+import { observeOnce, renderKeepingFocus } from '../utils/dom.js';
 import { renderSparklineSvg } from '../components/sparkline.js';
 import { HistoryChartWidget } from '../components/historyChart.js';
 
@@ -66,6 +66,7 @@ export class TradesView {
       const p = periods[this.activeWindow];
       return {
         summary: {
+          archived:p.archived_items,
           comparison: p.comparison,
           total_market_money: p.total_market_money || 0,
           total_market_pp: p.total_market_pp || 0,
@@ -122,7 +123,8 @@ export class TradesView {
         <div class="kpi-card">
           <span class="kpi-label">${escapeHtml(this.activeWindow.toUpperCase())} Market Turnover</span>
           <span class="kpi-value text-btc">${formatCompact(summary.total_market_money || 0)} ₿</span>
-          <details class="kpi-sub"><summary>${this.comparison(summary) || 'Exact value'}</summary>${formatMoney(summary.total_market_money)} ₿</details>
+          <details class="kpi-sub"><summary>${this.comparison(summary) || 'Exact value'}</summary>${formatMoney(summary.total_market_money)} ₿
+            ${summary.archived ? `<div>Archived items · ${summary.archived.codes_count} · ${formatMoney(summary.archived.total_money)} ₿ · ${formatInt(summary.archived.total_units)} pcs · ${formatInt(summary.archived.tx_count)} trades · ${pct(summary.archived.market_share_pct)}</div>` : ''}</details>
         </div>
         <div class="kpi-card">
           <span class="kpi-label">${escapeHtml(this.activeWindow.toUpperCase())} Trades Executed</span>
@@ -256,8 +258,8 @@ export class TradesView {
 
       const pp = this.volumeUnit === 'PP';
       const volPrimary = !pp ? `${formatCompact(it.total_units)} pcs` :
-        meta.pp>0 ? `${formatCompact(it.total_pp)} PP` : 'N/A';
-      const volSub = pp && meta.pp !== 1 ? `${formatInt(it.total_units)} pcs` : '';
+        meta.pp>0 ? `${formatCompact(it.total_pp)} PP` : `${formatCompact(it.total_units)} pcs`;
+      const volSub = pp && meta.pp > 1 ? `${formatInt(it.total_units)} pcs` : '';
 
       rowsHtml.push(`
         <tr tabindex="0" aria-expanded="${isExpanded}" class="item-row ${isExpanded ? 'expanded' : ''}" data-trade-row="${escapeHtml(code)}">
@@ -302,7 +304,7 @@ export class TradesView {
         } else {
           this.expandedItems.add(code);
         }
-        this.renderTableRows();
+        renderKeepingFocus(tbody, row, () => this.renderTableRows());
       });
     });
 
@@ -315,7 +317,7 @@ export class TradesView {
         } else {
           this.showFullProfile.add(code);
         }
-        this.renderTableRows();
+        renderKeepingFocus(tbody, btn, () => this.renderTableRows());
       });
     });
 
@@ -484,7 +486,7 @@ export class TradesView {
     this.mountEl.querySelectorAll('[data-window]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.activeWindow = btn.dataset.window;
-        this.render();
+        renderKeepingFocus(this.mountEl, btn, () => this.render());
       });
     });
 
@@ -497,13 +499,13 @@ export class TradesView {
           this.sortField = field;
           this.sortDesc = true;
         }
-        this.render();
+        renderKeepingFocus(this.mountEl, th, () => this.render());
       });
     });
 
-    this.mountEl.querySelector('[data-volume-unit]').onclick = () => {
+    this.mountEl.querySelector('[data-volume-unit]').onclick = (event) => {
       this.volumeUnit = this.volumeUnit === 'PP' ? 'pcs' : 'PP';
-      this.render();
+      renderKeepingFocus(this.mountEl, event.currentTarget, () => this.render());
     };
     const jumpBtn = this.mountEl.querySelector('[data-action="jump-history"]');
     if (jumpBtn) {
@@ -565,11 +567,20 @@ export class TradesView {
           yFormatter: (v) => formatCompact(v),
         });
         this.chartWidget.setData(histData);
-      } catch (err) {
-        chartMount.innerHTML = `<div class="skeleton-loader">Failed to load trades history: ${escapeHtml(err.message)}</div>`;
+      } catch {
+        if (!chartMount.isConnected) return;
+        this.chartWidget?.destroy();
+        this.chartWidget = null;
+        chartMount.innerHTML = '<button class="action" type="button">Retry history</button>';
+        chartMount.firstChild.onclick = ensure;
+        return false;
       }
+      return true;
     };
-    const ensure = () => pending ||= load();
+    const ensure = () => pending ||= load().then(ok => {
+      if (!ok) pending=null;
+      return ok;
+    });
     this.cancelObserver = observeOnce(chartMount, ensure);
     this.loadChart = async () => {
       await ensure();
