@@ -164,7 +164,7 @@ class WealthrateApp {
       if (key === 'events' && view.returnTo) {
         const {y, href} = view.returnTo;
         view.returnTo = null;
-        [...root.querySelectorAll('.event-row, .event-row-sub')].find(link=>link.hash===href)?.focus({preventScroll:true});
+        [...root.querySelectorAll('.event-row')].find(link=>link.hash===href)?.focus({preventScroll:true});
         window.scrollTo({top:y, behavior:'instant'});
       }
       this.updateTimestampDisplay();
@@ -269,7 +269,7 @@ class WealthrateApp {
     const fav = document.getElementById('my-market');
     fav.classList.toggle('active', section === 'favorites');
     fav.classList.toggle('unread', store.prefs.favorites.some(code =>
-      meta?.last_event_ts_by_item?.[code] > store.prefs.last_seen_events_ts));
+      meta?.last_strong_ts_by_item?.[code] > store.prefs.last_seen_events_ts));
     document.querySelectorAll('[data-watch]').forEach(el => {
       const on = store.prefs.favorites.includes(decodeURIComponent(el.dataset.watch));
       el.setAttribute('aria-pressed', String(on));

@@ -27,6 +27,16 @@ function results(d) {
       })));
   });
 }
+/**
+ * Optional fields of analytics_which_way.json. They stay outside validSlice: when they are
+ * missing or broken only the mark or the note disappears, not the whole screen.
+ */
+export const usualCell = u => object(u) && integer(u.n) && u.n > 0 && Array.isArray(u.t) && u.t.length === 12 &&
+  u.t.every(r => Array.isArray(r) && r.length === 2 && r.every(integer) && r[0] + r[1] <= u.n);
+export const latestMid = (d, code) => {
+  const mid = object(d.latest_mid) ? d.latest_mid[code] : null;
+  return Number.isFinite(mid) && mid > 0 ? mid : null;
+};
 export function validSlice(filename,d) {
   if (!object(d)) return false;
   const key=filename.split('/').pop().replace(/_\d+\.json$/,'').replace(/\.json$/,'');

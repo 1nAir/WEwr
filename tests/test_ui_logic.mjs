@@ -162,4 +162,58 @@ try {
   assert.equal(rowsFor([row({ t: h(6), k: 'reg', end: h(6) + 60, reason: 'horizon_cap' })], marks[5], marks).length, 1, 'Window ended before the fade');
 }
 
+// Results against the usual level, important events, the dot on the star
+{
+  const { importantEvents, singleStep, usually } = await import('../public/js/utils/insights.js');
+  const { latestMid } = await import('../public/js/contracts.js');
+  const pairs = (up, down) => Array.from({ length: 12 }, () => [up, down]);
+  const cell = n => n ? { c: [n, 0, 0], t: Array.from({ length: 12 }, () => [1, 0, 0]) } : { c: [0, 0, 0] };
+  const item = (bull, bear, usual) => ({ '6h': { bull: { regular: cell(bull) }, bear: { regular: cell(bear) }, usual } });
+  const data = items => ({ groups: { raw: ['a'] }, periods: { all: { items } } });
+  const state = { item: 'all_items', period: 'all', horizon: '6h', side: 'both', threshold: 4 };
+  const a = item(3, 0, { n: 50, t: pairs(25, 5) }), b = item(0, 1, { n: 100, t: pairs(10, 40) });
+  // Bull 3 × (50, 10), bear 1 × (40, 10): shares of the bounds swap for bearish signals
+  const all = usually(data({ a, b }), state, 'regular');
+  assert.deepEqual([all.w, all.a, Math.round(all.rest * 1e6) / 1e6], [47.5, 10, 42.5]);
+  assert.deepEqual(usually(data({ a, b }), { ...state, side: 'bear' }, 'regular'), { w: 40, a: 10, rest: 50 });
+  assert.equal(usually(data({ a, b: item(0, 1, { n: 19, t: pairs(1, 1) }) }), state, 'regular'), null, 'Every item needs 20 hours');
+  assert.equal(usually(data({ a: item(3, 0, { n: 49, t: pairs(1, 1) }) }), state, 'regular'), null, '50 hours together');
+  assert.ok(usually(data({ a, b: item(0, 0, undefined) }), state, 'regular'), 'Items without signals do not matter');
+  for (const bad of [undefined, null, 5, { n: 60 }, { n: 60, t: pairs(1, 1).slice(1) }, { n: 60, t: pairs(50, 40) }, { n: 60, t: pairs(-1, 1) }]) {
+    assert.equal(usually(data({ a: item(3, 0, bad) }), state, 'regular'), null);
+  }
+  assert.equal(singleStep(0.1, 0.005), true);
+  assert.equal(singleStep(0.1045, 0.005), false);
+  assert.equal(singleStep(0.104, 0.005), true);
+  assert.equal(singleStep(null, 0.005), false);
+  assert.equal(latestMid({ latest_mid: { a: 1.5, b: '2', c: -1 } }, 'a'), 1.5);
+  for (const [d, code] of [[{}, 'a'], [{ latest_mid: [] }, 'a'], [{ latest_mid: { b: '2' } }, 'b'], [{ latest_mid: { c: -1 } }, 'c']]) assert.equal(latestMid(d, code), null);
+
+  const ev = (ts, from_tier, to_tier, horizon = '6h', code = 'x') => ({ item: code, ts, changes: [{ horizon, from_tier, to_tier }] });
+  const kept = events => importantEvents(events).map(e => e.ts);
+  assert.deepEqual(kept([ev(9000, 1, 2), ev(8000, 2, 1)]), [9000], 'A weaker signal is not news');
+  assert.deepEqual(kept([ev(9000, 1, -1)]), [9000]);
+  assert.deepEqual(kept([ev(9000, 2, 0), ev(8000, 1, 0)]), [9000]);
+  assert.deepEqual(kept([ev(9000, 0, 1)]), [9000], 'The latest change stays');
+  assert.deepEqual(kept([ev(9000, 1, 0), ev(5401, 0, 1)]), []);
+  assert.deepEqual(kept([ev(9000, 1, 0), ev(5400, 0, 1)]), [5400], 'Held exactly an hour');
+  assert.deepEqual(kept([ev(9000, 1, 0, '24h'), ev(8900, 0, 1, '6h'), ev(8800, 1, 0, '6h', 'y')]), [8900], 'Models and items are separate');
+  assert.deepEqual(importantEvents([{ ...ev(9000, 1, 0), hot_vol: { vol_spike_x: 3 } }]), [{ item: 'x', ts: 9000, changes: [], hot_vol: { vol_spike_x: 3 } }]);
+  assert.deepEqual(importantEvents([{ item: 'x', ts: 1, changes: [], hot_vol: {} }]).length, 1);
+
+  const { store } = await import('../public/js/store.js');
+  let saves = 0;
+  const save = store.save;
+  store.save = patch => { saves++; Object.assign(store.prefs, patch); };
+  store.prefs.last_seen_events_ts = null;
+  store.markRead({});
+  assert.deepEqual([saves, store.prefs.last_seen_events_ts], [1, 0], 'A first visit without events is remembered');
+  store.markRead({ last_event_ts_by_item: { a: 50 }, last_strong_ts_by_item: { a: 40, b: 60 } });
+  assert.deepEqual([saves, store.prefs.last_seen_events_ts], [2, 60]);
+  store.markRead({ last_event_ts_by_item: { a: 60 } });
+  store.markRead(null);
+  assert.equal(saves, 2, 'Nothing newer, nothing saved');
+  store.save = save;
+}
+
 console.log('Series, freshness and slice replacement passed');

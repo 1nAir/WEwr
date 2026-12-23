@@ -164,8 +164,10 @@ class DataStore {
   }
 
   markRead(source) {
-    this.save({last_seen_events_ts: Math.max(this.prefs.last_seen_events_ts || 0,
-      ...Object.values(source.last_event_ts_by_item || {}))});
+    const newest = Math.max(0, ...['last_event_ts_by_item', 'last_strong_ts_by_item'].flatMap(key => Object.values(source?.[key] || {})));
+    const seen = this.prefs.last_seen_events_ts;
+    // A first visit without any events must be remembered too.
+    if (seen == null || newest > seen) this.save({last_seen_events_ts: newest});
   }
 
   watchButton(code) {

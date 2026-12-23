@@ -2381,7 +2381,8 @@ class Storage:
         for filename, payload in (("analytics_which_way", which), ("signal_performance", performance),
                                   ("watchlist_history", watch)):
             Storage._write_json(os.path.join(config.PUBLIC_DATA_DIR, filename + ".json"), payload)
-        meta_payload["last_event_ts_by_item"] = results["last_event_ts_by_item"]
+        for key in ("last_event_ts_by_item", "last_strong_ts_by_item"):
+            meta_payload[key] = results[key]
         Storage._write_json(os.path.join(config.PUBLIC_DATA_DIR,"analytics_results.json"),results)
         Storage._write_json(config.FE_META_FILE, meta_payload, compact=True)
         Storage._write_json(config.FE_ANALYTICS_FILE, analytics_payload, compact=True)
