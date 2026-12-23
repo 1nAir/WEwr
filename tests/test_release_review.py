@@ -8,7 +8,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from scripts.data_pipeline import restore, rotate, sync_revisions, validate
+from src.data_pipeline import restore, rotate, sync_revisions, validate
 from src.market_exports import forecast_wall, overview, split_scan
 from src.research_archive import append_day
 
@@ -59,7 +59,7 @@ class PublicationTests(unittest.TestCase):
             for days in (2, 1, 0):
                 ts = int((now - timedelta(days=days)).timestamp())
                 append_day(source / "research_daily", {"l2": {"ts": ts}}, "v", {})
-            with patch("scripts.data_pipeline.datetime") as clock:
+            with patch("src.data_pipeline.datetime") as clock:
                 clock.now.return_value = now
                 restore(source, target, "market")
                 clock.now.assert_called_once_with(timezone.utc)

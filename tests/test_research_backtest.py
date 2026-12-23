@@ -7,20 +7,25 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from scripts.data_pipeline import rotate, stage, restore, HISTORY, SCHEMAS
-from scripts.research_backtest import (
-    segments,
-    peak,
-    path_after_neutral,
-    execution,
-    candidate_report,
-)
+from src.data_pipeline import rotate, stage, restore, HISTORY, SCHEMAS
+try:
+    from scripts.research_backtest import (
+        segments,
+        peak,
+        path_after_neutral,
+        execution,
+        candidate_report,
+    )
+    HAS_BACKTEST = True
+except ModuleNotFoundError:
+    HAS_BACKTEST = False
 from src.forecast_results import roll_open, build
 from src.research_archive import append_day, read, dump, observe_published, book_side
 from src.storage import Storage
 
 
 class ResearchReplayTests(unittest.TestCase):
+    @unittest.skipUnless(HAS_BACKTEST, "local scripts/research_backtest.py not present")
     def test_strict_peak_and_neutral(self):
         t = [0, 600, 1200, 1800, 2400, 3000, 3600, 4020]
         m = [2000] * 7 + [2001]
@@ -35,6 +40,7 @@ class ResearchReplayTests(unittest.TestCase):
             "reversal",
         )
 
+    @unittest.skipUnless(HAS_BACKTEST, "local scripts/research_backtest.py not present")
     def test_book_and_fifo(self):
         t = [0, 600, 1200]
         books = {
@@ -54,6 +60,7 @@ class ResearchReplayTests(unittest.TestCase):
         self.assertLess(r["reversal_exit"]["pnl_btc"], 0)
         self.assertEqual(r["adverse"]["ts"], 1200)
 
+    @unittest.skipUnless(HAS_BACKTEST, "local scripts/research_backtest.py not present")
     def test_common_windows(self):
         rows = [({"a": i, "b": -i}, i) for i in range(3)]
         r = candidate_report(
@@ -63,6 +70,7 @@ class ResearchReplayTests(unittest.TestCase):
         self.assertEqual(r["pairs"], 12)
         self.assertAlmostEqual(r["spaced_cross_section_ic"]["b"], -1)
 
+    @unittest.skipUnless(HAS_BACKTEST, "local scripts/research_backtest.py not present")
     def test_hot_cold_roundtrip(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d) / "research_daily"

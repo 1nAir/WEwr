@@ -43,7 +43,7 @@ jobs:
       run: pip install -r requirements.txt
 
     - name: Restore and validate data
-      run: python scripts/data_pipeline.py restore companies
+      run: python src/data_pipeline.py restore companies
 
     - name: Execute companies analyzer & build static JSON slices
       env:
@@ -56,4 +56,4 @@ jobs:
       run: |
         git -C data_branch config user.name 'github-actions[bot]'
         git -C data_branch config user.email 'github-actions[bot]@users.noreply.github.com'
-        python scripts/data_pipeline.py publish companies
+        python src/data_pipeline.py publish companies

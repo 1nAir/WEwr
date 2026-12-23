@@ -33,7 +33,7 @@ jobs:
         ENABLE_RESEARCH_RELEASES: ${{ vars.ENABLE_RESEARCH_RELEASES }}
         HOT_DAYS: ${{ vars.RESEARCH_HOT_DAYS }}
         TRACES_HOT_DAYS: ${{ vars.RESEARCH_TRACES_HOT_DAYS }}
-      run: python scripts/data_pipeline.py rotate
+      run: python src/data_pipeline.py rotate
     - name: Compact only the checked out data revision
       working-directory: data_branch
       run: |

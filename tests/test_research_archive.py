@@ -6,7 +6,7 @@ from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
-from scripts.data_pipeline import rotate, validate
+from src.data_pipeline import rotate, validate
 from src.research_archive import (
     aggregate,
     append_day,
