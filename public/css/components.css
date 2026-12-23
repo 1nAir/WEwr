@@ -935,8 +935,6 @@
 .entity-type-tag.type-party { color: #a78bfa; background: rgba(167, 139, 250, 0.12); }
 .entity-type-tag.type-user { color: #34d399; background: rgba(52, 211, 153, 0.12); }
 
-
-
 .order-lot-pill {
   font-family: var(--font-mono);
   font-size: 0.68rem;
@@ -2227,17 +2225,6 @@
   color: var(--text-primary);
 }
 
-.drawer-analytics-link {
-  font-size: 0.74rem;
-  font-weight: 600;
-  color: var(--accent-primary-hover);
-  transition: color var(--transition-fast);
-}
-
-.drawer-analytics-link:hover {
-  color: var(--text-primary);
-}
-
 .factor-bars-list {
   display: flex;
   flex-direction: column;
@@ -2362,11 +2349,6 @@
 }
 
 /* Top Signal & Anomaly Grid (Market -> Analytics) */
-.analytics-pulse-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
 
 .analytics-filter-bar {
   display: inline-flex;
@@ -2380,152 +2362,7 @@
   border: 1px solid var(--border-subtle);
 }
 
-.pulse-card {
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  padding: 11px 13px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-
-.pulse-card-clickable {
-  cursor: pointer;
-  transition: border-color var(--transition-fast), background var(--transition-fast);
-}
-
-.pulse-card-clickable:hover {
-  border-color: var(--border-focus);
-  background: var(--bg-elevated);
-}
-
-.pulse-card-label {
-  font-size: 0.7rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--text-muted);
-}
-
-.pulse-card-main {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 1.02rem;
-  font-weight: 700;
-  color: var(--text-primary);
-}
-
-.pulse-card-sub {
-  font-size: 0.71rem;
-  color: var(--text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.pulse-ratio-badge {
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
-  font-weight: 700;
-  padding: 1px 6px;
-  border-radius: var(--radius-xs);
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--text-secondary);
-}
-
-.pulse-ratio-badge.hot {
-  background: var(--color-btc-bg);
-  border: 1px solid var(--color-btc-border);
-  color: var(--color-btc-bright);
-}
-
-.hot-anomalies-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  margin-top: 2px;
-}
-
-.hot-anomaly-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 8px;
-  border-radius: var(--radius-sm);
-  background: var(--bg-canvas);
-  border: 1px solid var(--color-btc-border);
-  font-size: 0.74rem;
-  font-weight: 600;
-  color: var(--text-primary);
-  transition: background var(--transition-fast), transform var(--transition-fast);
-}
-
-.hot-anomaly-chip:hover {
-  background: var(--color-btc-bg);
-  transform: translateY(-1px);
-}
-
-.hot-chip-icon {
-  width: 15px;
-  height: 15px;
-  object-fit: contain;
-}
-
 /* Analytics Table & Expanded Drawer */
-.analytics-signal-cell {
-  display: inline-flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-}
-
-.analytics-score-sub {
-  font-size: 0.67rem;
-  color: var(--text-muted);
-}
-
-.analytics-diag-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.analytics-diag-box {
-  background: var(--bg-canvas);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  padding: 8px 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.analytics-diag-label {
-  font-size: 0.68rem;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-}
-
-.analytics-diag-val {
-  font-size: 0.86rem;
-  font-weight: 700;
-}
-
-.analytics-diag-sub {
-  font-size: 0.69rem;
-  color: var(--text-secondary);
-}
-
-.analytics-factors-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
 
 /* ============================================================================
    8. MOBILE RESPONSIVE OVERRIDES (<= 768px)
@@ -2870,34 +2707,6 @@
 
   .desktop-only-col {
     display: none;
-  }
-
-  .analytics-pulse-grid {
-    grid-template-columns: 1fr;
-    gap: 6px;
-  }
-
-  .pulse-card {
-    padding: 8px 10px;
-  }
-
-  .pulse-card-main {
-    font-size: 0.92rem;
-  }
-
-  .analytics-table thead th:nth-child(1) { width: 31% !important; }
-  .analytics-table thead th:nth-child(2) { width: 15% !important; }
-  .analytics-table thead th:nth-child(3) { width: 15% !important; }
-  .analytics-table thead th:nth-child(4) { width: 39% !important; }
-
-  .analytics-diag-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px;
-  }
-
-  .analytics-factors-grid {
-    grid-template-columns: 1fr;
-    gap: 8px;
   }
 
   .factor-bar-row {

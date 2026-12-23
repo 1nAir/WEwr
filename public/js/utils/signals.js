@@ -2,7 +2,7 @@
  * Signal history without the DOM: phases, navigation, chart range and the text of a result.
  * A mark is [ts, kind, tier, mid]. Kinds: 0 Regular, 1 Strong, 2 level change, 3 faded.
  */
-import { tierWord } from './series.js';
+import { shortAge, tierWord } from './series.js';
 
 const dt = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 export const stamp = t => t ? dt.format(t * 1000) : '—';
@@ -95,6 +95,17 @@ export function periodFor(ts, end, current) {
   const fits = p => !p.hours || ts >= end - p.hours * 3600 + 3600;
   const now = PERIODS.find(p => p.key === current);
   return now && fits(now) ? now.key : PERIODS.find(fits).key;
+}
+
+/** How long the current direction and level have held. */
+export function levelText(f) {
+  if (!Number.isInteger(f?.tier)) return 'No data';
+  const held = shortAge(f.tier_age_sec, f.tier_age_lower_bound);
+  if (!f.tier) return `Neutral for ${held}` + (f.prev_tier ? `, was ${tierWord(f.prev_tier).toLowerCase()}` : '');
+  const known = Number.isFinite(f.dir_age_sec) && f.dir_age_sec > f.tier_age_sec;
+  if (!known) return `${tierWord(f.tier)} for ${held}`;
+  return `${f.tier > 0 ? 'Bullish' : 'Bearish'} for ${shortAge(f.dir_age_sec, f.dir_age_lower_bound)}, ` +
+    (Math.abs(f.tier) === 2 ? `strong for ${held}` : 'no longer strong');
 }
 
 /** Saved choices survive only when every field is still valid. */

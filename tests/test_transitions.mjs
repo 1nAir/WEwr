@@ -27,3 +27,12 @@ assert.deepEqual(view.recentChanges(fixture.concrete).map(x=>x.f.tier),[0,0]);
 view.filter='all';
 view.data={items:[2.13,2.38,-2.15,-2.5].map(score=>({forecast_24h:{score}}))};
 assert.deepEqual(view.getFilteredSortedItems().map(x=>x.forecast_24h.score),[-2.5,2.38,-2.15,2.13]);
+// Level first, then score, then name. Missing scores stay last in both directions.
+const row=(code,tier,score,vol)=>({code,forecast_24h:{tier,score},vol_spike_x:vol});
+view.data={items:[row('e',0,null,1),row('d',1,1.1,2),row('c',-2,-.9,3),row('b',1,.6,0),row('a',-1,-.6,4)]};
+const order=()=>view.getFilteredSortedItems().map(x=>x.code).join('');
+assert.equal(order(),'cdabe');
+view.sortDesc=false;
+assert.equal(order(),'abdce');
+view.sortField='vol_spike_x';view.sortDesc=true;
+assert.equal(order(),'acdeb');

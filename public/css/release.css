@@ -16,7 +16,7 @@
 }
 .review-panel h2 { font-size: 1.14rem; }
 .review-panel p, .coverage, .signal-times, .review-panel time { color: var(--text-secondary); margin: 8px 0; font-size: .82rem; }
-.review-panel small,.analytics-signal-cell small { display: block; color: var(--text-secondary); font-weight: 400; font-size: .73rem; }
+.review-panel small { display: block; color: var(--text-secondary); font-weight: 400; font-size: .73rem; }
 .review-panel summary { cursor: pointer; padding: 6px 0; }
 .review-panel > summary { font-weight: 600; }
 .coverage summary { font-size: .79rem; }
@@ -45,9 +45,7 @@ summary::-webkit-details-marker { display:none; }
 .ratio i:first-child { background:var(--color-buy); }
 .ratio i:last-child { background:var(--color-sell); }
 .event-row:hover, .results-grid:hover { background:var(--bg-hover); }
-.pulse-card-hot.is-quiet .hot-anomalies-row { display:none; }
-.pulse-card-hot.is-quiet { min-height:auto; padding: 8px 12px; justify-content: center; }
-.analytics-factors-grid > *, .signal-times { min-width:0; overflow-wrap:anywhere; }
+.signal-times { min-width:0; overflow-wrap:anywhere; }
 .signal-times { width:100%; }
 .chart-panel,.signal-history,[id$="-history-mount"],#analytics-history-chart-mount { scroll-margin-top: calc(var(--header-height) + 14px); }
 .chart-actions { justify-content:flex-end; margin-bottom:8px; font-size:.8rem; }
@@ -56,7 +54,6 @@ summary::-webkit-details-marker { display:none; }
   padding: max(10px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left)); }
 .chart-expanded .chart-canvas-container { height: 55dvh; }
 @media (max-width:768px) {
-  .analytics-factors-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .signal-times { font-size:.72rem; }
   .primary-nav .nav-tab { padding: 6px 3px; min-height:40px; font-size: .76rem; }
   .primary-nav .nav-icon { display:none; }
@@ -70,7 +67,6 @@ summary::-webkit-details-marker { display:none; }
   .review-panel { font-size: .81rem; padding:11px; }
   .review-panel .sources { font-size: .72rem; }
   .results-grid { font-size: .77rem; }
-  .analytics-factors-grid { grid-template-columns: minmax(0,1fr); }
   .drawer-forecast-card { min-width:0; }
   .modal-dialog { max-height: 88dvh; }
   .modal-body { padding: 14px 14px 24px; gap: 10px; font-size: 0.8rem; line-height: 1.45; }
@@ -94,19 +90,6 @@ summary::-webkit-details-marker { display:none; }
 }
 
 /* Signals summary and latest tier changes */
-.signal-summary, .signal-filters {
-  display:flex; align-items:center; width:100%; justify-content:space-between;
-  background:var(--bg-surface); border:1px solid var(--border-subtle); border-radius:var(--radius-md);
-}
-.signal-summary { padding:6px 9px; }
-.signal-summary [data-quick-filter] {
-  display:flex; flex-wrap:wrap; align-items:center; gap:4px 14px;
-  color:var(--text-secondary); font-size:.8rem; padding:2px; text-align:left;
-}
-.signal-summary .filter-pill, .signal-filters .filter-pill { min-height:36px; justify-content:center; }
-.signal-filters { flex-wrap:nowrap; gap:4px; }
-.signal-filters .filter-pill { flex:1 0 auto; padding-inline:4px; }
-.analytics-table thead[hidden] { display:none; }
 .change-entry { display:grid; grid-template-columns:1fr 1.2fr; gap:8px 24px; align-items:center; }
 .change-entry .product-cell { width:100%; }
 .change-quotes { margin-left:auto; color:var(--text-secondary); font-size:.75rem; }
@@ -120,10 +103,6 @@ summary::-webkit-details-marker { display:none; }
 .signal-path { display:flex; align-items:center; justify-content:space-between; max-width:90px; }
 .signal-path .forecast-badge { width:27px; min-width:0; justify-content:center; padding:3px 1px; }
 @media(max-width:760px) {
-  .signal-summary .pulse-card-label { width:100%; font-size:.66rem; }
-  .signal-summary [data-quick-filter] { gap:4px 10px; font-size:clamp(10px,3.1vw,12px); }
-  .signal-filters .filter-pill { gap:4px; font-size:clamp(10px,3.1vw,13px); padding-inline:2px; }
-  .signal-filters .count-tag { font-size:.65rem; }
   .change-entry { grid-template-columns:100%; }
   .change-quotes { font-size:.69rem; }
   .signal-transition { grid-template-columns: .58fr 1.65fr 1.3fr 1fr .78fr; font-size:.74rem; }
@@ -208,7 +187,6 @@ summary::-webkit-details-marker { display:none; }
   gap: 8px; width: 100%; flex-wrap: wrap;
 }
 .chart-top-row .chart-actions { margin-bottom: 0; margin-left: auto; flex-shrink: 0; }
-.analytics-signal-cell small { white-space: nowrap; }
 .factor-bar-label .mono, .factor-bar-contrib { white-space: nowrap; }
 @media (max-width: 480px) {
   .factor-bar-row { grid-template-columns: minmax(132px, 1.5fr) minmax(44px, 1fr) 44px; }
@@ -346,3 +324,47 @@ summary::-webkit-details-marker { display:none; }
 .market-links a { padding:9px 0; font-size:13px; color:var(--accent-primary-hover); text-decoration:none; }
 .market-links a:hover { text-decoration:underline; }
 @media (max-width:350px) { .market-card { padding-inline:9px; } .market-foot { font-size:11px; gap:4px; } .market-card.expanded .sig-readout { font-size:11.5px; } }
+
+/* Signals */
+.signals { display:grid; gap:14px; }
+.signals > * { min-width:0; }
+.signal-filters { display:flex; gap:6px; padding-bottom:8px; overflow-x:auto; scrollbar-width:none; }
+.signal-filters::-webkit-scrollbar { display:none; }
+.signal-filters .filter-pill { flex:none; min-height:36px; padding:6px 11px; border-radius:99px; border:1px solid var(--border-default); font-size:12.5px; }
+.signals-table { table-layout:fixed; font-variant-numeric:tabular-nums; }
+.signals-table thead[hidden] { display:none; }
+.terminal-table.signals-table th { padding:9px 6px; font-size:12px; text-transform:none; letter-spacing:0; text-align:left; white-space:nowrap; }
+.signals-table th:nth-child(1) { width:37%; }
+.signals-table th:nth-child(2), .signals-table th:nth-child(3) { width:21%; }
+.terminal-table.signals-table th:nth-child(4), .signals-table .item-row td:nth-child(4) { text-align:right; }
+.terminal-table.signals-table .item-row > td { height:46px; padding:3px 6px; font-size:13px; }
+.terminal-table.signals-table tr > :first-child:not([colspan]) { padding-left:12px; }
+.terminal-table.signals-table tr > :nth-child(4) { padding-right:12px; }
+.signal-item { display:flex; align-items:center; gap:9px; font-weight:600; font-size:13.5px; line-height:1.25; }
+.signal-item img { flex:none; object-fit:contain; }
+.signal-cell { white-space:nowrap; color:var(--text-secondary); }
+.signal-cell b { display:inline-block; min-width:18px; }
+.signals-empty { padding:28px; text-align:center; }
+.signals-table .change-entry { padding:6px; }
+.signal-details { display:grid; gap:12px; padding:12px; font-size:13px; }
+.signals-table .drawer-row > td { padding:0; }
+.signal-levels { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; }
+.signal-levels > div { flex:1 1 250px; }
+.signal-levels p { color:var(--text-primary); line-height:1.5; }
+.signal-levels p b { display:inline-block; min-width:30px; font-weight:500; color:var(--text-muted); }
+.signal-levels .action { flex:none; }
+.signal-facts { display:grid; gap:7px 28px; }
+.signal-facts .perf-row { font-size:13px; }
+.signal-facts b { font-weight:600; }
+.signal-why summary { padding:8px 0; cursor:pointer; color:var(--accent-primary-hover); }
+.signal-why > small { color:var(--text-muted); font-size:12px; }
+.signal-reasons { display:grid; gap:14px 28px; padding-top:4px; }
+.signal-reasons h4 { margin-bottom:6px; font-size:13px; }
+.signal-reasons h4 small { margin-left:8px; font-weight:400; font-size:12px; color:var(--text-secondary); }
+.signal-details .drawer-cross-links { margin:0; }
+@media (min-width:700px) { .signal-facts, .signal-reasons { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media (max-width:600px) { #view-analytics .market-subnav-pills .subnav-pill { min-height:36px; padding-block:5px; } #view-analytics { gap:8px; } }
+.signal-details .factor-bar-row { font-size:12px; }
+.signal-details .factor-bar-label, .signal-details .factor-bar-contrib { font-size:12px; }
+.signal-details .drawer-quick-link { min-height:36px; font-size:12.5px; }
+@media (max-width:350px) { .signal-item { gap:6px; font-size:12px; } .terminal-table.signals-table tr > :first-child:not([colspan]) { padding-left:8px; } }

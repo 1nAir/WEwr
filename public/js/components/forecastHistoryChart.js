@@ -94,6 +94,11 @@ export class ForecastHistoryChart {
     this.updateChart();
   }
 
+  setPeriod(period) {
+    this.period = period;
+    this.updateChart();
+  }
+
   /** Opens a link: an item is already chosen, `ts` is optional. */
   jump(horizon, ts) {
     this.forget();
@@ -157,9 +162,8 @@ export class ForecastHistoryChart {
       this.updateChart();
     });
     this.mountEl.querySelectorAll('[data-period]').forEach(el => el.onclick = () => {
-      this.period = el.dataset.period;
+      this.setPeriod(el.dataset.period);
       this.remember();
-      this.updateChart();
     });
     find('[data-fhc=prev]').onclick = () => this.step(-1);
     find('[data-fhc=next]').onclick = () => this.step(1);

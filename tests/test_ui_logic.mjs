@@ -107,7 +107,7 @@ try {
 }
 // Signal phases, navigation and result texts
 {
-  const { describeSignal, findMark, periodFor, phaseOf, phasesOf, readPref, rowsFor, signalCounter, signalList, startAt, stepSignal, zonesOf } =
+  const { levelText, describeSignal, findMark, periodFor, phaseOf, phasesOf, readPref, rowsFor, signalCounter, signalList, startAt, stepSignal, zonesOf } =
     await import('../public/js/utils/signals.js');
   const T = 1_790_000_000, h = n => T + n * 3600;
   const zones = [[h(1), h(2), 1], [h(2) + 600, h(4), 2], [h(6), h(7), -1]];
@@ -139,6 +139,12 @@ try {
   assert.deepEqual(readPref({ signals: { period: '24h', horizon: 'x' } }, 'signals', rules), { period: '24h', horizon: '24h' });
   assert.deepEqual(readPref({ signals: 5 }, 'signals', rules), { period: '7d', horizon: '24h' });
   assert.deepEqual(readPref(undefined, 'signals', rules), { period: '7d', horizon: '24h' });
+
+  assert.equal(levelText({ tier: -2, tier_age_sec: 25235, dir_age_sec: 32413, prev_tier: -1 }), 'Bearish for 9h, strong for 7h');
+  assert.equal(levelText({ tier: 2, tier_age_sec: 600, dir_age_sec: 600, prev_tier: 0 }), 'Strong bullish for 10m');
+  assert.equal(levelText({ tier: 1, tier_age_sec: 600, dir_age_sec: 7200, prev_tier: 2 }), 'Bullish for 2h, no longer strong');
+  assert.equal(levelText({ tier: 0, tier_age_sec: 3700, dir_age_sec: null, prev_tier: -1, tier_age_lower_bound: true }), 'Neutral for ≥1h, was bearish');
+  assert.equal(levelText(null), 'No data');
 
   const row = (patch = {}) => Object.values({ t: h(1), k: 'str', v: -2, mid: 10, end: h(24), reason: 'neutral', close: 10, move: -1.9, hi: 0.3, ht: h(2), lo: -2.8, lt: h(9), result: 'against_first', cross: h(3), parent: null, ...patch });
   let d = describeSignal(row(), '24h');
