@@ -293,7 +293,15 @@ export class ForecastHistoryChart {
     const h=this.activeHorizon;
     this.mountEl.querySelector('.performance').replaceChildren();
     const event=this.mountEl.querySelector('.event-pin');
-    event.textContent=this.eventTs?`Selected event · ${stamp(this.eventTs)} · ${h}`:'';
+    if(this.eventTs) {
+      event.innerHTML=`<span>Selected event · ${stamp(this.eventTs)} · ${h}</span><button type="button" class="action pin-close" aria-label="Clear selected event">×</button>`;
+      event.querySelector('button').onclick=()=>{
+        this.eventTs=null;
+        this.updateChart();
+      };
+    } else {
+      event.replaceChildren();
+    }
     this.highlight=signalPlot(plot,this.historyData,this.selectedItem,h,
       this.periods.find(p=>p.key===this.activePeriod)?.hours,
       {eventTs:this.eventTs,onMarker:marker=>this.inspect(marker)});
@@ -328,16 +336,22 @@ export class ForecastHistoryChart {
     const ends={active:'Still active',horizon_cap:'Horizon reached',gap:'Incomplete phase',neutral:'Faded',reversal:'Reversed'};
     const body=rows.map(r=>{
       const [t,k,v,mid,end,reason,close,move,hi,ht,lo,lt,result,cross,parent]=r;
-      return `<article><strong>${['↓↓','↓','•','↑','↑↑'][v+2]} ${k==='reg'?'Regular':k==='str'?'Strong':'Level change only'}</strong>
-        <div>Issued ${stamp(t)} · Mid ${midText(mid)} ₿</div>
-        ${parent != null ? `<div>Run started ${stamp(parent)}</div>` : ''}
-        <div>${ends[reason]} · ${stamp(end)} · ${duration(end - t)}</div>
-        <div>Mid ${midText(close)} ₿ · Directional move <b>${pct(move)}</b></div>
-        <div>Best ${pct(hi)} · ${stamp(ht)}</div><div>Worst ${pct(lo)} · ${stamp(lt)}</div>
-        ${result?`<b>±0.5% · ${status[result]} ${cross?'· '+stamp(cross):''}</b>`:''}</article>`;
+      const moveCls=Number.isFinite(move)?(move>0?'text-buy':move<0?'text-sell':''):'';
+      const outcomeCls=result==='with_only'?'text-buy':result==='against_first'?'text-sell':result==='with_then_against'?'text-btc':'text-secondary';
+      return `<article><strong class="perf-entry-title">${['↓↓','↓','•','↑','↑↑'][v+2]} ${k==='reg'?'Regular':k==='str'?'Strong':'Level change only'}</strong>
+        <div class="perf-rows">
+          <div class="perf-row"><span>Issued</span><span class="mono">${stamp(t)} · Mid ${midText(mid)} ₿</span></div>
+          ${parent != null ? `<div class="perf-row"><span>Run started</span><span class="mono">${stamp(parent)}</span></div>` : ''}
+          <div class="perf-row"><span>${ends[reason]}</span><span class="mono">${stamp(end)} · ${duration(end - t)}</span></div>
+          <div class="perf-row"><span>Directional move</span><b class="mono ${moveCls}">Mid ${midText(close)} ₿ · ${pct(move)}</b></div>
+          <div class="perf-row"><span>Best</span><span class="mono text-buy">${pct(hi)} · ${stamp(ht)}</span></div>
+          <div class="perf-row"><span>Worst</span><span class="mono text-sell">${pct(lo)} · ${stamp(lt)}</span></div>
+        </div>
+        ${result?`<div class="perf-outcome ${outcomeCls}">±0.5% · ${status[result]} ${cross?'· '+stamp(cross):''}</div>`:''}</article>`;
     }).join('');
-    panel.innerHTML=`<button class="action" aria-label="Close signal details">×</button><b>Signal Performance</b>
-      <div>${escapeHtml(store.getItemMeta(code).name)} · ${h} ${kind===3?'· Faded '+stamp(time):''}</div>
+    panel.innerHTML=`<div class="perf-head"><div><strong>Signal Performance</strong>
+      <div class="perf-sub">${escapeHtml(store.getItemMeta(code).name)} · ${h} ${kind===3?'· Faded '+stamp(time):''}</div></div>
+      <button type="button" class="action perf-close" aria-label="Close signal details">×</button></div>
       ${body||'No recorded entry ended here within the horizon.'}
       <small>Signed mid-price moves include the last phase observation. Spread and execution excluded.</small>`;
     if(rows.length)this.highlight(rows[0][0],rows[0][4]);

@@ -132,9 +132,9 @@ export class InsightsView {
         ${other.length?`<details><summary>Other horizon</summary>${other.map(c=>`<a href="${url.replace('horizon='+model,'horizon='+c.horizon)}">${c.horizon} ${tier(c.from_tier)} → ${tier(c.to_tier)} ↗</a>`).join('')}</details>`:''}</div>`;
     };
     return `<section class="review-panel"><div class="tool-row"><h2>Last 24 hours</h2><span>${list.length} events</span></div>
-      <div class="tool-row"><select name="scope" aria-label="Watchlist"><option value="all">All</option><option value="favorites">★ Favorites</option></select>
-      <select name="horizon" aria-label="Model horizon"><option value="all">All horizons</option><option value="6h">6h model</option><option value="24h">24h model</option></select></div>
-      <select name="item" aria-label="Item">${option('all_items','All items')+Object.keys(store.meta.items).map(c=>option(c,name(c))).join('')}</select>
+      <div class="events-filters"><select name="scope" aria-label="Watchlist"><option value="all">All</option><option value="favorites">★ Favorites</option></select>
+      <select name="horizon" aria-label="Model horizon"><option value="all">All horizons</option><option value="6h">6h model</option><option value="24h">24h model</option></select>
+      <select name="item" aria-label="Item">${option('all_items','All items')+Object.keys(store.meta.items).map(c=>option(c,name(c))).join('')}</select></div>
       ${!this.data.hot_vol_events_since_ts?'<p>Hot Vol history is not available yet.</p>':`<p>Hot Vol tracked since ${date(this.data.hot_vol_events_since_ts)}</p>`}
       ${list.slice(0,this.limit).map(event).join('') || (scope==='favorites' && !store.prefs.favorites.length?'<a class="action" href="#favorites">Choose favorites</a>':'<p>No events for this selection.</p><button class="action" data-all-events>Show all events</button>')}
       ${list.length>this.limit?'<button class="action" data-more>Show more (+150)</button>':''}</section>`;

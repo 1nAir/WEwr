@@ -123,8 +123,7 @@ export class TradesView {
         <div class="kpi-card">
           <span class="kpi-label">${escapeHtml(this.activeWindow.toUpperCase())} Market Turnover</span>
           <span class="kpi-value text-btc">${formatCompact(summary.total_market_money || 0)} ₿</span>
-          <details class="kpi-sub"><summary>${this.comparison(summary) || 'Exact value'}</summary>${formatMoney(summary.total_market_money)} ₿
-            ${summary.archived ? `<div>Archived items · ${summary.archived.codes_count} · ${formatMoney(summary.archived.total_money)} ₿ · ${formatInt(summary.archived.total_units)} pcs · ${formatInt(summary.archived.tx_count)} trades · ${pct(summary.archived.market_share_pct)}</div>` : ''}</details>
+          <details class="kpi-sub"><summary>${this.comparison(summary) || 'Exact value'}</summary>${formatMoney(summary.total_market_money)} ₿</details>
         </div>
         <div class="kpi-card">
           <span class="kpi-label">${escapeHtml(this.activeWindow.toUpperCase())} Trades Executed</span>
@@ -132,6 +131,8 @@ export class TradesView {
           <span class="kpi-sub">Completed transactions</span>
         </div>
       </div>
+
+      ${summary.archived ? `<details class="trades-archived-bar"><summary>Archived items · ${summary.archived.codes_count} · ${pct(summary.archived.market_share_pct)} of market</summary><div>${formatMoney(summary.archived.total_money)} ₿ · ${formatInt(summary.archived.total_units)} pcs · ${formatInt(summary.archived.tx_count)} trades</div></details>` : ''}
 
       <!-- Compact Time Window Pills -->
       <div class="analytics-filter-bar trades-window-bar" role="tablist">
@@ -284,7 +285,7 @@ export class TradesView {
           </td>
           <td class="text-right">
             <span class="metric-primary text-pp">${formatPrice(it.vwap)} ₿</span>
-            <span class="metric-sub">POC: ${formatPrice(it.poc_price)} ₿</span>
+            <span class="metric-sub nowrap">POC: ${formatPrice(it.poc_price)}<span class="desktop-only"> ₿</span></span>
           </td>
         </tr>
       `);
@@ -432,9 +433,9 @@ export class TradesView {
                   Turnover: <span class="nowrap">${formatMoney(it.total_money)} ₿</span> across ${formatInt(it.tx_count)} trades
                 </div>
                 <div class="signal-times">
-                  Market share ${pct(it.market_share_pct)} · Current Mid vs VWAP ${delta(it.mid_vs_vwap_pct)} / POC ${delta(it.mid_vs_poc_pct)}
+                  Market share ${pct(it.market_share_pct)} · Current Mid vs VWAP ${delta(it.mid_vs_vwap_pct)} / <span class="nowrap">POC ${delta(it.mid_vs_poc_pct)}</span>
                   <br>Top 3 by value · Buyers ${pct(it.top3_buyers_money_share_pct)} · Sellers ${pct(it.top3_sellers_money_share_pct)}
-                  ${it.active_participants_24h ? `<br>Active · ${it.active_participants_24h.buyers} buyers · ${it.active_participants_24h.sellers} sellers · ${it.active_participants_24h.unique} unique`:''}
+                  ${it.active_participants_24h ? `<br>Active · ${formatInt(it.active_participants_24h.buyers)} buyers · ${formatInt(it.active_participants_24h.sellers)} sellers · ${formatInt(it.active_participants_24h.unique)} unique`:''}
                 </div>
                 ${crossLinksHtml}
               </div>

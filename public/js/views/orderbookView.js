@@ -271,6 +271,7 @@ export class OrderBookView {
       const { buyWeighted, sellWeighted, pct: buyPressurePct } =
         this.computeBuyPressure(it);
       const hasSpread = it.best_bid > 0 && it.best_ask > 0;
+      const spreadDec = it.spread_pct > 0 && it.spread_pct < 0.1 ? 2 : 1;
       const spreadQualityClass = it.spread_pct > 5.0 ? 'spread-wide' : 'spread-normal';
 
       rowsHtml.push(`
@@ -295,8 +296,8 @@ export class OrderBookView {
           </td>
           <td class="text-right">
             ${hasSpread ? `
-              <span class="metric-primary ${spreadQualityClass}" title="Spread: ${formatPct(it.spread_pct, 1)} (${formatPrice(it.spread_btc)} ₿)">
-                ${formatPct(it.spread_pct, 1)}
+              <span class="metric-primary ${spreadQualityClass}" title="Spread: ${formatPct(it.spread_pct, spreadDec)} (${formatPrice(it.spread_btc)} ₿)">
+                ${formatPct(it.spread_pct, spreadDec)}
                 <span class="desktop-only text-muted mono" style="font-size:0.7rem;font-weight:normal">(${formatPrice(it.spread_btc)} ₿)</span>
               </span>
               <span class="metric-sub mono ob-bid-ask-line nowrap" title="Best Bid: ${formatPrice(it.best_bid)} ₿ / Best Ask: ${formatPrice(it.best_ask)} ₿">
@@ -393,7 +394,7 @@ export class OrderBookView {
                   <span>${escapeHtml(meta.name)} Order Book</span>
                   <span class="pp-badge">Bid: ${formatPrice(it.best_bid)} ₿</span>
                   <span class="pp-badge">Ask: ${formatPrice(it.best_ask)} ₿</span>
-                  <span class="pp-badge">Spread: ${formatPct(it.spread_pct, 1)}</span>
+                  <span class="pp-badge">Spread: ${formatPct(it.spread_pct, it.spread_pct > 0 && it.spread_pct < 0.1 ? 2 : 1)}</span>
                 </div>
                 <div class="drawer-meta-subtitle">
                   Buy: <span class="text-buy nowrap">${formatMoney(it.buy?.total_money_btc)} ₿</span> (<span class="nowrap">${meta.pp > 0 ? `${formatInt(it.buy?.total_pp)} PP` : `${formatInt(it.buy?.total_units)} pcs`}</span>) •
@@ -563,9 +564,8 @@ export class OrderBookView {
               <div class="depth-buyout-card ${isBuy ? 'card-buy' : 'card-sell'}">
                 <div class="depth-buyout-card-header">
                   <div class="depth-buyout-card-title">
-                    <span>${isBuy ? '⚡' : '🛒'}</span>
-                    <strong>${isBuy ? 'Sell to bids down to' : 'Buy from asks up to'} ${formatPrice(row.p)} ₿:</strong>
-                    <span class="text-muted mono" style="font-size:0.7rem">(Avg: ${formatPrice(avgExec)} ₿ · Slip ${bestPrice ? (Math.abs(avgExec/bestPrice-1)*100).toFixed(2)+'%' : '—'})</span>
+                    <strong>${isBuy ? '⚡ Sell to bids down to' : '🛒 Buy from asks up to'} ${formatPrice(row.p)} ₿:</strong>
+                    <span class="text-muted mono" style="font-size:0.7rem"><span class="nowrap">Avg: ${formatPrice(avgExec)} ₿</span> · <span class="nowrap">Slip ${bestPrice ? (Math.abs(avgExec/bestPrice-1)*100).toFixed(2)+'%' : '—'}</span></span>
                   </div>
                   <button
                     type="button"

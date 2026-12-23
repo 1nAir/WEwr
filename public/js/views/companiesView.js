@@ -329,7 +329,9 @@ export class CompaniesView {
               Country &amp; Tax ${this.renderSortArrow(sf, 'name', sd)}
             </th>
             <th tabindex="0" aria-sort="${sf === 'companies' ? (sd ? 'descending' : 'ascending') : 'none'}" class="sortable ${sf === 'companies' ? 'sorted' : ''}" data-sort-country="companies" style="width:18%;text-align:right">
-              Companies ${this.renderSortArrow(sf, 'companies', sd)}
+              <span class="desktop-only">Companies</span>
+              <span class="mobile-only">Comp.</span>
+              ${this.renderSortArrow(sf, 'companies', sd)}
             </th>
             <th tabindex="0" aria-sort="${sf === 'wages_hr' ? (sd ? 'descending' : 'ascending') : 'none'}" class="sortable ${sf === 'wages_hr' ? 'sorted' : ''}" data-sort-country="wages_hr" style="width:22%;text-align:right">
               <span class="desktop-only">Wages (₿/hr)</span>

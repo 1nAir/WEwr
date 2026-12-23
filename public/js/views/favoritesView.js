@@ -156,7 +156,7 @@ export class FavoritesView {
       <div class="market-pair"><span>Best Bid <b class="text-buy">${formatPrice(it.bid)}</b></span>
         <span>Best Ask <b class="text-sell">${formatPrice(it.ask)}</b></span></div>
       <div class="price-view"></div>
-      <div class="market-pair"><span>6h ${signal(it.f6)}</span><span>24h ${signal(it.f24)}</span></div>
+      <div class="market-pair market-signals"><span>6h ${signal(it.f6)}</span><span>24h ${signal(it.f24)}</span></div>
       <div id="detail-${id}" ${expanded?'':'hidden'}>
         <div class="market-extra">
           ${metric('Bid wall',wall('bid'))}${metric('Ask wall',wall('ask'))}
@@ -165,7 +165,7 @@ export class FavoritesView {
         </div>
         <div class="drawer-cross-links">${link('market/orderbook','Order Book')}${link('market/trades','Trades')}
           ${link('analytics/signals','Analytics')}${meta.pp>0?link('profitability','Profitability'):''}
-          <button class="drawer-quick-link" data-remove="${id}">★ Remove</button></div>
+          <button class="drawer-quick-link watch-remove" data-remove="${id}">★ Remove</button></div>
       </div></article>`;
   }
 }

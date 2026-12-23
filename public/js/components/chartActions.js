@@ -4,7 +4,16 @@ export function chartActions(widget) {
   const mount = widget.mountEl;
   const tools = document.createElement('div');
   tools.className = 'chart-actions';
-  mount.querySelector('.chart-panel').prepend(tools);
+  const header = mount.querySelector('.chart-header');
+  const titleGroup = header?.querySelector('.chart-title-group');
+  if (header && titleGroup) {
+    const topRow = document.createElement('div');
+    topRow.className = 'chart-top-row';
+    header.insertBefore(topRow, titleGroup);
+    topRow.append(titleGroup, tools);
+  } else {
+    mount.querySelector('.chart-panel').prepend(tools);
+  }
   function action(label, title, handler) {
     const btn = document.createElement('button');
     btn.type = 'button';

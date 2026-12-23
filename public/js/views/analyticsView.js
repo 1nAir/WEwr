@@ -639,7 +639,7 @@ export class AnalyticsView {
               </div>
               ${crossLinksHtml}
               <div class="signal-times">${[f6,f24].map((f,i)=>`<div>${i?'24h':'6h'} · Previous ${f.prev_tier==null?'—':tier(f.prev_tier)}
-                · Level ${age(f)} · Direction ${age(f,'dir')} · Started ${f.tier_started_ts?new Date(f.tier_started_ts*1000).toLocaleString():'—'}</div>`).join('')}</div>
+                · Level ${age(f)} · Direction ${age(f,'dir')} · <span class="nowrap">Started ${f.tier_started_ts?new Date(f.tier_started_ts*1000).toLocaleString():'—'}</span></div>`).join('')}</div>
             </div>
 
             <!-- Wall Depth & Order Flow Diagnostics -->
@@ -657,7 +657,7 @@ export class AnalyticsView {
               <div class="analytics-diag-box">
                 <div class="analytics-diag-label">1h Volume &amp; Taker</div>
                 <div class="analytics-diag-val text-btc mono">${formatBtcShort(it.vol_1h_btc || 0)} ₿ (${Number(it.vol_spike_x || 0).toFixed(1)}×)</div>
-                <div class="analytics-diag-sub mono">Taker Buy: ${it.taker_buy_pct_1h !== null && it.taker_buy_pct_1h !== undefined ? `${Number(it.taker_buy_pct_1h).toFixed(0)}%` : '—'} • Avg ${formatBtcShort(it.vol_24h_avg_hr || 0)}/hr</div>
+                <div class="analytics-diag-sub mono">Taker Buy: ${it.taker_buy_pct_1h !== null && it.taker_buy_pct_1h !== undefined ? `${Number(it.taker_buy_pct_1h).toFixed(0)}%` : '—'} • <span class="nowrap">Avg ${formatBtcShort(it.vol_24h_avg_hr || 0)}/hr</span></div>
               </div>
               <div class="analytics-diag-box">
                 <div class="analytics-diag-label">Order Flow (OFI)</div>

@@ -417,8 +417,8 @@ export class LeaderboardsView {
         <tr class="drawer-row">
           <td colspan="${colSpan}">
             <div class="drawer-container">
-            <strong style="overflow-wrap:anywhere">${escapeHtml(entry.name || 'Unknown')}</strong>
-            ${this.scope === 'item' ? store.watchButton(this.selectedItem) : ''}
+            <div class="lb-drawer-head"><strong style="overflow-wrap:anywhere">${escapeHtml(entry.name || 'Unknown')}</strong>
+            ${this.scope === 'item' ? store.watchButton(this.selectedItem) : ''}</div>
               <span class="text-muted">No per-commodity breakdown available.</span>
             </div>
           </td>
@@ -462,8 +462,8 @@ export class LeaderboardsView {
       <tr class="drawer-row">
         <td colspan="${colSpan}">
           <div class="drawer-container">
-            <strong style="overflow-wrap:anywhere">${escapeHtml(entry.name || 'Unknown')}</strong>
-            ${this.scope === 'item' ? store.watchButton(this.selectedItem) : ''}
+            <div class="lb-drawer-head"><strong style="overflow-wrap:anywhere">${escapeHtml(entry.name || 'Unknown')}</strong>
+            ${this.scope === 'item' ? store.watchButton(this.selectedItem) : ''}</div>
             <div class="top3-strip-label">
               <span>Commodity Breakdown (${breakdown.length} item${breakdown.length > 1 ? 's' : ''})</span>
             </div>
