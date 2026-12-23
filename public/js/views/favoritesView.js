@@ -6,19 +6,6 @@ import { change, linePath, lineGap, midText, priceDomain, shortAge, tierArrow, t
 import { readPref, stamp, zonesOf } from '../utils/signals.js';
 import { escapeHtml, timeAgo, formatPrice, formatPPPrice, formatInt, formatSpreadPct } from '../utils/format.js';
 
-export const delta = n => Number.isFinite(n) ? `${n > 0 ? '+' : ''}${n.toFixed(2)}%` : '—';
-export const pct = n => Number.isFinite(n) ? n + '%' : '—';
-export const tier = n => n == null ? '—' : ['↓↓','↓','•','↑','↑↑'][n + 2] || '—';
-export function duration(s) {
-  if (!Number.isFinite(s)) return '—';
-  const m = Math.floor(s / 60);
-  if (m < 60) return m + 'm';
-  return m < 1440 ? `${Math.floor(m/60)}h ${m%60}m` : `${Math.floor(m/1440)}d ${Math.floor(m/60)%24}h`;
-}
-export function age(f, type='tier') {
-  return (f[type+'_age_lower_bound'] ? '≥' : '') + duration(f[type+'_age_sec']);
-}
-
 const RANGES = [[24, '24H', '24h'], [72, '3D', '3d'], [168, '7D', '7d']];
 const tone = n => n > 0 ? 'text-buy' : n < 0 ? 'text-sell' : 'text-muted';
 const signed = (n, digits) => (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(n).toFixed(digits) + '%';

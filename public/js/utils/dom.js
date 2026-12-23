@@ -27,9 +27,8 @@ export function observeOnce(element, callback, rootMargin = '220px') {
   return () => observer.disconnect();
 }
 
-export function isMobileViewport() {
-  return window.innerWidth <= 768;
-}
+/** Two columns on the Signals screen. The same width is in release.css. */
+export const WIDE = '(min-width: 1200px)';
 
 // Match the same control after a synchronous table rebuild, including side or mode.
 export function renderKeepingFocus(root, control, render) {

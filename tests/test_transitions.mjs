@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { AnalyticsView } from '../public/js/views/analyticsView.js';
+globalThis.matchMedia = () => ({ matches: false, addEventListener() {} });
 const view = new AnalyticsView(null);
 const sample=(prev_tier,tier,tier_age_sec=60,tier_age_lower_bound=false)=>({prev_tier,tier,tier_age_sec,tier_age_lower_bound});
 for(let from=-2;from<=2;from++)for(let to=-2;to<=2;to++){

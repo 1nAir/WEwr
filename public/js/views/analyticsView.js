@@ -2,7 +2,7 @@ import { ForecastHistoryChart } from '../components/forecastHistoryChart.js';
 import { store } from '../store.js';
 import { PERIODS, levelText, readPref } from '../utils/signals.js';
 import { shortAge, tierArrow, tierWord } from '../utils/series.js';
-import { keepPlace, refreshHistory } from '../utils/dom.js';
+import { WIDE, keepPlace, refreshHistory } from '../utils/dom.js';
 import {
   formatPrice,
   formatBtcShort,
@@ -15,10 +15,17 @@ const FORECAST = { score_6h: 'forecast_6h', score_24h: 'forecast_24h' };
 const tone = n => n > 0 ? 'text-buy' : n < 0 ? 'text-sell' : 'text-muted';
 const level = f => Math.abs(Number(f?.tier || 0));
 
-/** Analytics → Signals: one short row per item, the reasons behind it on demand, and the history chart. */
+/**
+ * Analytics → Signals: one short row per item, the reasons behind it on demand, and the history chart.
+ * On a wide screen the chart and the reasons stay on the right, and a row only picks the item.
+ */
 export class AnalyticsView {
   constructor(mountEl) {
     this.mountEl = mountEl;
+    this.wide = matchMedia(WIDE);
+    this.wide.addEventListener('change', () => {
+      if (this.mountEl.querySelector('.signals')) keepPlace(this.mountEl, () => this.refreshTable());
+    });
     this.data = null;
     this.historyData = null;
     this.filter = 'all'; // 'all' | 'strong' | 'changed' | 'mine' | 'hot'
@@ -90,17 +97,50 @@ export class AnalyticsView {
     }
     this.pendingJump = null;
     this.filter = 'all';
-    this.expandedItems.add(code);
+    if (!this.wide.matches) this.expandedItems.add(code);
     this.refreshTable();
-    this.mountEl.querySelector(`[data-an-row="${CSS.escape(code)}"]`)?.scrollIntoView({ block: 'center' });
+    this.row(code)?.scrollIntoView({ block: this.wide.matches ? 'nearest' : 'center' });
   }
 
   /** The chart follows the last opened item. */
   selectItem(code) {
     this.chartState.item = code;
+    this.showSelected();
     if (!this.historyChart) return;
     if (this.historyChart.period !== this.chartState.period) this.historyChart.setPeriod(this.chartState.period);
     this.historyChart.selectItem(code);
+  }
+
+  row(code) {
+    return this.mountEl.querySelector(`[data-an-row="${CSS.escape(code)}"]`);
+  }
+
+  /** Wide screen: marks the chosen row and puts its details below the chart. */
+  showSelected() {
+    const box = this.mountEl.querySelector('.signals-side .signal-details'), wide = this.wide.matches;
+    if (!box) return;
+    if (wide) this.chartState.item ||= this.getFilteredSortedItems()[0]?.code || this.getAllItemsList()[0].code;
+    const code = this.chartState.item;
+    this.mountEl.querySelectorAll('[data-an-row]').forEach(row => {
+      const on = wide && row.dataset.anRow === code;
+      row.classList.toggle('selected', on);
+      if (on) row.setAttribute('aria-current', 'true'); else row.removeAttribute('aria-current');
+    });
+    const it = wide && this.data.items[code];
+    box.hidden = !it;
+    box.innerHTML = it ? this.renderDetails(it, store.getItemMeta(code)) : '';
+    if (it) this.bindDetails(box);
+  }
+
+  /** Arrow keys walk through the table. A hidden choice starts from the nearest end. */
+  step(direction) {
+    const codes = this.getFilteredSortedItems().map(it => it.code), at = codes.indexOf(this.chartState.item);
+    const next = codes[at < 0 ? (direction > 0 ? 0 : codes.length - 1) : at + direction];
+    if (!next) return;
+    this.selectItem(next);
+    const row = this.row(next);
+    row.focus({ preventScroll: true });
+    row.scrollIntoView({ block: 'nearest' });
   }
 
   recentChanges(it) {
@@ -131,7 +171,7 @@ export class AnalyticsView {
         <time>${shortAge(f.tier_age_sec)}</time>
       </div>`;
     }).join('');
-    return `<tr tabindex="0" aria-expanded="${expanded}" class="item-row ${expanded ? 'expanded' : ''}" data-an-row="${escapeHtml(it.code)}">
+    return `<tr tabindex="0" ${this.rowState(expanded)} data-an-row="${escapeHtml(it.code)}">
       <td colspan="4"><div class="change-entry">
         <div class="product-cell"><span class="expand-caret">▶</span>
           <img src="assets/${escapeHtml(it.code)}.webp" alt="" class="item-icon" />
@@ -141,6 +181,10 @@ export class AnalyticsView {
         <div>${lines}</div>
       </div></td>
     </tr>`;
+  }
+
+  rowState(expanded) {
+    return this.wide.matches ? 'class="item-row"' : `class="item-row ${expanded ? 'expanded' : ''}" aria-expanded="${expanded}"`;
   }
 
   formatSigned(val, decimals = 1, suffix = '') {
@@ -209,7 +253,14 @@ export class AnalyticsView {
           <thead><tr><th>Item</th>${sortable('score_6h', '6h', 'For timing an order')}${sortable('score_24h', '24h', 'For the day ahead')}
             ${sortable('vol_spike_x', 'Vol 1h', 'Last hour against the 24h hourly average')}</tr></thead>
           <tbody></tbody></table></div></div>
-      <div id="analytics-history-chart-mount"></div></div>`;
+      <div class="signals-side"><div id="analytics-history-chart-mount"></div>
+        <div class="signal-details" hidden></div></div></div>`;
+    this.mountEl.querySelector('.signals-table').addEventListener('keydown', e => {
+      const direction = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+      if (!direction || !this.wide.matches) return;
+      e.preventDefault();
+      this.step(direction);
+    });
     this.mountEl.querySelectorAll('th.sortable').forEach(th => th.addEventListener('click', () => {
       this.sortDesc = this.sortField !== th.dataset.sort || !this.sortDesc;
       this.sortField = th.dataset.sort;
@@ -231,7 +282,10 @@ export class AnalyticsView {
       ...this.chartState,
       item: this.chartState.item || topItem,
       onHistory: data => { this.historyData = data; },
-      onStateChange: state => { Object.assign(this.chartState, state); },
+      onStateChange: state => {
+        Object.assign(this.chartState, state);
+        this.showSelected();
+      },
     });
     this.historyChart.mountAt(chartMount, this.historyData, topItem);
   }
@@ -275,7 +329,7 @@ export class AnalyticsView {
 
   renderRow(it, meta, expanded) {
     const code = escapeHtml(it.code);
-    return `<tr tabindex="0" aria-expanded="${expanded}" class="item-row ${expanded ? 'expanded' : ''}" data-an-row="${code}">
+    return `<tr tabindex="0" ${this.rowState(expanded)} data-an-row="${code}">
       <td><div class="signal-item"><img src="assets/${code}.webp" alt="" width="22" height="22" loading="lazy"><span>${escapeHtml(meta.name)}</span></div></td>
       <td>${this.renderSignalCell(it.forecast_6h)}</td><td>${this.renderSignalCell(it.forecast_24h)}</td>
       <td class="${it.is_hot_anomaly ? 'text-btc' : ''}">${Number.isFinite(it.vol_spike_x) ? it.vol_spike_x.toFixed(1) + '×' : '—'}</td></tr>`;
@@ -285,21 +339,26 @@ export class AnalyticsView {
     const tbody = this.mountEl.querySelector('.signals-table tbody');
     const items = this.getFilteredSortedItems();
     tbody.innerHTML = items.map(it => {
-      const meta = store.getItemMeta(it.code), expanded = this.expandedItems.has(it.code);
+      const meta = store.getItemMeta(it.code), expanded = !this.wide.matches && this.expandedItems.has(it.code);
       return (this.filter === 'changed' ? this.renderChangeRow(it, meta, expanded) : this.renderRow(it, meta, expanded)) +
         (expanded ? `<tr class="drawer-row"><td colspan="4"><div class="signal-details">${this.renderDetails(it, meta)}</div></td></tr>` : '');
     }).join('') || '<tr><td colspan="4" class="text-muted signals-empty">No items here right now.</td></tr>';
     tbody.querySelectorAll('[data-an-row]').forEach(row => row.addEventListener('click', () => {
       const code = row.dataset.anRow;
+      if (this.wide.matches) {
+        this.selectItem(code);
+        return;
+      }
       if (!this.expandedItems.delete(code)) {
         this.expandedItems.add(code);
         this.selectItem(code);
       }
       const focused = document.activeElement === row;
       this.renderTableRows();
-      if (focused) tbody.querySelector(`[data-an-row="${CSS.escape(code)}"]`)?.focus({ preventScroll: true });
+      if (focused) this.row(code)?.focus({ preventScroll: true });
     }));
     this.bindDetails(tbody);
+    this.showSelected();
   }
 
   bindDetails(root) {

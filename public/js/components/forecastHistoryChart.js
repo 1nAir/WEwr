@@ -1,6 +1,7 @@
 import { signalPlot } from './signalPlot.js';
 import { bindFullscreen } from './chartActions.js';
 import { store } from '../store.js';
+import { WIDE } from '../utils/dom.js';
 import { escapeHtml } from '../utils/format.js';
 import { midText, tierArrow, tierWord } from '../utils/series.js';
 import {
@@ -112,7 +113,7 @@ export class ForecastHistoryChart {
     this.renderShell();
     this.updateChart();
     if (this.mark) this.inspect();
-    this.mountEl.scrollIntoView({ block: 'start' });
+    this.mountEl.scrollIntoView({ block: matchMedia(WIDE).matches ? 'nearest' : 'start' });
   }
 
   select(mark) {

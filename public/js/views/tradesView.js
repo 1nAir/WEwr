@@ -1,4 +1,3 @@
-import { pct, delta } from './favoritesView.js';
 import { store } from '../store.js';
 import {
   formatPrice,
@@ -10,6 +9,8 @@ import {
   escapeHtml,
   renderItemName,
   formatDateRange,
+  delta,
+  pct,
 } from '../utils/format.js';
 import { observeOnce, renderKeepingFocus, keepPlace, refreshHistory } from '../utils/dom.js';
 import { renderSparklineSvg } from '../components/sparkline.js';

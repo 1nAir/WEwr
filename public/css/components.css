@@ -13,18 +13,6 @@
   border: 1px solid var(--border-subtle);
 }
 
-.filter-pills {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  max-width: 100%;
-}
-.filter-pills::-webkit-scrollbar {
-  display: none;
-}
-
 .filter-pill {
   padding: 5px 11px;
   border-radius: var(--radius-sm);
@@ -589,11 +577,6 @@
   gap: 6px;
   flex-wrap: wrap;
   margin-top: 4px;
-}
-
-.drawer-top-actions {
-  margin-left: auto;
-  margin-top: 0;
 }
 
 .drawer-quick-link {
@@ -1466,194 +1449,6 @@
 /* Interactive Commodity Icon Chip Grid with Live Values */
 
 /* Live Forecast History Chart extras */
-.fhc-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-}
-
-.fhc-title-icon {
-  width: 18px;
-  height: 18px;
-  object-fit: contain;
-  flex-shrink: 0;
-}
-
-.fhc-legend-bar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 14px;
-  font-size: 0.7rem;
-  color: var(--text-secondary);
-  margin-top: -2px;
-}
-
-.fhc-legend-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  white-space: nowrap;
-}
-
-.fhc-legend-note {
-  margin-left: auto;
-  font-size: 0.68rem;
-}
-
-.fhc-swatch {
-  display: inline-block;
-  flex-shrink: 0;
-}
-
-.fhc-swatch.line-price {
-  width: 12px;
-  height: 2px;
-  background: #f8fafc;
-  border-radius: 1px;
-}
-
-.fhc-swatch.line-score {
-  width: 12px;
-  height: 0;
-  border-top: 2px dashed #818cf8;
-}
-
-.fhc-swatch.zone-strong-bull {
-  width: 10px;
-  height: 10px;
-  border-radius: 2px;
-  background: rgba(16, 185, 129, 0.34);
-  border: 1px solid rgba(16, 185, 129, 0.9);
-}
-
-.fhc-swatch.zone-bull {
-  width: 10px;
-  height: 10px;
-  border-radius: 2px;
-  background: rgba(16, 185, 129, 0.13);
-  border: 1px solid rgba(16, 185, 129, 0.45);
-}
-
-.fhc-swatch.zone-bear {
-  width: 10px;
-  height: 10px;
-  border-radius: 2px;
-  background: rgba(244, 63, 94, 0.13);
-  border: 1px solid rgba(244, 63, 94, 0.45);
-}
-
-.fhc-swatch.zone-strong-bear {
-  width: 10px;
-  height: 10px;
-  border-radius: 2px;
-  background: rgba(244, 63, 94, 0.34);
-  border: 1px solid rgba(244, 63, 94, 0.9);
-}
-
-.fhc-swatch.line-move {
-  width: 12px;
-  height: 2px;
-  background: linear-gradient(90deg, #10b981 50%, #f43f5e 50%);
-  border-radius: 1px;
-}
-
-.fhc-swatch.line-forecast {
-  width: 12px;
-  height: 2px;
-  background: #fbbf24;
-  border-radius: 1px;
-}
-
-.fhc-empty-overlay {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  text-align: center;
-  padding: 16px;
-  background: rgba(11, 15, 23, 0.45);
-  border: 1px dashed var(--border-subtle);
-  border-radius: var(--radius-sm);
-}
-
-.fhc-empty-overlay[hidden] {
-  display: none;
-}
-
-.fhc-empty-title {
-  font-size: 0.86rem;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.fhc-empty-sub {
-  font-size: 0.78rem;
-  color: var(--color-btc-bright);
-}
-
-.fhc-empty-hint {
-  font-size: 0.74rem;
-  color: var(--text-muted);
-  max-width: 380px;
-}
-
-.fhc-mobile-readout {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 44px;
-  padding: 6px 9px;
-  border-radius: var(--radius-sm);
-  background: rgba(11, 15, 23, 0.85);
-  border: 1px solid var(--border-focus);
-  font-size: 0.7rem;
-  line-height: 1.35;
-}
-
-.fhc-mobile-readout[hidden] {
-  display: none;
-}
-
-.fhc-mob-body {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.fhc-mob-close {
-  width: 28px;
-  height: 28px;
-  flex-shrink: 0;
-  border-radius: var(--radius-xs);
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid var(--border-default);
-  color: var(--text-secondary);
-  font-size: 0.76rem;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.fhc-mob-close:hover {
-  color: var(--text-primary);
-  background: rgba(255, 255, 255, 0.12);
-}
-
-.fhc-mob-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
 
 /* ============================================================================
    7B. COMPANIES & REGIONAL TAX VIEW
@@ -1714,23 +1509,6 @@
   object-fit: cover;
   background: var(--bg-canvas);
   border: 1px solid var(--border-subtle);
-  flex-shrink: 0;
-}
-
-.country-code-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 24px;
-  border-radius: 4px;
-  background: rgba(99, 102, 241, 0.14);
-  border: 1px solid rgba(99, 102, 241, 0.35);
-  color: var(--text-primary);
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.03em;
   flex-shrink: 0;
 }
 
@@ -2090,12 +1868,6 @@
 .text-primary { color: var(--text-primary); }
 .text-dim { color: var(--text-dim); }
 
-.analytics-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
 /* Top Signal & Anomaly Grid (Market -> Analytics) */
 
 .analytics-filter-bar {
@@ -2252,11 +2024,6 @@
     white-space: nowrap;
   }
 
-  .drawer-top-actions {
-    margin-left: 0;
-    width: 100%;
-  }
-
   .orderbook-dual-grid {
     grid-template-columns: 1fr;
   }
@@ -2288,12 +2055,6 @@
   .comp-country-flag {
     width: 22px;
     height: 16px;
-  }
-
-  .country-code-badge {
-    width: 26px;
-    height: 20px;
-    font-size: 0.64rem;
   }
 
   .comp-country-cards-grid {
@@ -2442,15 +2203,6 @@
   .hot-vol-pill {
     padding: 1px 4px;
     font-size: 0.6rem;
-  }
-
-  .fhc-legend-note {
-    display: none;
-  }
-
-  .fhc-legend-bar {
-    min-height: 44px;
-    align-content: center;
   }
 
   /* Profitability mobile keeps classic 4-column layout with Forecast badge under item name */

@@ -2,6 +2,7 @@ import { bindFullscreen } from './chartActions.js';
 import { store } from '../store.js';
 import { buildLinearTimeTicks, escapeHtml, renderItemName } from '../utils/format.js';
 import { change, niceTicks, priceDomain } from '../utils/series.js';
+import { PERIODS } from '../utils/signals.js';
 import {
   dashesOf, defaultCodes, fade, lastOf, spreadLabels, rankRows, changeOf,
 } from '../utils/multiLine.js';
@@ -9,7 +10,6 @@ import {
 const LABEL_LIMIT = 8;   // More lines than this need the full ranking instead of end labels
 const ROW = 22;
 const LINK = 14;         // Room between the plot and the ranking for the connecting lines
-const PERIODS = [['24h', '24h', 24], ['3d', '3d', 72], ['7d', '7d', 168], ['30d', '30d', 720], ['all', 'All', 0]];
 
 /**
  * Android Chrome can leave Chart.js canvases stuck at a tiny size after the tab is
@@ -56,7 +56,7 @@ export class HistoryChartWidget {
     state.selected ||= new Set(); // Highlighted lines
     state.shown ||= 'auto';       // 'auto', 'top', 'mine', 'all' or a Set picked by hand
     const pref = store.prefs.chartPrefs[title];
-    this.activePeriod = PERIODS.some(([key]) => key === pref?.period) ? pref.period : '24h';
+    this.activePeriod = PERIODS.some(p => p.key === pref?.period) ? pref.period : '24h';
     this.activeMetric = [pref?.metric, defaultMetric].find(key => metrics.some(m => m.key === key)) || metrics[0].key;
     this.historyData = null;
     this.chartInstance = null;
@@ -168,8 +168,8 @@ export class HistoryChartWidget {
       <div class="multi-tools">${metrics}${items}</div>
       <div class="multi-plot"><div class="multi-canvas"><canvas role="img"></canvas></div>
         <div class="multi-rail"></div><p class="multi-empty" hidden></p></div>
-      <div class="segments multi-range" role="group" aria-label="Period">${PERIODS.map(([key, label]) =>
-        `<button type="button" data-period="${key}">${label}</button>`).join('')}</div></div>`;
+      <div class="segments multi-range" role="group" aria-label="Period">${PERIODS.map(p =>
+        `<button type="button" data-period="${p.key}">${p.label}</button>`).join('')}</div></div>`;
     this.bindEvents();
     bindFullscreen(this, this.mountEl.querySelector('[data-full]'));
   }
@@ -295,7 +295,7 @@ export class HistoryChartWidget {
 
   /** First index of the active period and a note when a series starts later than the file. */
   start(labels) {
-    const hours = PERIODS.find(([key]) => key === this.activePeriod)[2];
+    const { hours } = PERIODS.find(p => p.key === this.activePeriod);
     if (hours) return [labels.findIndex(ts => ts >= labels.at(-1) - hours * 3600), ''];
     if (this.activeMetric !== 'buy_pressure_pct') return [0, ''];
     const items = Object.values(this.historyData.items || {});

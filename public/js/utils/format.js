@@ -188,3 +188,6 @@ export function buildLinearTimeTicks(xMin, xMax, maxTicks = 7) {
   }
   return ticks;
 }
+
+export const delta = n => Number.isFinite(n) ? `${n > 0 ? '+' : ''}${n.toFixed(2)}%` : '—';
+export const pct = n => Number.isFinite(n) ? n + '%' : '—';
