@@ -1,396 +1,282 @@
-import {signalPlot, stamp, midText} from './signalPlot.js';
-import { duration } from '../views/favoritesView.js';
-import { chartActions } from './chartActions.js';
+import { signalPlot } from './signalPlot.js';
+import { bindFullscreen } from './chartActions.js';
 import { store } from '../store.js';
-import { escapeHtml, renderItemName } from '../utils/format.js';
+import { escapeHtml } from '../utils/format.js';
+import { midText, tierArrow, tierWord } from '../utils/series.js';
+import {
+  PERIODS, describeSignal, findMark, periodFor, rowsFor, signalCounter, signalList, stamp, stepSignal,
+} from '../utils/signals.js';
 
-const CANONICAL_LINE_ORDER = [
-  'fish', 'cookedFish',
-  'livestock', 'steak',
-  'grain', 'bread',
-  'coca', 'cocain',
-  'petroleum', 'oil',
-  'lead', 'lightAmmo', 'ammo', 'heavyAmmo',
-  'iron', 'steel',
-  'limestone', 'concrete',
-  'wood', 'paper',
-  'case1', 'case2', 'scraps',
-];
+const tone = tier => tier > 0 ? 'text-buy' : tier < 0 ? 'text-sell' : 'text-muted';
 
+/**
+ * Price and signal of one item, with the result of a selected signal below.
+ * One instance serves the screen for its whole life: `mountAt` moves it to a new place.
+ */
 export class ForecastHistoryChart {
-  constructor({
-    mountEl,
-    initialItem = null,
-    initialPeriod = '7d',
-    initialHorizon = '24h',
-    onHistory,
-    onStateChange = null,
-  }) {
-    this.mountEl = mountEl;
-    this.selectedItem = initialItem;
-    this.activePeriod = initialPeriod;
-    this.activeHorizon = initialHorizon; // '24h' | '6h'
-    this.onHistory = onHistory;
-    this.onStateChange = onStateChange;
-
-    this.periods = [
-      { key: '24h', label: '24H', hours: 24 },
-      { key: '3d', label: '3D', hours: 72 },
-      { key: '7d', label: '7D', hours: 168 },
-      { key: '30d', label: '30D', hours: 720 },
-      { key: 'all', label: 'All Time', hours: 0 },
-    ];
-
+  constructor({ item = null, period = '7d', horizon = '24h', onHistory, onStateChange = null }) {
+    Object.assign(this, { item, period, horizon, onHistory, onStateChange });
+    this.title = 'Signal history';
+    this.mark = null;       // Selected signal: [ts, kind, tier, mid] of this item and horizon
+    this.lost = null;       // Linked time that has no signal in the history
+    this.all = false;       // The arrows walk through every signal, not only strong ones
+    this.details = false;
     this.historyData = null;
   }
 
+  mountAt(mountEl, historyData, fallback = null) {
+    this.closeFull?.();
+    this.plot?.destroy();
+    this.mountEl = mountEl;
+    this.setData(historyData, fallback);
+  }
+
   destroy() {
-    this.cleanActions?.();
-
-    this.token=null;
+    this.closeFull?.();
+    this.plot?.destroy();
+    this.token = null;
   }
 
-  emitState() {
-    if (typeof this.onStateChange === 'function') {
-      this.onStateChange({
-        item: this.selectedItem,
-        period: this.activePeriod,
-        horizon: this.activeHorizon,
-      });
-    }
-  }
-
-  setData(historyData, fallbackItem = null) {
-
+  /** Fresh data keeps the item, the period and the selected signal. */
+  setData(historyData, fallback = null) {
     this.historyData = historyData;
+    const codes = this.codes();
+    if (!codes.includes(this.item)) this.item = codes.includes(fallback) ? fallback : codes[0] || null;
+    this.renderShell();
+    this.updateChart();
+    if (this.mark) this.inspect();
+  }
 
-    const codes = this.getAvailableItemCodes();
-    if (!this.selectedItem || !codes.includes(this.selectedItem)) {
-      this.selectedItem =
-        fallbackItem && codes.includes(fallbackItem) ? fallbackItem : codes[0] || null;
-    }
+  codes() {
+    const known = Object.keys(this.historyData?.items || {});
+    const lines = Object.values(store.meta?.production_lines || {}).flat();
+    const place = code => { const i = lines.indexOf(code); return i < 0 ? lines.length : i; };
+    return known.sort((a, b) => place(a) - place(b));
+  }
+
+  marks() {
+    return this.historyData?.items?.[this.item]?.['m' + this.horizon.slice(0, -1)] || [];
+  }
+
+  changed() {
+    this.onStateChange?.({ item: this.item, period: this.period, horizon: this.horizon });
+  }
+
+  remember() {
+    store.save({ chartPrefs: { ...store.prefs.chartPrefs, signals: { period: this.period, horizon: this.horizon } } });
+    this.changed();
+    // The period does not touch the selected signal, so its link stays valid.
+    if (!this.mark) this.syncUrl();
+  }
+
+  /** A reload must open what is on screen now, not the link it started from. */
+  syncUrl() {
+    const [path, query] = location.hash.split('?');
+    const params = new URLSearchParams(query);
+    params.delete('ts');
+    for (const name of ['item', 'horizon', 'period']) if (params.has(name)) params.set(name, this[name]);
+    const next = path + (params.size ? '?' + params : '');
+    if (next !== location.hash) history.replaceState(null, '', next);
+  }
+
+  forget() {
+    this.mark = this.lost = null;
+    this.token = null;
+  }
+
+  selectItem(code) {
+    if (code === this.item || !this.codes().includes(code)) return;
+    this.forget();
+    this.item = code;
+    this.syncUrl();
+    this.changed();
     this.renderShell();
     this.updateChart();
   }
 
-  clearUrlTs() {
-    if (typeof location === 'undefined' || !location.hash.includes('?')) return;
-    const [path, query] = location.hash.split('?');
-    const params = new URLSearchParams(query);
-    if (!params.has('ts')) return;
-    params.delete('ts');
-    const rest = params.toString();
-    history.replaceState(null, '', rest ? `${path}?${rest}` : path);
-  }
-
-  selectItem(code) {
-    const codes = this.getAvailableItemCodes();
-    if (!code || !codes.includes(code) || code === this.selectedItem) return;
-
-
-    this.eventTs = null;
-    this.clearUrlTs();
-    this.selectedItem = code;
-    this.emitState();
-    this.syncTitleAndChips();
-    this.updateChart();
-  }
-
-  getAvailableItemCodes() {
-    const itemsMap = (this.historyData && this.historyData.items) || {};
-    const prodLines = store.meta && store.meta.production_lines;
-    const orderedRef = prodLines ? Object.values(prodLines).flat() : CANONICAL_LINE_ORDER;
-    const orderIdx = new Map(orderedRef.map((c, idx) => [c, idx]));
-
-    return Object.keys(itemsMap).sort((a, b) => {
-      const idxA = orderIdx.has(a) ? orderIdx.get(a) : 999;
-      const idxB = orderIdx.has(b) ? orderIdx.get(b) : 999;
-      return idxA - idxB;
-    });
-  }
-
-  formatSigned(val, decimals = 2, suffix = '') {
-    if (val === null || val === undefined || !Number.isFinite(Number(val))) return '—';
-    const raw = Number(val);
-    const eps = 0.5 * Math.pow(10, -decimals);
-    const n = Math.abs(raw) < eps ? 0 : raw;
-    return `${n > 0 ? '+' : ''}${n.toFixed(decimals)}${suffix}`;
-  }
-
-  formatLogSpan(labels) {
-    if (!labels || labels.length < 2) return 'Live Log';
-    const hrs = (labels[labels.length - 1] - labels[0]) / 3600;
-    if (hrs < 48) return `Live Log • ${hrs.toFixed(1)}h`;
-    return `Live Log • ${(hrs / 24).toFixed(1)}d`;
-  }
-
+  /** Opens a link: an item is already chosen, `ts` is optional. */
   jump(horizon, ts) {
-    this.activeHorizon = horizon;
-    this.eventTs = ts;
-    if (ts && ts < this.historyData.labels.at(-1) - 86400) this.activePeriod = 'all';
-    this.emitState();
-    this.setData(this.historyData, this.selectedItem);
-    this.mountEl.scrollIntoView({block:'start'});
+    this.forget();
+    this.horizon = horizon;
+    if (ts) {
+      this.mark = findMark(this.marks(), ts);
+      if (!this.mark) this.lost = ts;
+      this.period = periodFor(ts, this.historyData.labels.at(-1), this.period);
+    }
+    this.changed();
+    this.renderShell();
+    this.updateChart();
+    if (this.mark) this.inspect();
+    this.mountEl.scrollIntoView({ block: 'start' });
   }
 
-  getLatestScoreAndTier(code) {
-    const it = this.historyData?.items?.[code];
-    if (!it) return { score: null, tier: 0 };
-    const sArr = this.activeHorizon === '6h' ? it.s6 : it.s24;
-    const tArr = this.activeHorizon === '6h' ? it.t6 : it.t24;
-    if (!Array.isArray(sArr)) return { score: null, tier: 0 };
-    for (let i = sArr.length - 1; i >= 0; i--) {
-      if (sArr[i] !== null && sArr[i] !== undefined) {
-        return { score: Number(sArr[i]), tier: Number(tArr?.[i] ?? 0) };
-      }
-    }
-    return { score: null, tier: 0 };
+  select(mark) {
+    this.lost = null;
+    this.mark = mark;
+    this.syncUrl();
+    this.plot?.select(mark);
+    this.updateNav();
+    this.inspect();
   }
 
   renderShell() {
-    this.cleanActions?.();
-    if (!this.mountEl) return;
-
-    const labels = this.historyData?.labels || [];
-    const codes = this.getAvailableItemCodes();
-
-    if (!this.historyData || !labels.length || !codes.length) {
-      this.mountEl.innerHTML = `
-        <div class="chart-panel" style="padding:20px;text-align:center">
-          <div style="font-size:0.88rem;font-weight:600;color:var(--text-primary);margin-bottom:4px">
-            Live Forecast History
-          </div>
-          <div class="text-muted" style="font-size:0.78rem">
-            Live history chart will appear automatically once the next 10-minute data update publishes <code>analytics_history.json</code>.
-          </div>
-        </div>
-      `;
+    const focused = this.mountEl.contains(document.activeElement) ? document.activeElement.dataset.fhc : null;
+    this.closeFull?.();
+    this.plot?.destroy();
+    this.plot = null;
+    const codes = this.codes();
+    if (!codes.length || !this.historyData.labels.length) {
+      this.mountEl.innerHTML = '<div class="chart-panel"><p class="text-muted">Signal history appears after the next update.</p></div>';
       return;
     }
-
-    const periodBtns = this.periods
-      .map(
-        (p) => `
-        <button type="button" class="filter-pill ${p.key === this.activePeriod ? 'active' : ''}" data-fhc-period="${p.key}">
-          ${escapeHtml(p.label)}
-        </button>`
-      )
-      .join('');
-
-    const horizonBtns = [
-      { key: '24h', label: '24h Sig' },
-      { key: '6h', label: '6h Sig' },
-    ]
-      .map(
-        (h) => `
-        <button type="button" class="filter-pill ${h.key === this.activeHorizon ? 'active' : ''}" data-fhc-horizon="${h.key}">
-          ${escapeHtml(h.label)}
-        </button>`
-      )
-      .join('');
-
-
-    const chipsHtml = codes
-      .map((code) => {
-        const meta = store.getItemMeta(code);
-        const isSelected = code === this.selectedItem;
-        const { score, tier } = this.getLatestScoreAndTier(code);
-        const valCls = tier >= 1 ? 'text-buy' : tier <= -1 ? 'text-sell' : 'text-muted';
-        return `
-          <button
-            type="button"
-            class="chart-item-chip ${isSelected ? 'is-selected' : 'is-radio-dim'}"
-            data-fhc-item="${escapeHtml(code)}"
-            style="--chip-color: ${escapeHtml(meta.color)}"
-            title="Inspect live forecast history for ${escapeHtml(meta.name)}"
-          >
-            <span class="chart-chip-bar" style="background:${escapeHtml(meta.color)}"></span>
-            <img src="assets/${escapeHtml(code)}.webp" alt="" class="chart-chip-icon" loading="lazy" />
-            <span class="chart-chip-name">${renderItemName(meta)}</span>
-            <span class="chart-chip-val mono ${valCls}" data-fhc-chip-val="${escapeHtml(code)}">
-              ${score !== null ? this.formatSigned(score, 2) : '—'}
-            </span>
-          </button>
-        `;
-      })
-      .join('');
-
-    this.mountEl.innerHTML = `
-      <div class="chart-panel">
-        <div class="chart-header">
-          <div class="chart-title-group">
-            <div class="chart-title fhc-title" data-role="fhc-title"></div>
-            <span class="chart-scrub-badge mono" data-role="scrub-time">${escapeHtml(this.formatLogSpan(labels))}</span>
-          </div>
-          <div class="chart-controls">
-            <div class="filter-pills" data-role="periods">${periodBtns}</div>
-            <div class="filter-pills" data-role="horizons">${horizonBtns}</div>
-
-          </div>
-        </div>
-
-        <div class="event-pin"></div><div class="history-plot" aria-label="Price &amp; Signals"></div><div class="performance"></div>
-        <div class="chart-chips-grid" data-role="chips-grid">
-          ${chipsHtml}
-        </div>
+    const pill = (kind, value, label, on) =>
+      `<button type="button" data-fhc="${kind}-${value}" data-${kind}="${value}" aria-pressed="${on}">${label}</button>`;
+    this.mountEl.innerHTML = `<div class="chart-panel sig-chart">
+      <div class="sig-top">
+        <label class="item-pick"><img src="assets/${encodeURIComponent(this.item)}.webp" alt="" width="20" height="20">
+          <select data-fhc="item" aria-label="Item">${codes.map(code =>
+            `<option value="${escapeHtml(code)}" ${code === this.item ? 'selected' : ''}>${escapeHtml(store.getItemMeta(code).name)}</option>`).join('')}</select></label>
+        <div class="segments" role="group" aria-label="Signal model">${['6h', '24h'].map(h => pill('horizon', h, h, h === this.horizon)).join('')}</div>
+        <button type="button" class="action sig-full" data-fhc="full"></button>
       </div>
-    `;
-
-    this.syncTitleAndChips();
-    this.bindEvents();
-    chartActions(this);
-  }
-
-  syncTitleAndChips() {
-    const titleEl = this.mountEl.querySelector('[data-role="fhc-title"]');
-    if (titleEl && this.selectedItem) {
-      const meta = store.getItemMeta(this.selectedItem);
-      titleEl.innerHTML = `
-        <img src="assets/${escapeHtml(this.selectedItem)}.webp" alt="" class="fhc-title-icon" />
-        <span>Forecast History — ${escapeHtml(meta.name)}</span>
-      `;
-    }
-
-    this.mountEl.querySelectorAll('[data-fhc-item]').forEach((el) => {
-      const code = el.dataset.fhcItem;
-      const isSelected = code === this.selectedItem;
-      el.classList.toggle('is-selected', isSelected);
-      el.classList.toggle('is-radio-dim', !isSelected);
-
-      const valEl = el.querySelector(`[data-fhc-chip-val="${CSS.escape(code)}"]`);
-      if (valEl) {
-        const { score, tier } = this.getLatestScoreAndTier(code);
-        valEl.textContent = score !== null ? this.formatSigned(score, 2) : '—';
-        valEl.classList.remove('text-buy', 'text-sell', 'text-muted');
-        valEl.classList.add(tier >= 1 ? 'text-buy' : tier <= -1 ? 'text-sell' : 'text-muted');
-      }
+      <div class="sig-readout"><time></time><span></span><b></b></div>
+      <div class="history-plot"></div>
+      <div class="sig-range">
+        <div class="segments" role="group" aria-label="Period">${PERIODS.map(p => pill('period', p.key, p.label, p.key === this.period)).join('')}</div>
+        <div class="sig-nav"><button type="button" class="action" data-fhc="prev" aria-label="Previous signal">‹</button>
+          <span aria-live="polite"></span><button type="button" class="action" data-fhc="next" aria-label="Next signal">›</button></div>
+      </div>
+      <div class="sig-result" aria-live="polite"></div></div>`;
+    const find = q => this.mountEl.querySelector(q);
+    find('select').onchange = e => this.selectItem(e.target.value);
+    this.mountEl.querySelectorAll('[data-horizon]').forEach(el => el.onclick = () => {
+      if (el.dataset.horizon === this.horizon) return;
+      this.forget();
+      this.horizon = el.dataset.horizon;
+      this.remember();
+      this.updateChart();
     });
-  }
-
-  bindEvents() {
-    this.mountEl.querySelectorAll('[data-fhc-period]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.activePeriod = btn.dataset.fhcPeriod;
-        this.mountEl
-          .querySelectorAll('[data-fhc-period]')
-          .forEach((b) => b.classList.toggle('active', b === btn));
-        this.emitState();
-        this.updateChart();
-      });
+    this.mountEl.querySelectorAll('[data-period]').forEach(el => el.onclick = () => {
+      this.period = el.dataset.period;
+      this.remember();
+      this.updateChart();
     });
-
-    this.mountEl.querySelectorAll('[data-fhc-horizon]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.eventTs=null;
-        this.clearUrlTs();
-        this.activeHorizon = btn.dataset.fhcHorizon;
-        this.mountEl
-          .querySelectorAll('[data-fhc-horizon]')
-          .forEach((b) => b.classList.toggle('active', b === btn));
-        this.emitState();
-        this.syncTitleAndChips();
-        this.updateChart();
-      });
-    });
-
-    this.mountEl.querySelectorAll('[data-fhc-item]').forEach(btn=>{
-      btn.onclick=()=>this.selectItem(btn.dataset.fhcItem);
-    });
+    find('[data-fhc=prev]').onclick = () => this.step(-1);
+    find('[data-fhc=next]').onclick = () => this.step(1);
+    bindFullscreen(this, find('.sig-full'));
+    if (focused) find(`[data-fhc="${focused}"]`)?.focus({ preventScroll: true });
   }
 
   updateChart() {
-    this.token=Symbol();
-    const plot=this.mountEl.querySelector('.history-plot');
-    if(!plot)return;
-    const h=this.activeHorizon;
-    this.mountEl.querySelector('.performance').replaceChildren();
-    const event=this.mountEl.querySelector('.event-pin');
-    if(this.eventTs) {
-      event.innerHTML=`<span>Selected event · ${stamp(this.eventTs)} · ${h}</span><button type="button" class="action pin-close" aria-label="Clear selected event">×</button>`;
-      event.querySelector('button').onclick=()=>{
-        this.eventTs=null;
-        this.clearUrlTs();
-        this.updateChart();
-      };
-    } else {
-      event.replaceChildren();
-    }
-    this.highlight=signalPlot(plot,this.historyData,this.selectedItem,h,
-      this.periods.find(p=>p.key===this.activePeriod)?.hours,
-      {eventTs:this.eventTs,onMarker:marker=>this.inspect(marker)});
-    const widen=plot.querySelector('[data-widen]');
-    if(widen)widen.onclick=()=>this.mountEl.querySelector('[data-fhc-period="7d"]').click();
+    const box = this.mountEl.querySelector('.history-plot');
+    if (!box) return;
+    for (const kind of ['horizon', 'period']) this.mountEl.querySelectorAll(`[data-${kind}]`).forEach(el =>
+      el.setAttribute('aria-pressed', String(el.dataset[kind] === this[kind])));
+    if (this.mark) this.mark = this.marks().find(m => m[0] === this.mark[0] && m[1] === this.mark[1]) || null;
+    this.plot = signalPlot(box, this.historyData, this.item, this.horizon, PERIODS.find(p => p.key === this.period).hours, {
+      selected: this.mark,
+      onCursor: point => this.readout(point),
+      onSelect: mark => this.select(mark),
+    });
+    if (this.lost) this.plot?.goTo(this.lost);
+    this.updateNav();
+    if (!this.mark) this.renderResult();
   }
 
-  async inspect(marker) {
-    const [time,kind]=marker, code=this.selectedItem,h=this.activeHorizon;
-    const token=this.token=Symbol();
-    let panel=this.mountEl.querySelector('.performance');
-    panel.textContent='Loading signal…';
-    let data;
+  readout({ ts, missing, mid, tier }) {
+    const box = this.mountEl.querySelector('.sig-readout');
+    const [time, price, signal] = box.children;
+    time.textContent = stamp(ts);
+    price.innerHTML = missing ? 'No data at this time' : `Price <b>${midText(mid)}</b>`;
+    signal.className = tone(tier);
+    signal.textContent = missing || tier == null ? '' : tierArrow(tier);
+    signal.title = missing || tier == null ? '' : tierWord(tier);
+    if (this.plot && !this.mark) this.updateNav();
+  }
+
+  signals() {
+    return signalList(this.marks(), this.plot.from, this.all);
+  }
+
+  updateNav() {
+    if (!this.plot) return;
+    const found = this.signals(), at = this.mark?.[0] ?? this.plot.cursorTime();
+    this.mountEl.querySelector('.sig-nav span').textContent = signalCounter(found, this.mark);
+    this.mountEl.querySelector('[data-fhc=prev]').disabled = !stepSignal(found.list, at, -1);
+    this.mountEl.querySelector('[data-fhc=next]').disabled = !stepSignal(found.list, at, 1);
+  }
+
+  step(direction) {
+    const mark = stepSignal(this.signals().list, this.mark?.[0] ?? this.plot.cursorTime(), direction);
+    if (mark) this.select(mark);
+  }
+
+  renderResult(html = '') {
+    const panel = this.mountEl.querySelector('.sig-result');
+    panel.innerHTML = this.lost ? '<p>Signal details unavailable</p>' : html;
+    return panel;
+  }
+
+  async inspect() {
+    const mark = this.mark, token = this.token = Symbol(), { item, horizon } = this;
+    const current = () => token === this.token && this.mountEl.isConnected;
+    // The previous result stays readable until the next one is ready.
+    if (!this.mountEl.querySelector('.sig-result').firstChild) this.renderResult('<p>Loading signal…</p>');
+    let rows;
     try {
-      const [base,extra]=await store.paired('analytics_history.json','signal_performance.json',this.historyData,{
-        onRetry:()=>{
-          if(token===this.token) panel.textContent='Snapshot updating, syncing signal details…';
-        },
+      const [base, extra] = await store.paired('analytics_history.json', 'signal_performance.json', this.historyData, {
+        onRetry: () => { if (current()) this.renderResult('<p>Snapshot is updating…</p>'); },
       });
-      if(token!==this.token)return;
-      if(this.historyData!==base) {
-        this.historyData=base;
+      if (!current()) return;
+      if (base !== this.historyData) {
+        this.historyData = base;
         this.onHistory?.(base);
         this.updateChart();
-        this.token=token;
-        panel=this.mountEl.querySelector('.performance');
+        if (!this.mark) return;
       }
-      data=extra.items[code][h];
-    } catch (err) {
-      if(token!==this.token)return;
-      panel.innerHTML=err?.code==='SNAPSHOT_CHANGED'
-        ?'<div class="perf-sub">Market history is updating to a newer snapshot. Please retry in a moment.</div><button type="button" class="action" style="margin-top:6px">Retry signal details</button>'
-        :'<button type="button" class="action">Retry signal details</button>';
-      panel.querySelector('button').onclick=()=>this.inspect(marker);
+      rows = extra.items[item]?.[horizon] || [];
+    } catch {
+      if (!current()) return;
+      this.renderResult('<button type="button" class="action">Retry signal details</button>').firstChild.onclick = () => this.inspect();
       return;
     }
-    const rows=data.filter(r=>kind===3?r[4]===time && r[5]==='neutral' && r[1]!=='chg':r[0]===time);
-    const pct=n=>Number.isFinite(n)?(n>0?'+':'')+n.toFixed(2)+'%':'—';
-    const status={with_only:'With first',with_then_against:'With first → Later against',against_first:'Against first',pending:'Pending',missing:'Missing',no_crossing:'No crossing'};
-    const ends={active:'Still active',horizon_cap:'Horizon reached',gap:'Incomplete phase',neutral:'Faded',reversal:'Reversed'};
-    const moveLabels={neutral:'At fade',active:'Current move',reversal:'At reversal',horizon_cap:'At horizon'};
-    const body=rows.map(r=>{
-      const [t,k,v,mid,end,reason,close,move,hi,ht,lo,lt,result,cross,parent]=r;
-      const moveCls=Number.isFinite(move)?(move>0?'text-buy':move<0?'text-sell':''):'';
-      const outcomeCls=result==='with_only'?'text-buy':result==='against_first'?'text-sell':result==='with_then_against'?'text-btc':'text-secondary';
-      const moveLabel=moveLabels[reason]||'At phase end';
-      const afterFade=cross && end && cross>end
-        ?`<details class="perf-after-fade"><summary>After fade</summary><p>Evaluated over the full ${h} window from ${stamp(t)}. The ±0.5% boundary was crossed at ${stamp(cross)}, after fading at ${stamp(end)}.</p></details>`
-        :'';
-      return `<article><strong class="perf-entry-title">${['↓↓','↓','•','↑','↑↑'][v+2]} ${k==='reg'?'Regular':k==='str'?'Strong':'Level change only'}</strong>
-        <div class="perf-rows">
-          <div class="perf-row"><span>Issued</span><span class="mono">${stamp(t)} · Mid ${midText(mid)} ₿</span></div>
-          ${parent != null ? `<div class="perf-row"><span>Run started</span><span class="mono">${stamp(parent)}</span></div>` : ''}
-          <div class="perf-row"><span>${ends[reason]}</span><span class="mono">${stamp(end)} · ${duration(end - t)}</span></div>
-          <div class="perf-row"><span>${moveLabel}</span><b class="mono ${moveCls}">Mid ${midText(close)} ₿ · ${pct(move)}</b></div>
-          <div class="perf-row"><span>Best</span><span class="mono text-buy">${pct(hi)} · ${stamp(ht)}</span></div>
-          <div class="perf-row"><span>Worst</span><span class="mono text-sell">${pct(lo)} · ${stamp(lt)}</span></div>
-        </div>
-        ${result?`<div class="perf-outcome ${outcomeCls}">${h} · ±0.5% · ${status[result]} ${cross?'· '+stamp(cross):''}${afterFade}</div>`:''}</article>`;
-    }).join('');
-    panel.innerHTML=`<div class="perf-head"><div><strong>Signal Performance</strong>
-      <div class="perf-sub">${escapeHtml(store.getItemMeta(code).name)} · ${h} ${kind===3?'· Faded '+stamp(time):''}</div></div>
-      <button type="button" class="action perf-close" aria-label="Close signal details">×</button></div>
-      ${body||'No recorded entry ended here within the horizon.'}
-      <small>Signed mid-price moves include the last phase observation. Spread and execution excluded.</small>`;
-    if(rows.length)this.highlight?.(rows[0][0],rows[0][4],marker);
-    else this.highlight?.(time,time,marker);
-    if (panel.getBoundingClientRect().top > innerHeight - 90) panel.scrollIntoView({block:'nearest'});
-    panel.querySelector('button').onclick=()=>{
-      panel.replaceChildren();
-      this.highlight?.(time,time,null);
-      const svg=this.mountEl.querySelector('.signal-plot');
-      const pick=this.mountEl.querySelector('.history-plot select');
-      if(pick) pick.value='';
-      svg.focus({preventScroll:true});
-      svg.scrollIntoView({block:'nearest'});
+    this.showResult(rowsFor(rows, mark, this.marks()));
+  }
+
+  showResult(rows) {
+    const line = (label, value) => `<div class="perf-row"><span>${label}</span><span>${value}</span></div>`;
+    const body = rows.map(row => {
+      const [t, , , mid, , , , , , ht, , lt, , , parent] = row;
+      const { title, outcome, tone: color, path, late } = describeSignal(row, this.horizon);
+      return `<article><strong>${title}</strong><p class="sig-outcome ${color}">${outcome}</p>
+        ${path ? `<p>${path}</p>` : ''}${late ? `<p>${late}</p>` : ''}
+        <div class="sig-facts" ${this.details ? '' : 'hidden'}>${line('Issued', stamp(t))}${line('Price at start', midText(mid))}
+          ${parent != null && parent !== t ? line('Series started', stamp(parent)) : ''}
+          ${ht ? line('Best moment', stamp(ht)) : ''}${lt ? line('Worst moment', stamp(lt)) : ''}</div></article>`;
+    }).join('') || '<p>Signal details unavailable</p>';
+    const panel = this.renderResult(`<button type="button" class="action sig-close" data-fhc="close" aria-label="Close signal details">×</button>${body}
+      <button type="button" class="sig-more" data-fhc="more" aria-expanded="${this.details}">Details</button>
+      <div class="sig-facts" ${this.details ? '' : 'hidden'}>
+        <div class="segments" role="group" aria-label="Signals to step through"><button type="button" data-all="" aria-pressed="${!this.all}">Strong</button>
+          <button type="button" data-all="1" aria-pressed="${this.all}">All signals</button></div>
+        <small>Moves use the middle of Bid and Ask. The spread is not included.</small></div>`);
+    panel.querySelector('.sig-close').onclick = () => {
+      this.forget();
+      this.syncUrl();
+      this.plot.select(null);
+      this.updateNav();
+      this.renderResult();
+      this.plot.focus();
     };
+    panel.querySelector('.sig-more').onclick = e => {
+      this.details = !this.details;
+      e.currentTarget.setAttribute('aria-expanded', String(this.details));
+      panel.querySelectorAll('.sig-facts').forEach(el => { el.hidden = !this.details; });
+    };
+    panel.querySelectorAll('[data-all]').forEach(el => el.onclick = () => {
+      this.all = !!el.dataset.all;
+      panel.querySelectorAll('[data-all]').forEach(b => b.setAttribute('aria-pressed', String(b === el)));
+      this.updateNav();
+    });
   }
 }

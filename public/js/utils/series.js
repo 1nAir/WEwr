@@ -36,12 +36,17 @@ export function change(values) {
   };
 }
 
-/** Longest silence that still counts as one line. Archived samples are 2 to 6 hours apart. */
+/**
+ * Longest silence that still counts as one line, for the step that ends at index i.
+ * Live samples are 10 minutes apart, archived ones 2 to 6 hours, and one chart can show both.
+ */
 export function lineGap(times) {
-  const steps = [];
-  for (let i = 1; i < times.length; i++) steps.push(times[i] - times[i - 1]);
-  steps.sort((a, b) => a - b);
-  return Math.max(1800, 1.5 * (steps[steps.length >> 1] || 0));
+  return i => {
+    const steps = [];
+    for (let k = Math.max(1, i - 4); k <= Math.min(times.length - 1, i + 4); k++) steps.push(times[k] - times[k - 1]);
+    steps.sort((a, b) => a - b);
+    return Math.max(1800, 1.5 * (steps[steps.length >> 1] || 0));
+  };
 }
 
 /**

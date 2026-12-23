@@ -1,6 +1,7 @@
 import { ForecastHistoryChart } from '../components/forecastHistoryChart.js';
 import { age, tier } from './favoritesView.js';
 import { store } from '../store.js';
+import { PERIODS, readPref } from '../utils/signals.js';
 import { keepPlace, refreshHistory } from '../utils/dom.js';
 import {
   formatPrice,
@@ -29,9 +30,9 @@ export class AnalyticsView {
     this.historyChart = null;
     this.chartState = {
       item: null,
-      period: '7d',
-      horizon: '24h',
-
+      ...readPref(store.prefs.chartPrefs, 'signals', {
+        period: ['7d', PERIODS.map(p => p.key)], horizon: ['24h', ['6h', '24h']],
+      }),
     };
   }
 
@@ -87,10 +88,14 @@ export class AnalyticsView {
     this.chartState.item = code;
     if (['24h','3d','7d','30d','all'].includes(params.get('period'))) this.chartState.period=params.get('period');
     this.filter = 'all';
-    this.expandedItems.add(code);
+    const h = params.get('horizon'), linked = ['6h','24h'].includes(h);
+    if (!linked) this.expandedItems.add(code);
+    if (this.historyChart) {
+      this.historyChart.forget();
+      Object.assign(this.historyChart, { item: code, period: this.chartState.period });
+    }
     this.render();
-    const h = params.get('horizon');
-    if (['6h','24h'].includes(h)) {
+    if (linked) {
       this.pendingJump = [h, Number(params.get('ts'))];
       this.jump();
     } else {
@@ -329,29 +334,20 @@ export class AnalyticsView {
   }
 
   mountHistoryChart() {
-    if (this.historyChart) {
-      this.historyChart.destroy();
-      this.historyChart = null;
-    }
     const chartMount = this.mountEl.querySelector('#analytics-history-chart-mount');
     if (!chartMount) return;
     if (!this.historyData) {
       chartMount.textContent = 'Loading history…';
       return;
     }
-
     const topItem = this.getFilteredSortedItems()[0]?.code || this.getAllItemsList()[0]?.code || null;
-    this.historyChart = new ForecastHistoryChart({
-      mountEl: chartMount,
-      initialItem: this.chartState.item || topItem,
-      initialPeriod: this.chartState.period,
-      initialHorizon: this.chartState.horizon,
-      onHistory: data => { this.historyData=data; },
-      onStateChange: (st) => {
-        this.chartState = { ...this.chartState, ...st };
-      },
+    this.historyChart ||= new ForecastHistoryChart({
+      ...this.chartState,
+      item: this.chartState.item || topItem,
+      onHistory: data => { this.historyData = data; },
+      onStateChange: state => { Object.assign(this.chartState, state); },
     });
-    this.historyChart.setData(this.historyData, topItem);
+    this.historyChart.mountAt(chartMount, this.historyData, topItem);
   }
 
   renderFilterPill(id, label, count) {

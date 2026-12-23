@@ -146,8 +146,8 @@ summary::-webkit-details-marker { display:none; }
 .way,.watchlist {max-width:1120px; margin:auto; font-variant-numeric:tabular-nums}
 .way {max-width:680px}
 .way-controls,.market-extra {display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:8px;margin:12px 0}
-.way-controls label,.watch-tools,.market-head span,.plot-key,.plot-dates,.way-safe,.market-head,.market-pair,.segments {display:flex;align-items:center;gap:6px}
-.way-controls select,.history-plot select {width:100%;min-width:0;max-width:100%;min-height:38px;border:1px solid var(--border-default);border-radius:8px;background:var(--bg-elevated);color:var(--text-primary);padding:6px}
+.way-controls label,.watch-tools,.market-head span,.way-safe,.market-head,.market-pair,.segments {display:flex;align-items:center;gap:6px}
+.way-controls select {width:100%;min-width:0;max-width:100%;min-height:38px;border:1px solid var(--border-default);border-radius:8px;background:var(--bg-elevated);color:var(--text-primary);padding:6px}
 .segments {border-radius:10px;padding:3px;background:#090d16;gap:3px}
 .segments button,.market-head {color:var(--text-secondary);background:transparent;font:inherit;border:0;cursor:pointer}
 .segments button {flex:1;min-height:36px;border-radius:7px;padding:4px;font-weight:600}
@@ -155,7 +155,7 @@ summary::-webkit-details-marker { display:none; }
 .way .ratio {height:10px}
 .way-columns {display:grid;grid-template-columns:repeat(3,1fr);text-align:center;font-size:clamp(11px,3vw,14px);color:var(--text-secondary);margin:14px 0}
 .way-columns b {display:block;font-size:clamp(18px,5vw,24px);margin:6px 0}
-.way-safe,.market-head,.market-pair,.plot-key,.plot-dates {justify-content:space-between}
+.way-safe,.market-head,.market-pair {justify-content:space-between}
 .way-safe {padding:12px;background:var(--bg-elevated);border-radius:9px}
 .way details,.market-extra {border-top:1px solid var(--border-default);padding-top:10px;margin-top:12px}
 .event-row time small {display:block;font-size:10px}
@@ -178,37 +178,6 @@ summary::-webkit-details-marker { display:none; }
 .price-view,.history-plot {min-width:0;margin:8px 0}
 .signal-plot {display:block;width:100%;font-size:10px;touch-action:pan-y}
 .signal-plot[role] {cursor:crosshair}
-.history-plot [data-point] {cursor:pointer}
-.plot-key,.plot-dates,.plot-readout,.plot-empty {color:var(--text-muted);font-size:11px}
-.plot-key span:first-child,.plot-readout span:first-of-type b {color:#8dccff}
-.plot-key span:last-child,.plot-readout span:last-of-type b {color:#efbc67}
-.plot-readout {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;background:#191f30;border-radius:9px;padding:8px;margin:6px 0;color:#bdc7da;font-size:12px;font-variant-numeric:tabular-nums}
-.plot-readout time {color:#eee}
-.plot-readout div {flex:1 0 100%;display:flex;align-items:center;gap:5px}
-.plot-readout i {flex:1;position:relative;border-radius:3px;height:5px;background:linear-gradient(90deg,#59c7ac var(--bp),#404964 var(--bp))}
-.plot-readout i:after {content:"";position:absolute;left:50%;top:-2px;height:9px;border-left:1px solid white}
-.event-pin:not(:empty) {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  padding: 7px 10px; margin-bottom: 6px;
-  border: 1px solid #424c70; background: #161d2e; border-radius: 9px;
-  font-size: 12px; color: var(--text-primary);
-}
-.event-pin .pin-close, .perf-close {
-  flex: none; min-width: 28px; min-height: 28px; padding: 0 6px; line-height: 1;
-  font-size: 15px; display: inline-flex; align-items: center; justify-content: center;
-}
-.performance:not(:empty) {
-  padding: 10px 12px; border: 1px solid #424c70; background: #161d2e;
-  border-radius: 10px; font-size: 12.5px; line-height: 1.45;
-}
-.perf-head {
-  display: flex; align-items: flex-start; justify-content: space-between; gap: 8px;
-}
-.perf-head > div { min-width: 0; }
-.perf-head strong { display: block; font-size: 13px; color: var(--text-primary); }
-.perf-sub { font-size: 11.5px; color: var(--text-secondary); }
-.performance article { border-top: 1px solid #2c354c; margin-top: 8px; padding-top: 8px; }
-.perf-entry-title { display: block; margin-bottom: 4px; color: var(--text-primary); }
 .perf-rows { display: grid; gap: 3px; }
 .perf-row {
   display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
@@ -216,15 +185,6 @@ summary::-webkit-details-marker { display:none; }
 }
 .perf-row > span:first-child { flex-shrink: 0; }
 .perf-row > span:last-child, .perf-row > b { text-align: right; color: var(--text-primary); }
-.perf-outcome {
-  margin-top: 6px; padding: 5px 8px; border-radius: 7px;
-  background: rgba(255,255,255,0.04); border: 1px solid var(--border-subtle);
-  font-size: 11.5px; font-weight: 600;
-}
-.performance small { display: block; margin-top: 6px; color: var(--text-muted); font-size: 11px; }
-.history-plot,.performance {flex-shrink:0}
-.history-plot select {background-color:#1b2030}
-.chart-expanded .history-plot {max-width:1100px;width:100%;margin:auto}
 @media(max-width:480px){
   .review-panel.watchlist {padding:6px;border:0;background:transparent}
   .watchlist .market-card {padding:8px}
@@ -325,11 +285,6 @@ summary::-webkit-details-marker { display:none; }
 }
 .event-row-sub span:nth-child(3) { color: var(--color-pp); text-align: right; padding-right: 8px; }
 .event-row-sub:hover { background: var(--bg-hover); }
-.perf-after-fade {
-  margin-top: 4px; font-weight: 400; font-size: 11px; color: var(--text-secondary);
-}
-.perf-after-fade summary { cursor: pointer; color: var(--text-primary); padding: 2px 0; }
-.perf-after-fade p { margin: 4px 0 2px; line-height: 1.4; }
 .market-sig-left { display: inline-flex; align-items: center; gap: 5px; }
 .market-now-tag {
   font-size: 10px; font-weight: 600; line-height: 1;
@@ -353,3 +308,61 @@ summary::-webkit-details-marker { display:none; }
 .drawer-container > .drawer-cross-links { margin-top:0; }
 .guide-formulas summary { cursor:pointer; padding:6px 0; color:var(--accent-primary-hover); }
 .guide-formulas > div { margin-top:8px; }
+
+/* Signal chart: price, signal lane, period and the result of one signal */
+.price-view { height:180px; }
+/* The drawing must not hold its box open, or the chart could never shrink. */
+.history-plot, .price-view { position:relative; }
+.history-plot > .signal-plot, .price-view > .signal-plot { position:absolute; inset:0; }
+.signal-plot text { fill:#8b98b0; font:500 11px var(--font-sans); font-variant-numeric:tabular-nums; }
+.signal-plot:focus-visible { outline:2px solid var(--accent-primary-hover); outline-offset:2px; border-radius:6px; }
+.sig-chart { display:flex; flex-direction:column; gap:8px; padding:12px; }
+.sig-top, .sig-readout, .sig-range, .sig-nav, .item-pick { display:flex; align-items:center; gap:8px; }
+.sig-top { justify-content:space-between; }
+.item-pick { position:relative; min-width:0; }
+.item-pick img { position:absolute; left:10px; pointer-events:none; }
+.item-pick select {
+  appearance:none; min-height:38px; max-width:100%; padding:6px 28px 6px 38px; font:600 14px var(--font-sans); color:var(--text-primary);
+  border:1px solid var(--border-default); border-radius:8px; cursor:pointer; text-overflow:ellipsis;
+  background:#1b2030 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0h10L5 6z' fill='%23bdc7da'/%3E%3C/svg%3E") no-repeat right 10px center;
+}
+.item-pick option { background:#1b2030; }
+.sig-top .segments { flex:0 0 auto; }
+.sig-top .segments button { min-width:44px; }
+.sig-full { min-width:38px; min-height:38px; padding:4px; }
+.sig-readout { min-height:20px; justify-content:space-between; font-size:13px; color:var(--text-secondary); font-variant-numeric:tabular-nums; }
+.sig-readout span b { color:var(--text-primary); }
+.sig-readout > b { min-width:26px; text-align:right; }
+.sig-chart .history-plot { height:270px; margin:0; overflow:hidden; }
+.sig-range { justify-content:space-between; flex-wrap:wrap; }
+.sig-range .segments { flex:1 1 280px; max-width:340px; }
+.sig-nav { flex:0 1 auto; margin-left:auto; font-size:12.5px; color:var(--text-secondary); font-variant-numeric:tabular-nums; }
+.sig-nav .action { min-width:40px; min-height:36px; padding:0; font-size:18px; line-height:1; }
+.sig-nav .action:disabled { opacity:.35; cursor:default; }
+.sig-nav span { min-width:92px; text-align:center; }
+.sig-result:empty { display:none; }
+.sig-result { position:relative; padding-top:10px; border-top:1px solid var(--border-subtle); font-size:13px; line-height:1.45; color:var(--text-secondary); }
+.sig-result p { margin:2px 0 0; }
+.sig-result article + article { margin-top:10px; padding-top:10px; border-top:1px solid var(--border-subtle); }
+.sig-result strong { color:var(--text-primary); font-size:14px; }
+.sig-result .sig-outcome { font-weight:600; }
+.sig-result .sig-outcome:not([class*=text-]) { color:var(--text-primary); }
+.sig-result article:first-of-type { padding-right:40px; }
+.sig-close { position:absolute; right:0; top:8px; min-width:36px; min-height:36px; padding:0; font-size:16px; }
+.sig-more { min-height:36px; padding:0; border:0; background:none; font:inherit; color:var(--accent-primary-hover); cursor:pointer; }
+.sig-more::after { content:' ▾'; }
+.sig-more[aria-expanded=true]::after { content:' ▴'; }
+.sig-facts:not([hidden]) { display:grid; gap:4px; margin-top:6px; }
+.sig-facts .segments { max-width:260px; }
+.sig-facts small { color:var(--text-muted); font-size:12px; }
+@media (min-width:769px) { .sig-chart .history-plot { height:330px; } }
+@media (max-width:480px) { .sig-range .segments { max-width:none; flex-basis:100%; } .sig-nav { margin:auto; } }
+.chart-expanded .sig-chart { min-height:100%; margin:0; border:0; }
+.chart-expanded .sig-chart > * { flex-shrink:0; }
+.chart-expanded .sig-chart .history-plot { height:auto; flex:1 0 62dvh; min-height:0; }
+@media (max-height:480px) and (orientation:landscape) {
+  .chart-expanded:has(.sig-chart) { padding-block:4px; }
+  .chart-expanded .sig-chart { padding:0 4px; gap:4px; display:grid; grid-template-columns:1fr auto; grid-template-rows:auto minmax(62dvh,1fr) auto auto; }
+  .chart-expanded .sig-chart > :nth-child(n+3) { grid-column:1/-1; }
+  .chart-expanded .sig-readout { gap:16px; }
+}

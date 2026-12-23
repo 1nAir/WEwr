@@ -145,8 +145,7 @@ export class FavoritesView {
     if(!this.series)return;
     const tag=card.querySelector('.market-now-tag');
     signalPlot(box,this.series,code,this.horizon,this.hours,{
-      mini:!card.classList.contains('expanded'),
-      onScrub:isPast=>{if(tag)tag.hidden=!isPast;},
+      onCursor:point=>{if(tag)tag.hidden=point.live;},
     });
   }
   render() {

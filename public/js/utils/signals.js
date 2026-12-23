@@ -1,0 +1,151 @@
+/**
+ * Signal history without the DOM: phases, navigation, chart range and the text of a result.
+ * A mark is [ts, kind, tier, mid]. Kinds: 0 Regular, 1 Strong, 2 level change, 3 faded.
+ */
+import { tierWord } from './series.js';
+
+const dt = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+export const stamp = t => t ? dt.format(t * 1000) : '—';
+
+export const PERIODS = [
+  { key: '24h', label: '24H', hours: 24 },
+  { key: '3d', label: '3D', hours: 72 },
+  { key: '7d', label: '7D', hours: 168 },
+  { key: '30d', label: '30D', hours: 720 },
+  { key: 'all', label: 'All', hours: 0 },
+];
+
+/** Stretches of one direction, joined across regular and strong levels. */
+export function phasesOf(zones) {
+  const out = [];
+  for (const [from, to, tier] of zones) {
+    if (!tier) continue;
+    const last = out.at(-1), sign = Math.sign(tier);
+    if (last && last.sign === sign && from - last.to <= 1800) last.to = to;
+    else out.push({ from, to, sign });
+  }
+  return out;
+}
+
+/** The watchlist file has levels only, so its zones are rebuilt from them. */
+export function zonesOf(times, tiers, gaps = new Set()) {
+  const out = [];
+  for (let i = 0; i < times.length; i++) {
+    const t = tiers[i];
+    if (!t) continue;
+    if (i && t === tiers[i - 1] && !gaps.has(i) && times[i] - times[i - 1] <= 1800) out.at(-1)[1] = times[i];
+    else out.push([times[i], times[i], t]);
+  }
+  return out;
+}
+
+export const phaseAt = (phases, t) => phases.find(p => t >= p.from && t <= p.to + 600) || null;
+
+/** The phase a mark belongs to. A fade is recorded one sample after its phase. */
+export const phaseOf = (phases, mark) => !mark ? null : mark[1] === 3
+  ? phases.findLast(p => p.to < mark[0] && mark[0] - p.to <= 1800) || null
+  : phases.find(p => mark[0] >= p.from && mark[0] <= p.to) || null;
+
+/**
+ * The signal that is open at this moment, Strong first. It walks back through the marks,
+ * because one signal can span a stretch without scores that splits its phase.
+ */
+export function startAt(marks, t = Infinity) {
+  let found = null;
+  for (let i = marks.length - 1; i >= 0; i--) {
+    const [ts, kind, tier] = marks[i];
+    if (ts > t) continue;
+    if (kind === 3) break;
+    if (kind === 2) continue;
+    if (found && Math.sign(found[2]) !== Math.sign(tier)) break;
+    if (kind === 1) return marks[i];
+    found ||= marks[i];
+  }
+  return found;
+}
+
+/** Marks that the arrows walk through. Without any strong signal they fall back to regular ones. */
+export function signalList(marks, from, all = false) {
+  const seen = marks.filter(m => m[0] >= from);
+  if (all) return { name: 'All', list: seen.filter(m => m[1] !== 2) };
+  const strong = seen.filter(m => m[1] === 1);
+  return strong.length ? { name: 'Strong', list: strong } : { name: 'Regular', list: seen.filter(m => m[1] === 0) };
+}
+
+/** Steps by time, so a mark outside the list still has neighbours in it. */
+export const stepSignal = (list, ts, direction) =>
+  (direction < 0 ? list.findLast(m => m[0] < ts) : list.find(m => m[0] > ts)) || null;
+
+export function signalCounter({ name, list }, selected) {
+  if (!list.length) return 'No signals';
+  const at = selected ? list.findIndex(m => m[0] === selected[0] && m[1] === selected[1]) : -1;
+  return `${name} · ${at < 0 ? '–' : at + 1} / ${list.length}`;
+}
+
+export function findMark(marks, ts) {
+  for (const kind of [1, 0, 3, 2]) {
+    const mark = marks.find(m => m[0] === ts && m[1] === kind);
+    if (mark) return mark;
+  }
+  return null;
+}
+
+/** Current range if the moment is at least an hour from its left edge, else the shortest that fits. */
+export function periodFor(ts, end, current) {
+  const fits = p => !p.hours || ts >= end - p.hours * 3600 + 3600;
+  const now = PERIODS.find(p => p.key === current);
+  return now && fits(now) ? now.key : PERIODS.find(fits).key;
+}
+
+/** Saved choices survive only when every field is still valid. */
+export function readPref(prefs, key, rules) {
+  const saved = prefs?.[key], out = {};
+  for (const [field, [fallback, allowed]] of Object.entries(rules)) {
+    out[field] = allowed.includes(saved?.[field]) ? saved[field] : fallback;
+  }
+  return out;
+}
+
+const size = n => { const a = Math.abs(n); return (a && a < 0.095 ? a.toFixed(2) : a.toFixed(1)) + '%'; };
+const flat = n => Math.abs(n) < 0.005;
+const side = (n, what) => `${size(n)} ${n > 0 ? 'with' : 'against'} ${what}`;
+const spell = s => { const m = Math.floor(s / 60); return m < 60 ? m + 'm' : m < 1440 ? Math.floor(m / 60) + 'h' : `${Math.floor(m / 1440)}d ${Math.floor(m / 60) % 24}h`; };
+
+/** Two plain sentences and a colour for one row of signal_performance.json. */
+export function describeSignal(row, horizon) {
+  const [t, kind, tier, , end, reason, , move, hi, , lo, , result, cross] = row;
+  const closes = t + parseInt(horizon, 10) * 3600;
+  const [outcome, tone] = kind === 'chg'
+    ? ['Signal strength changed. Results are tracked from the first signal', '']
+    : ({
+      with_only: ['Moved with the signal first', 'text-buy'],
+      with_then_against: ['With the signal first, then back against it', ''],
+      against_first: ['Moved against the signal first', 'text-sell'],
+      no_crossing: ['Stayed within ±0.5%', ''],
+      pending: [`Still open until ${stamp(closes)}`, ''],
+      missing: ['Price data has a gap in this window, so this signal is not counted', ''],
+    })[result] || ['Signal details unavailable', ''];
+  let path = '';
+  if (Number.isFinite(move) && Number.isFinite(hi) && Number.isFinite(lo)) {
+    const active = reason === 'active', capped = reason === 'horizon_cap';
+    const lead = active ? `Active ${spell(end - t)} so far, now ` : capped ? `Active for the full ${horizon}, ended ` : `Active ${spell(end - t)}, ended `;
+    path = lead + (flat(move) ? 'at the starting price. ' : side(move, 'the signal') + '. ');
+    path += flat(hi) && flat(lo) ? 'The price did not move.'
+      : flat(hi) ? `At worst ${size(lo)} against it, never with it.`
+        : flat(lo) ? `At best ${size(hi)} with it, never against it.`
+          : `At best ${size(hi)} with it, at worst ${size(lo)} against it.`;
+  }
+  const late = cross && end && cross > end && kind !== 'chg' ? `Crossed 0.5% after the signal ended, at ${stamp(cross)}.` : '';
+  return { title: `${tierWord(tier)} · ${stamp(t)}`, outcome, tone, path, late };
+}
+
+/** Rows to show for a mark. A fade can close a regular and a strong signal at once. */
+export function rowsFor(rows, mark, marks) {
+  const [ts, kind] = mark;
+  if (kind !== 3) return rows.filter(r => r[0] === ts);
+  const closed = rows.filter(r => r[4] === ts && r[5] === 'neutral' && r[1] !== 'chg');
+  if (closed.length) return closed;
+  // The window ended before the signal did, so the row stops at the window.
+  const start = startAt(marks, ts - 1);
+  return start ? rows.filter(r => r[0] === start[0] && r[1] !== 'chg') : [];
+}

@@ -35,8 +35,11 @@ assert.deepEqual(linePath(t, [1, 1, 1, 1, 1], id, id, 1800, new Set([2])).segmen
 assert.deepEqual(linePath(t, [1, 1, null, 1, 1], id, id, 1800, new Set([2])).segments, [[0, 1], [3, 4]]);
 assert.deepEqual(linePath(t, [null, 7, null, null, null], id, id).dots, [[600, 7]]);
 assert.equal(linePath(t, [null, null, null, null, null], id, id).d, '');
-assert.equal(lineGap(t), 1800);
-assert.equal(lineGap([0, 7200, 14400, 21600]), 10800);
+assert.equal(lineGap(t)(2), 1800);
+assert.equal(lineGap([0, 7200, 14400, 21600])(1), 10800);
+// Archived samples, then live ones, then a real silence: only the last one cuts the line
+const mixed = [...Array.from({ length: 8 }, (_, i) => i * 7200), ...Array.from({ length: 12 }, (_, i) => 57000 + i * 600), 80000, 80600, 81200, 81800, 82400];
+assert.deepEqual(linePath(mixed, mixed.map(() => 1), id, id, lineGap(mixed)).segments.map(s => s.length), [20, 5]);
 
 assert.deepEqual([0, 59, 3599, 3600, 86399, 86400, 260000].map(s => shortAge(s)), ['0m', '0m', '59m', '1h', '23h', '1d', '3d']);
 assert.equal(shortAge(7300, true), '≥2h');
@@ -102,4 +105,55 @@ try {
   globalThis.fetch = realFetch;
   store.clearCache();
 }
+// Signal phases, navigation and result texts
+{
+  const { describeSignal, findMark, periodFor, phaseOf, phasesOf, readPref, rowsFor, signalCounter, signalList, startAt, stepSignal, zonesOf } =
+    await import('../public/js/utils/signals.js');
+  const T = 1_790_000_000, h = n => T + n * 3600;
+  const zones = [[h(1), h(2), 1], [h(2) + 600, h(4), 2], [h(6), h(7), -1]];
+  const phases = phasesOf(zones);
+  assert.deepEqual(phases.map(p => [p.from, p.to, p.sign]), [[h(1), h(4), 1], [h(6), h(7), -1]]);
+  assert.deepEqual(zonesOf([0, 600, 1200, 1800, 9000], [1, 1, 0, 2, 2]), [[0, 600, 1], [1800, 1800, 2], [9000, 9000, 2]]);
+  const marks = [[h(1), 0, 1, 10], [h(2) + 600, 1, 2, 10], [h(3), 2, 1, 10], [h(4) + 600, 3, 0, 11], [h(6), 0, -1, 11], [h(7) + 600, 3, 0, 11]];
+  assert.equal(phaseOf(phases, marks[3]), phases[0]);
+  assert.equal(startAt(marks, h(4))[1], 1, 'Strong start wins');
+  assert.equal(startAt(marks, h(1) + 60)[1], 0, 'Only starts before the pointer');
+  assert.equal(startAt(marks, h(5)), null, 'Nothing is open after a fade');
+  assert.equal(startAt([[1, 1, 2, 1], [5, 0, -1, 1]], 6)[2], -1, 'A reversal closes the opposite signal');
+  const strong = signalList(marks, 0), all = signalList(marks, 0, true), regular = signalList(marks, h(5));
+  assert.deepEqual([strong.name, strong.list.length, all.list.length, regular.name, regular.list.length], ['Strong', 1, 5, 'Regular', 1]);
+  assert.equal(signalCounter(strong, marks[1]), 'Strong · 1 / 1');
+  assert.equal(signalCounter(strong, marks[3]), 'Strong · – / 1');
+  assert.equal(signalCounter({ name: 'Regular', list: [] }, null), 'No signals');
+  assert.equal(stepSignal(strong.list, marks[3][0], -1), marks[1], 'From a fade back to the strong signal before it');
+  assert.equal(stepSignal(strong.list, marks[3][0], 1), null);
+  assert.equal(stepSignal(strong.list, Infinity, -1), marks[1]);
+  assert.equal(findMark([[5, 2, 1, 1], [5, 3, 0, 1], [5, 0, 1, 1]], 5)[1], 0);
+  assert.equal(findMark(marks, 1), null);
+  const end = h(1000);
+  assert.equal(periodFor(end - 23.5 * 3600, end, '24h'), '3d', 'An hour of room at the left edge');
+  assert.equal(periodFor(end - 22 * 3600, end, '24h'), '24h');
+  assert.equal(periodFor(end - 22 * 3600, end, '30d'), '30d', 'A period that fits is kept');
+  assert.equal(periodFor(end - 900 * 3600, end, '7d'), 'all');
+  const rules = { period: ['7d', ['24h', '7d']], horizon: ['24h', ['6h', '24h']] };
+  assert.deepEqual(readPref({ signals: { period: '24h', horizon: 'x' } }, 'signals', rules), { period: '24h', horizon: '24h' });
+  assert.deepEqual(readPref({ signals: 5 }, 'signals', rules), { period: '7d', horizon: '24h' });
+  assert.deepEqual(readPref(undefined, 'signals', rules), { period: '7d', horizon: '24h' });
+
+  const row = (patch = {}) => Object.values({ t: h(1), k: 'str', v: -2, mid: 10, end: h(24), reason: 'neutral', close: 10, move: -1.9, hi: 0.3, ht: h(2), lo: -2.8, lt: h(9), result: 'against_first', cross: h(3), parent: null, ...patch });
+  let d = describeSignal(row(), '24h');
+  assert.equal(d.outcome, 'Moved against the signal first');
+  assert.equal(d.path, 'Active 23h, ended 1.9% against the signal. At best 0.3% with it, at worst 2.8% against it.');
+  assert.equal(d.late, '');
+  assert.match(describeSignal(row({ cross: h(24) + 600 }), '24h').late, /^Crossed 0\.5% after the signal ended, at /);
+  assert.match(describeSignal(row({ result: 'pending', reason: 'active' }), '24h').path, /^Active 23h so far, now 1\.9% against/);
+  assert.match(describeSignal(row({ result: 'pending' }), '24h').outcome, /^Still open until /);
+  assert.equal(describeSignal(row({ move: null, hi: null, lo: null, result: 'missing' }), '24h').path, '');
+  assert.match(describeSignal(row({ k: 'chg', result: null }), '24h').outcome, /^Signal strength changed/);
+  assert.equal(describeSignal(row({ move: 0.04, hi: 0.04, lo: 0 }), '6h').path, 'Active 23h, ended 0.04% with the signal. At best 0.04% with it, never against it.');
+  const rows = [row({ t: h(1), k: 'reg', end: h(4) + 600 }), row({ t: h(2) + 600, end: h(4) + 600 }), row({ t: h(3), k: 'chg', end: h(4) + 600 })];
+  assert.equal(rowsFor(rows, marks[3], marks).length, 2, 'A fade closes both runs');
+  assert.equal(rowsFor([row({ t: h(6), k: 'reg', end: h(6) + 60, reason: 'horizon_cap' })], marks[5], marks).length, 1, 'Window ended before the fade');
+}
+
 console.log('Series, freshness and slice replacement passed');
