@@ -353,6 +353,31 @@ def validate_exports(root):
             raise ValueError("Invalid signal records")
 
 
+def sync_revisions(root, keep=4):
+    summary_path = root / "summary.json"
+    if not summary_path.is_file():
+        return
+    stamp = read(summary_path).get("snapshot_ts")
+    if not isinstance(stamp, int) or isinstance(stamp, bool) or stamp <= 0:
+        return
+    rev_dir = root / "rev"
+    for name in ("signal_performance", "watchlist_history"):
+        src_file = root / f"{name}.json"
+        if not src_file.is_file():
+            continue
+        rev_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src_file, rev_dir / f"{name}_{stamp}.json")
+        prefix = f"{name}_"
+        entries = []
+        for f in rev_dir.glob(f"{prefix}*.json"):
+            suffix = f.stem[len(prefix):]
+            if suffix.isdigit():
+                entries.append((int(suffix), f))
+        entries.sort(key=lambda pair: pair[0], reverse=True)
+        for _, old_file in entries[keep:]:
+            old_file.unlink()
+
+
 def publish(job):
     dest = Path("data_branch/data_store")
     for attempt in range(3):
@@ -360,6 +385,7 @@ def publish(job):
         validate_exports(Path("public/data"))
         stage(Path("data_store"), dest, job)
         shutil.copytree("public/data", "data_branch/public/data", dirs_exist_ok=True)
+        sync_revisions(Path("data_branch/public/data"))
         git("add", "--sparse", "-A", "--", "data_store", "public/data")
         if not git("diff", "--cached", "--name-only"):
             return

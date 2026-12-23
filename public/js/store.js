@@ -94,17 +94,34 @@ class DataStore {
     throw new Error(`Unable to load ${filename}`);
   }
 
-  async paired(primary, secondary, base) {
+  async paired(primary, secondary, base, { onRetry, retryDelays = [0, 2000] } = {}) {
+    const matches = (b, e) =>
+      !!b && !!e && b.snapshot_ts === e.snapshot_ts && b.model_version === e.model_version;
+    const revPath = (file, ts) => 'rev/' + file.replace(/\.json$/, '') + '_' + ts + '.json';
+    const tryPinned = async ts => {
+      if (!Number.isSafeInteger(ts) || ts <= 0) return null;
+      try { return await this.fetchSlice(revPath(secondary, ts)); }
+      catch { return null; }
+    };
     let extra = await this.fetchSlice(secondary);
-    const matches = () => base.snapshot_ts === extra.snapshot_ts && base.model_version === extra.model_version;
-    if (!matches()) {
-      [base,extra] = await Promise.all([primary,secondary].map(file=>this.fetchSlice(file,true)));
-      if (!matches()) {
-        this.cache.delete(secondary);
-        throw new Error('Snapshot changed');
+    if (matches(base, extra)) return [base, extra];
+    const pinned0 = await tryPinned(base?.snapshot_ts);
+    if (matches(base, pinned0)) return [base, pinned0];
+    for (let attempt = 0; attempt < retryDelays.length; attempt++) {
+      if (retryDelays[attempt] > 0) {
+        onRetry?.(attempt);
+        await new Promise(resolve => setTimeout(resolve, retryDelays[attempt]));
       }
+      [base, extra] = await Promise.all([
+        this.fetchSlice(primary, true),
+        this.fetchSlice(secondary, true),
+      ]);
+      if (matches(base, extra)) return [base, extra];
+      const pinned = await tryPinned(base?.snapshot_ts);
+      if (matches(base, pinned)) return [base, pinned];
     }
-    return [base,extra];
+    this.cache.delete(secondary);
+    throw Object.assign(new Error('Snapshot changed'), { code: 'SNAPSHOT_CHANGED' });
   }
 
   save(patch) {

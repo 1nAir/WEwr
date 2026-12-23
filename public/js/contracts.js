@@ -29,7 +29,7 @@ function results(d) {
 }
 export function validSlice(filename,d) {
   if (!object(d)) return false;
-  const key=filename.replace('.json','');
+  const key=filename.split('/').pop().replace(/_\d+\.json$/,'').replace(/\.json$/,'');
   if (key in versions && (d.schema_version!==versions[key] || !integer(d.snapshot_ts) || !d.model_version || d.coverage_end_ts!==d.snapshot_ts || !integer(d.coverage_start_ts) || d.coverage_start_ts>d.snapshot_ts)) return false;
   if (key==='meta') return items(d.items) && object(d.timestamps);
   if (key==='leaderboards') return object(d.by_item) && object(d.periods_info);

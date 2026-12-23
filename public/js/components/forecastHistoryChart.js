@@ -73,12 +73,23 @@ export class ForecastHistoryChart {
     this.updateChart();
   }
 
+  clearUrlTs() {
+    if (typeof location === 'undefined' || !location.hash.includes('?')) return;
+    const [path, query] = location.hash.split('?');
+    const params = new URLSearchParams(query);
+    if (!params.has('ts')) return;
+    params.delete('ts');
+    const rest = params.toString();
+    history.replaceState(null, '', rest ? `${path}?${rest}` : path);
+  }
+
   selectItem(code) {
     const codes = this.getAvailableItemCodes();
     if (!code || !codes.includes(code) || code === this.selectedItem) return;
 
 
     this.eventTs = null;
+    this.clearUrlTs();
     this.selectedItem = code;
     this.emitState();
     this.syncTitleAndChips();
@@ -271,6 +282,7 @@ export class ForecastHistoryChart {
     this.mountEl.querySelectorAll('[data-fhc-horizon]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.eventTs=null;
+        this.clearUrlTs();
         this.activeHorizon = btn.dataset.fhcHorizon;
         this.mountEl
           .querySelectorAll('[data-fhc-horizon]')
@@ -297,6 +309,7 @@ export class ForecastHistoryChart {
       event.innerHTML=`<span>Selected event · ${stamp(this.eventTs)} · ${h}</span><button type="button" class="action pin-close" aria-label="Clear selected event">×</button>`;
       event.querySelector('button').onclick=()=>{
         this.eventTs=null;
+        this.clearUrlTs();
         this.updateChart();
       };
     } else {
@@ -312,53 +325,67 @@ export class ForecastHistoryChart {
   async inspect(marker) {
     const [time,kind]=marker, code=this.selectedItem,h=this.activeHorizon;
     const token=this.token=Symbol();
-    const panel=this.mountEl.querySelector('.performance');
+    let panel=this.mountEl.querySelector('.performance');
     panel.textContent='Loading signal…';
     let data;
     try {
-      const [base,extra]=await store.paired('analytics_history.json','signal_performance.json',this.historyData);
+      const [base,extra]=await store.paired('analytics_history.json','signal_performance.json',this.historyData,{
+        onRetry:()=>{
+          if(token===this.token) panel.textContent='Snapshot updating, syncing signal details…';
+        },
+      });
       if(token!==this.token)return;
       if(this.historyData!==base) {
         this.historyData=base;
         this.onHistory?.(base);
         this.updateChart();
+        this.token=token;
+        panel=this.mountEl.querySelector('.performance');
       }
       data=extra.items[code][h];
-    } catch {
+    } catch (err) {
       if(token!==this.token)return;
-      panel.innerHTML='<button class="action">Retry signal details</button>';
-      panel.firstChild.onclick=()=>this.inspect(marker);
+      panel.innerHTML=err?.code==='SNAPSHOT_CHANGED'
+        ?'<div class="perf-sub">Market history is updating to a newer snapshot. Please retry in a moment.</div><button type="button" class="action" style="margin-top:6px">Retry signal details</button>'
+        :'<button type="button" class="action">Retry signal details</button>';
+      panel.querySelector('button').onclick=()=>this.inspect(marker);
       return;
     }
     const rows=data.filter(r=>kind===3?r[4]===time && r[5]==='neutral' && r[1]!=='chg':r[0]===time);
     const pct=n=>Number.isFinite(n)?(n>0?'+':'')+n.toFixed(2)+'%':'—';
     const status={with_only:'With first',with_then_against:'With first → Later against',against_first:'Against first',pending:'Pending',missing:'Missing',no_crossing:'No crossing'};
     const ends={active:'Still active',horizon_cap:'Horizon reached',gap:'Incomplete phase',neutral:'Faded',reversal:'Reversed'};
+    const moveLabels={neutral:'At fade',active:'Current move',reversal:'At reversal',horizon_cap:'At horizon'};
     const body=rows.map(r=>{
       const [t,k,v,mid,end,reason,close,move,hi,ht,lo,lt,result,cross,parent]=r;
       const moveCls=Number.isFinite(move)?(move>0?'text-buy':move<0?'text-sell':''):'';
       const outcomeCls=result==='with_only'?'text-buy':result==='against_first'?'text-sell':result==='with_then_against'?'text-btc':'text-secondary';
+      const moveLabel=moveLabels[reason]||'At phase end';
+      const afterFade=cross && end && cross>end
+        ?`<details class="perf-after-fade"><summary>After fade</summary><p>Evaluated over the full ${h} window from ${stamp(t)}. The ±0.5% boundary was crossed at ${stamp(cross)}, after fading at ${stamp(end)}.</p></details>`
+        :'';
       return `<article><strong class="perf-entry-title">${['↓↓','↓','•','↑','↑↑'][v+2]} ${k==='reg'?'Regular':k==='str'?'Strong':'Level change only'}</strong>
         <div class="perf-rows">
           <div class="perf-row"><span>Issued</span><span class="mono">${stamp(t)} · Mid ${midText(mid)} ₿</span></div>
           ${parent != null ? `<div class="perf-row"><span>Run started</span><span class="mono">${stamp(parent)}</span></div>` : ''}
           <div class="perf-row"><span>${ends[reason]}</span><span class="mono">${stamp(end)} · ${duration(end - t)}</span></div>
-          <div class="perf-row"><span>Directional move</span><b class="mono ${moveCls}">Mid ${midText(close)} ₿ · ${pct(move)}</b></div>
+          <div class="perf-row"><span>${moveLabel}</span><b class="mono ${moveCls}">Mid ${midText(close)} ₿ · ${pct(move)}</b></div>
           <div class="perf-row"><span>Best</span><span class="mono text-buy">${pct(hi)} · ${stamp(ht)}</span></div>
           <div class="perf-row"><span>Worst</span><span class="mono text-sell">${pct(lo)} · ${stamp(lt)}</span></div>
         </div>
-        ${result?`<div class="perf-outcome ${outcomeCls}">±0.5% · ${status[result]} ${cross?'· '+stamp(cross):''}</div>`:''}</article>`;
+        ${result?`<div class="perf-outcome ${outcomeCls}">${h} · ±0.5% · ${status[result]} ${cross?'· '+stamp(cross):''}${afterFade}</div>`:''}</article>`;
     }).join('');
     panel.innerHTML=`<div class="perf-head"><div><strong>Signal Performance</strong>
       <div class="perf-sub">${escapeHtml(store.getItemMeta(code).name)} · ${h} ${kind===3?'· Faded '+stamp(time):''}</div></div>
       <button type="button" class="action perf-close" aria-label="Close signal details">×</button></div>
       ${body||'No recorded entry ended here within the horizon.'}
       <small>Signed mid-price moves include the last phase observation. Spread and execution excluded.</small>`;
-    if(rows.length)this.highlight(rows[0][0],rows[0][4]);
+    if(rows.length)this.highlight?.(rows[0][0],rows[0][4],marker);
+    else this.highlight?.(time,time,marker);
     if (panel.getBoundingClientRect().top > innerHeight - 90) panel.scrollIntoView({block:'nearest'});
     panel.querySelector('button').onclick=()=>{
       panel.replaceChildren();
-      this.highlight(time,time);
+      this.highlight?.(time,time,null);
       const svg=this.mountEl.querySelector('.signal-plot');
       const pick=this.mountEl.querySelector('.history-plot select');
       if(pick) pick.value='';

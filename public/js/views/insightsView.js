@@ -68,6 +68,13 @@ export class InsightsView {
   }
   async init() {
     this.data=await store.fetchSlice(insightFiles[this.key]+'.json');
+    if (this.isEvents && store.eventsDefaultScope === 'favorites') {
+      store.eventsDefaultScope = null;
+      if (store.prefs.favorites.length) {
+        this.state.scope = 'favorites';
+        this.limit = 150;
+      }
+    }
     this.render();
   }
   render(focus) {
@@ -89,7 +96,7 @@ export class InsightsView {
     const percent=v=>n?(100*v/n).toFixed(1)+'%':'—';
     const cols=[['With first',w,'text-buy'],['No crossing',n-w-a,''],['Against first',a,'text-sell']];
     return `<section class="review-panel way">
-      <div class="tool-row"><h2>Which way first?</h2><select aria-label="Period" name="period"><option value="7d">7D</option><option value="30d">30D</option><option value="all">All</option></select></div>
+      <div class="tool-row"><div><h2>Which way first?</h2><div class="way-coverage">${date(block.coverage_start_ts)} – ${date(block.coverage_end_ts)}${block.retention_limited?' · Limited by retention':''}</div></div><select aria-label="Period" name="period"><option value="7d">7D</option><option value="30d">30D</option><option value="all">All</option></select></div>
       <div class="way-controls">
       <label>${keys.includes(item)?`<img width="22" height="22" alt="" src="assets/${encodeURIComponent(item)}.webp">`:''}
         <select name="item" aria-label="Item">
@@ -108,7 +115,6 @@ export class InsightsView {
       <p>${n-a-later} of ${n} avoided the opposite threshold throughout ${horizon}. ${later} went with the signal first and crossed against it later.</p>
       ${n<30?'<span class="sample">Small sample</span>':''}`:
       '<p>No completed signals for this selection.</p><button class="action" data-broaden>Show all items and dates</button>'}
-      <p class="way-dates">${date(block.coverage_start_ts)} – ${date(block.coverage_end_ts)} ${block.retention_limited?'· Limited by retention':''}</p>
       <details><summary>How this works</summary>
       <p>${pending} Pending · ${missing} Missing · Model since ${date(Number(this.data.model_version))}</p>
       <p>Regular starts at one arrow. Strong starts at two arrows or the first upgrade in a run. Each has its own starting mid price and clock. Their windows may overlap.</p>
@@ -122,6 +128,17 @@ export class InsightsView {
     const list=this.data.events.filter(e=>(item==='all_items'||e.item===item) && (scope==='all'||store.prefs.favorites.includes(e.item)) &&
       (all || e.hot_vol || e.changes.some(c=>c.horizon===horizon)));
     const event=e=>{
+      if(all && e.changes.length>1) {
+        const [first,...rest]=e.changes;
+        const firstUrl=`#analytics/signals?item=${encodeURIComponent(e.item)}&horizon=${first.horizon}&ts=${e.ts}`;
+        const subRows=rest.map((c,idx)=>{
+          const subUrl=`#analytics/signals?item=${encodeURIComponent(e.item)}&horizon=${c.horizon}&ts=${e.ts}`;
+          const extra=idx===rest.length-1 && e.hot_vol?`<br>Hot Vol ${Number(e.hot_vol.vol_spike_x)}×`:'';
+          return `<a class="event-row-sub" href="${subUrl}"><span></span><span></span><span>${c.horizon} ${tier(c.from_tier)} → ${tier(c.to_tier)}${extra}</span>↗</a>`;
+        }).join('');
+        return `<div class="event-entry"><a class="event-row" href="${firstUrl}"><time title="${date(e.ts)}"><small>${day(e.ts)}</small>${clock(e.ts)}</time>
+          <strong>${name(e.item)}</strong><span>${first.horizon} ${tier(first.from_tier)} → ${tier(first.to_tier)}</span>↗</a>${subRows}</div>`;
+      }
       const model=all?e.changes[0]?.horizon||'24h':horizon;
       const url=`#analytics/signals?item=${encodeURIComponent(e.item)}&horizon=${model}&ts=${e.ts}`;
       const other=all?[]:e.changes.filter(c=>c.horizon!==horizon);

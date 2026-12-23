@@ -240,7 +240,7 @@ def spark(labels, series, days=7, target_points=42):
 
 
 def spread(b, a):
-    return round(100 * (a - b) / b, 3) if a and b and a >= b > 0 else None
+    return round(100 * (a - b) / b, 2) if a and b and a >= b > 0 else None
 
 
 def fill_spread(hist, sig):

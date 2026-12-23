@@ -11,7 +11,7 @@ function lower(a,t) {
 }
 
 // Positions always use recorded seconds. A missing sample splits the path.
-export function signalPlot(root,data,code,h,hours,{mini=false,onMarker,eventTs}={}) {
+export function signalPlot(root,data,code,h,hours,{mini=false,onMarker,eventTs,onScrub,selectedMarker}={}) {
   const row=data.items[code], times=data.labels;
   if(!row || !times.length) {root.textContent='No observations';return;}
   const suffix=h.slice(0,-1), scores=row['s'+suffix], tiers=row['t'+suffix];
@@ -32,6 +32,13 @@ export function signalPlot(root,data,code,h,hours,{mini=false,onMarker,eventTs}=
   let selected=times.length-1;
   let lastPhase=null;
   let lastW=0;
+  const markerKey=m=>m?`${m[0]}:${m[1]}:${m[2]}`:'';
+  let pickedKey=markerKey(selectedMarker);
+  function syncSelect(pick) {
+    if(!pick)return;
+    const idx=pickedKey?markers.findIndex(m=>markerKey(m)===pickedKey):-1;
+    pick.value=idx>=0?String(idx):'';
+  }
   function draw() {
     const w=Math.max(220,root.clientWidth||320),height=mini?78:204,pad=mini?7:14;
     const left=mini?6:46,right=mini?w-6:w-36,range=right-left;
@@ -93,6 +100,7 @@ export function signalPlot(root,data,code,h,hours,{mini=false,onMarker,eventTs}=
         <span>Score <b>${level(tiers[i])} ${number(s)?s.toFixed(2):'—'}</b></span>
         ${row.bp?`<div>Buy Pressure <b>${number(p)?p.toFixed(1)+'%':'—'}</b><i style="--bp:${number(p)?p:0}%"></i></div>`:''}`;
       svg.setAttribute('aria-valuetext',readout.innerText);
+      onScrub?.(i<times.length-1);
     }
     const reset=()=>show(times.length-1);
     show(selected);
@@ -121,7 +129,7 @@ export function signalPlot(root,data,code,h,hours,{mini=false,onMarker,eventTs}=
       const missing=(gaps.has(i)||broken.has(i)) && times[i]!==t;
       if(i>start && (i===times.length || t-times[i-1]<times[i]-t))i--;
       if(missing && Math.abs(t-times[i])>900) {
-        readout.textContent='Observation unavailable';svg.querySelector('[data-cursor]').removeAttribute('d');return;
+        readout.textContent='Observation unavailable';svg.querySelector('[data-cursor]').removeAttribute('d');onScrub?.(true);return;
       }
       show(i);
     };
@@ -131,9 +139,11 @@ export function signalPlot(root,data,code,h,hours,{mini=false,onMarker,eventTs}=
       svg.onclick=e=>{
         const point=e.target.closest('[data-point]');
         if(point) {
+          const idx=Number(point.dataset.point);
+          pickedKey=markerKey(markers[idx]);
           const pick=root.querySelector('select');
-          if(pick) pick.value=point.dataset.point;
-          onMarker(markers[Number(point.dataset.point)]);
+          if(pick) pick.value=String(idx);
+          onMarker(markers[idx]);
         }
       };
       if(markers.length) {
@@ -141,11 +151,24 @@ export function signalPlot(root,data,code,h,hours,{mini=false,onMarker,eventTs}=
         pick.setAttribute('aria-label','Historical signal');
         pick.innerHTML='<option value="">Select a historical signal</option>'+markers.map(([t,k,v],i)=>
           `<option value="${i}">${stamp(t)} · ${level(v)} ${['Regular','Strong','Level change','Faded'][k]}</option>`).reverse().join('');
-        pick.onchange=()=>{if(pick.value)onMarker(markers[Number(pick.value)]);};
+        syncSelect(pick);
+        pick.onchange=()=>{
+          if(pick.value) {
+            const idx=Number(pick.value);
+            pickedKey=markerKey(markers[idx]);
+            onMarker(markers[idx]);
+          } else {
+            pickedKey='';
+          }
+        };
         root.append(pick);
       }
     }
-    return (a,b)=>{
+    return (a,b,marker)=>{
+      if(marker!==undefined) {
+        pickedKey=marker?markerKey(marker):'';
+        syncSelect(root.querySelector('select'));
+      }
       lastPhase=[a,b];
       const rect=svg.querySelector('[data-phase]');
       rect.setAttribute('x',x(Math.max(from,a)));
@@ -168,5 +191,5 @@ export function signalPlot(root,data,code,h,hours,{mini=false,onMarker,eventTs}=
     });
     root._plotRO.observe(root);
   }
-  return mini?undefined:(a,b)=>hl?.(a,b);
+  return mini?undefined:(a,b,marker)=>hl?.(a,b,marker);
 }

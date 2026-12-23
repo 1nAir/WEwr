@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {validSlice} from '../public/js/contracts.js';
 import {aggregate, InsightsView} from '../public/js/views/insightsView.js';
 import {store} from '../public/js/store.js';
+import {formatSpreadPct} from '../public/js/utils/format.js';
 
 for (const file of ['meta','summary','watchlist_history','analytics_results','analytics_history','signal_performance','trades','leaderboards']) {
   assert.equal(validSlice(file+'.json',{}), false);
@@ -52,5 +53,62 @@ try {
   assert.equal(store.cache.size,0);
   globalThis.fetch=async()=>new Response(JSON.stringify(good));
   assert.deepEqual(await store.fetchSlice('analytics_results.json'),good);
+
+  // Revision-pinned contract validation & unified spread rounding
+  const makePerf=ts=>({schema_version:1,snapshot_ts:ts,model_version:'v1',coverage_start_ts:ts-3600,coverage_end_ts:ts,threshold_tenths:5,items:{steel:{'6h':[],'24h':[]}}});
+  const perfDoc=makePerf(1700000000);
+  assert.equal(validSlice('rev/signal_performance_1700000000.json',perfDoc),true);
+  assert.equal(validSlice('rev/signal_performance_1700000000.json',{}),false);
+  assert.equal(formatSpreadPct(1.993,1.994,0.05),'0.05%');
+  assert.equal(formatSpreadPct(1.992,1.995,0.15),'0.15%');
+  assert.equal(formatSpreadPct(0.206,0.207,0.485),'0.49%');
+  assert.equal(formatSpreadPct(0.099,0.1,1.01),'1.01%');
+  assert.equal(formatSpreadPct(null,null,0.485),'0.48%');
+  assert.equal(formatSpreadPct(0,0,null),'—');
+
+  // store.paired() pinned revision recovery
+  store.clearCache();
+  const baseDoc=makePerf(10000);
+  const mismatched=makePerf(20000);
+  const pinned=makePerf(10000);
+  globalThis.fetch=async url=>{
+    if(url.includes('/rev/signal_performance_10000.json')) return new Response(JSON.stringify(pinned));
+    if(url.includes('signal_performance.json')) return new Response(JSON.stringify(mismatched));
+    return new Response(JSON.stringify(baseDoc));
+  };
+  const [rb1,re1]=await store.paired('analytics_history.json','signal_performance.json',baseDoc,{retryDelays:[]});
+  assert.equal(rb1.snapshot_ts,10000);
+  assert.equal(re1.snapshot_ts,10000);
+
+  // store.paired() retry recovery when rev file is absent
+  const makeHist=ts=>({schema_version:2,snapshot_ts:ts,model_version:'v1',coverage_start_ts:ts-3600,coverage_end_ts:ts,labels:[ts],gaps:[],items:{steel:{mid:[1],s6:[0],s24:[0],t6:[0],t24:[0],mg:[],m6:[],m24:[],z6:[],z24:[]}}});
+  store.clearCache();
+  let retries=0, extraCalls=0;
+  globalThis.fetch=async url=>{
+    if(url.includes('/rev/')) return new Response('',{status:404});
+    if(url.includes('signal_performance.json')) {
+      extraCalls++;
+      return new Response(JSON.stringify(makePerf(extraCalls>=2?20000:30000)));
+    }
+    return new Response(JSON.stringify(makeHist(20000)));
+  };
+  const [rb2,re2]=await store.paired('analytics_history.json','signal_performance.json',baseDoc,{retryDelays:[0,1],onRetry:()=>{retries++;}});
+  assert.equal(rb2.snapshot_ts,20000);
+  assert.equal(re2.snapshot_ts,20000);
+  assert.equal(retries,0);
+
+  // store.paired() SNAPSHOT_CHANGED error after bounded retries
+  store.clearCache();
+  let retryNotifications=0;
+  globalThis.fetch=async url=>{
+    if(url.includes('/rev/')) return new Response('',{status:404});
+    if(url.includes('signal_performance.json')) return new Response(JSON.stringify(makePerf(30000)));
+    return new Response(JSON.stringify(makeHist(20000)));
+  };
+  await assert.rejects(
+    ()=>store.paired('analytics_history.json','signal_performance.json',baseDoc,{retryDelays:[0,1],onRetry:()=>{retryNotifications++;}}),
+    err=>err.code==='SNAPSHOT_CHANGED'
+  );
+  assert.equal(retryNotifications,1);
 } finally {globalThis.fetch=original;}
 console.log('Contracts, fallback and Results checks passed');

@@ -4,7 +4,7 @@ import { store } from '../store.js';
 import {
   formatPrice,
   formatBtcShort,
-  formatPct,
+  formatSpreadPct,
   escapeHtml,
   renderItemName,
 } from '../utils/format.js';
@@ -631,7 +631,7 @@ export class AnalyticsView {
                   <span>${escapeHtml(meta.name)} Analytics</span>
                   <span class="pp-badge">Bid: ${formatPrice(it.best_bid)} ₿</span>
                   <span class="pp-badge">Ask: ${formatPrice(it.best_ask)} ₿</span>
-                  <span class="pp-badge">Spread: ${it.spread_pct !== null && it.spread_pct !== undefined ? formatPct(it.spread_pct, 1) : '—'}</span>
+                  <span class="pp-badge">Spread: ${formatSpreadPct(it.best_bid, it.best_ask, it.spread_pct)}</span>
                 </div>
                 <div class="drawer-meta-subtitle">
                   Live Buy Pressure (H=1%): <span class="${(it.bp_h1 || 50) >= 50 ? 'text-buy' : 'text-sell'} mono nowrap">${it.bp_h1 !== null && it.bp_h1 !== undefined ? `${Number(it.bp_h1).toFixed(1)}%` : '—'}</span>${noProdNote}

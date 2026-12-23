@@ -54,6 +54,18 @@ export function formatPct(val, decimals = 1) {
   return `${n.toFixed(decimals)}%`;
 }
 
+export function formatSpreadPct(bid, ask, fallbackPct = null) {
+  const b = Number(bid);
+  const a = Number(ask);
+  let pct = null;
+  if (bid !== null && ask !== null && Number.isFinite(b) && Number.isFinite(a) && b > 0 && a >= b) {
+    pct = ((a - b) / b) * 100;
+  } else if (fallbackPct !== null && fallbackPct !== undefined && Number.isFinite(Number(fallbackPct))) {
+    pct = Number(fallbackPct);
+  }
+  return pct === null ? '—' : `${pct.toFixed(2)}%`;
+}
+
 export function timeAgo(unixSeconds) {
   if (!Number.isFinite(unixSeconds) || unixSeconds <= 0) return '—';
   const ts = unixSeconds > 1e12 ? Math.floor(unixSeconds / 1000) : unixSeconds;

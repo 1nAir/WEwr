@@ -145,7 +145,7 @@ class WealthrateApp {
       if (key === 'events' && view.returnTo) {
         const {y, href} = view.returnTo;
         view.returnTo = null;
-        [...root.querySelectorAll('.event-row')].find(link=>link.hash===href)?.focus({preventScroll:true});
+        [...root.querySelectorAll('.event-row, .event-row-sub')].find(link=>link.hash===href)?.focus({preventScroll:true});
         window.scrollTo({top:y, behavior:'instant'});
       }
       this.updateTimestampDisplay();

@@ -8,7 +8,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from scripts.data_pipeline import restore, rotate, validate
+from scripts.data_pipeline import restore, rotate, sync_revisions, validate
 from src.market_exports import forecast_wall, overview, split_scan
 from src.research_archive import append_day
 
@@ -85,6 +85,30 @@ class PublicationTests(unittest.TestCase):
                 rotate(root, today, 30, upload, traces_hot_days=0)
             rotate(root, today, 30, upload, traces_hot_days=60)
             self.assertFalse(list(root.glob("*/*.gz")))
+
+    def test_sync_revisions_writes_and_prunes_old_snapshots(self):
+        import json
+
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            for ts in (100, 200, 300, 400, 500):
+                (root / "summary.json").write_text(json.dumps({"snapshot_ts": ts}))
+                for name in ("signal_performance", "watchlist_history"):
+                    (root / f"{name}.json").write_text(
+                        json.dumps({"snapshot_ts": ts, "name": name})
+                    )
+                sync_revisions(root, keep=4)
+            rev = root / "rev"
+            for name in ("signal_performance", "watchlist_history"):
+                names = sorted(p.name for p in rev.glob(f"{name}_*.json"))
+                self.assertEqual(
+                    names,
+                    [f"{name}_{ts}.json" for ts in (200, 300, 400, 500)],
+                )
+                self.assertEqual(
+                    json.loads((rev / f"{name}_500.json").read_text())["snapshot_ts"],
+                    500,
+                )
 
 
 class MarketTests(unittest.TestCase):

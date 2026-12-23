@@ -1,6 +1,6 @@
 import { store } from '../store.js';
 import { signalPlot } from '../components/signalPlot.js';
-import { escapeHtml, timeAgo, formatPrice, formatPPPrice, formatInt } from '../utils/format.js';
+import { escapeHtml, timeAgo, formatPrice, formatPPPrice, formatInt, formatSpreadPct } from '../utils/format.js';
 
 export const delta = n => Number.isFinite(n) ? `${n > 0 ? '+' : ''}${n.toFixed(2)}%` : '—';
 export const pct = n => Number.isFinite(n) ? n + '%' : '—';
@@ -27,6 +27,10 @@ export class FavoritesView {
     this.hours=24;
     this.open=new Set();
     this.root.onclick=e=>{
+      if (e.target.closest('.watch-events')) {
+        if (this.selected.size) store.eventsDefaultScope = 'favorites';
+        return;
+      }
       const card=e.target.closest('.market-card');
       const btn=e.target.closest('button');
       if(btn)this.handle(btn);
@@ -84,6 +88,10 @@ export class FavoritesView {
       button.setAttribute('aria-expanded',String(open));
       button.querySelector('[data-caret]').textContent=open?'⌃':'⌄';
       card.querySelector('[id]').hidden=!open;
+      if(!open) {
+        const tag=card.querySelector('.market-now-tag');
+        if(tag)tag.hidden=true;
+      }
       this.plot(card);
       if(open && card.getBoundingClientRect().bottom>innerHeight) card.scrollIntoView({block:'start'});
     } else if (button.hasAttribute('data-retry')) this.history();
@@ -97,23 +105,36 @@ export class FavoritesView {
     if (!this.selected.size || this.editing || this.series || this.request) return;
     const token=this.request=Symbol();
     try {
-      const [base,series]=await store.paired('summary.json','watchlist_history.json',this.data);
+      const [base,series]=await store.paired('summary.json','watchlist_history.json',this.data,{
+        onRetry:()=>{
+          if(token===this.request) {
+            const target=this.root.querySelector('.watch-status');
+            if(target)target.textContent='Updating price history…';
+          }
+        },
+      });
       if(token!==this.request)return;
       this.request=null;
       this.data=base;
       this.series=series;
       this.render();
-    } catch {
+    } catch (err) {
       if(token!==this.request)return;
       this.request=null;
       const target=this.root.querySelector('.watch-status');
-      if(target)target.innerHTML='<button class="action" data-retry>Retry price history</button>';
+      if(target)target.innerHTML=err?.code==='SNAPSHOT_CHANGED'
+        ?'Market snapshot is updating. <button class="action" data-retry>Retry price history</button>'
+        :'<button class="action" data-retry>Retry price history</button>';
     }
   }
   plot(card) {
     const code=card.dataset.item, box=card.querySelector('.price-view');
     if(!this.series)return;
-    signalPlot(box,this.series,code,this.horizon,this.hours,{mini:!card.classList.contains('expanded')});
+    const tag=card.querySelector('.market-now-tag');
+    signalPlot(box,this.series,code,this.horizon,this.hours,{
+      mini:!card.classList.contains('expanded'),
+      onScrub:isPast=>{if(tag)tag.hidden=!isPast;},
+    });
   }
   render() {
     const focus=this.root.contains(document.activeElement)?document.activeElement.dataset:null;
@@ -151,12 +172,12 @@ export class FavoritesView {
     return `<article data-item="${id}" class="market-card ${expanded?'expanded':''}">
       <button class="market-head" data-show="${id}" aria-expanded="${expanded}" aria-controls="detail-${id}">
         <span title="${escapeHtml(meta.name)}"><img src="assets/${id}.webp" alt="">${escapeHtml(meta.short||meta.name)}</span>
-        <span>Spread ${Number.isFinite(it.spread_pct)?it.spread_pct.toFixed(2)+'%':'—'} <b data-caret>${expanded?'⌃':'⌄'}</b></span>
+        <span>Spread ${formatSpreadPct(it.bid,it.ask,it.spread_pct)} <b data-caret>${expanded?'⌃':'⌄'}</b></span>
       </button>
       <div class="market-pair"><span>Best Bid <b class="text-buy">${formatPrice(it.bid)}</b></span>
         <span>Best Ask <b class="text-sell">${formatPrice(it.ask)}</b></span></div>
       <div class="price-view"></div>
-      <div class="market-pair market-signals"><span>6h ${signal(it.f6)}</span><span>24h ${signal(it.f24)}</span></div>
+      <div class="market-pair market-signals"><span class="market-sig-left"><span class="market-now-tag" hidden>Now</span><span>6h ${signal(it.f6)}</span></span><span>24h ${signal(it.f24)}</span></div>
       <div id="detail-${id}" ${expanded?'':'hidden'}>
         <div class="market-extra">
           ${metric('Bid wall',wall('bid'))}${metric('Ask wall',wall('ask'))}

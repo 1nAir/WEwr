@@ -6,6 +6,7 @@ import {
   formatCompact,
   formatBtcShort,
   formatPct,
+  formatSpreadPct,
   escapeHtml,
   renderItemName,
 } from '../utils/format.js';
@@ -271,7 +272,7 @@ export class OrderBookView {
       const { buyWeighted, sellWeighted, pct: buyPressurePct } =
         this.computeBuyPressure(it);
       const hasSpread = it.best_bid > 0 && it.best_ask > 0;
-      const spreadDec = it.spread_pct > 0 && it.spread_pct < 0.1 ? 2 : 1;
+      const spreadLabel = formatSpreadPct(it.best_bid, it.best_ask, it.spread_pct);
       const spreadQualityClass = it.spread_pct > 5.0 ? 'spread-wide' : 'spread-normal';
 
       rowsHtml.push(`
@@ -296,8 +297,8 @@ export class OrderBookView {
           </td>
           <td class="text-right">
             ${hasSpread ? `
-              <span class="metric-primary ${spreadQualityClass}" title="Spread: ${formatPct(it.spread_pct, spreadDec)} (${formatPrice(it.spread_btc)} ₿)">
-                ${formatPct(it.spread_pct, spreadDec)}
+              <span class="metric-primary ${spreadQualityClass}" title="Spread: ${spreadLabel} (${formatPrice(it.spread_btc)} ₿)">
+                ${spreadLabel}
                 <span class="desktop-only text-muted mono" style="font-size:0.7rem;font-weight:normal">(${formatPrice(it.spread_btc)} ₿)</span>
               </span>
               <span class="metric-sub mono ob-bid-ask-line nowrap" title="Best Bid: ${formatPrice(it.best_bid)} ₿ / Best Ask: ${formatPrice(it.best_ask)} ₿">
@@ -394,7 +395,7 @@ export class OrderBookView {
                   <span>${escapeHtml(meta.name)} Order Book</span>
                   <span class="pp-badge">Bid: ${formatPrice(it.best_bid)} ₿</span>
                   <span class="pp-badge">Ask: ${formatPrice(it.best_ask)} ₿</span>
-                  <span class="pp-badge">Spread: ${formatPct(it.spread_pct, it.spread_pct > 0 && it.spread_pct < 0.1 ? 2 : 1)}</span>
+                  <span class="pp-badge">Spread: ${formatSpreadPct(it.best_bid, it.best_ask, it.spread_pct)}</span>
                 </div>
                 <div class="drawer-meta-subtitle">
                   Buy: <span class="text-buy nowrap">${formatMoney(it.buy?.total_money_btc)} ₿</span> (<span class="nowrap">${meta.pp > 0 ? `${formatInt(it.buy?.total_pp)} PP` : `${formatInt(it.buy?.total_units)} pcs`}</span>) •
