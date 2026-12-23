@@ -33,7 +33,9 @@ export const GUIDE_TITLES = {
   trades: 'Trades Guide',
   leaderboards: 'Leaderboards Guide',
   favorites: 'My Market',
-  analytics: 'Analytics & Forecast Guide',
+  signals: 'Signals Guide',
+  results: 'Results Guide',
+  events: 'Events Guide',
   companies: 'Companies Guide',
 };
 
@@ -42,7 +44,7 @@ export const GUIDE_CONTENT = {
     <div style="display:flex;flex-direction:column;gap:8px;font-size:0.83rem">
       <div><strong class="text-pp">Min ₿/PP (Fast Trade)</strong> — Net profit per 1 PP when buying raw materials from Top-3 Sell orders (Ask) and selling product into Top-3 Buy orders (Bid).</div>
       <div><strong class="text-buy">Max ₿/PP (Own Orders)</strong> — Net profit per 1 PP when buying raw materials via Top-3 Buy orders (Bid) and selling product via Top-3 Sell orders (Ask).</div>
-      <div><strong class="text-btc">24h Price Forecast (↑↑ / ↑ / • / ↓ / ↓↓)</strong> — Directional price pressure forecast combining 72h Buy Pressure Z-Score, 24h Order Flow Imbalance, 7-day mean reversion, 3-day company production change (ΔPP/hr), and relative margin. Select any row to inspect the factor breakdown, or open <strong>Analytics → Signals</strong> for 6h timing, wall sizes, and volume anomalies.</div>
+      <div><strong class="text-btc">24h Price Forecast (↑↑ / ↑ / • / ↓ / ↓↓)</strong> — Directional price pressure forecast combining Buy Pressure against its last 72 hours, 24h order flow, 7-day mean reversion, 3-day company production change (ΔPP/hr), and relative margin. Open any row for the factors, or <strong>Analytics → Signals</strong> for the 6h signal, walls and volume.</div>
     </div>
   `,
   orderbook: `
@@ -65,18 +67,27 @@ export const GUIDE_CONTENT = {
       <div><strong class="text-btc">Top Buyers / Top Sellers (₿)</strong> — Top-25 traders by completed trade volume (₿) for the selected time window.</div>
     </div>
   `,
-  favorites: `<p>Watch items from a drawer or Edit favorites. Your choices stay on this device. Bid is the price offered to buy from you, Ask the price to buy now. Differences from VWAP compare quotes to trades.</p>`,
-  analytics: `<p>Signals sort by absolute score. Results track which mid-price boundary was reached first. Regular and Strong have independent entry prices, clocks and outcomes. Events cover the latest 24 hours.</p>
-    <div style="display:flex;flex-direction:column;gap:8px;font-size:0.83rem">
-      <div><strong class="text-buy">24h Forecast (Primary Directional Signal)</strong> — Combines near-book structure (<code>72h Buy Pressure Z</code>, <code>24h OFI</code>) with production fundamentals (<code>7d Mean Reversion</code>, <code>3d ΔPP/hr</code>, <code>Relative Margin</code>).</div>
-      <div><strong class="text-pp">6h Timing (Tactical Filter)</strong> — Short-term order-book pressure (<code>Buy Pressure H=1%</code>, <code>H1–H5 Slope</code>, <code>72h Z-Score</code>, <code>6h OFI</code>). Best used for limit-order placement and avoiding entries against near-term flow.</div>
-      <div><strong class="text-btc">🔥 Hot Vol &amp; Taker 1h%</strong> — Flags abnormal volume surges (<code>Vol 1h ≥ 3.0×</code> normal hourly rate and <code>≥ 5,000 ₿</code>) alongside aggressive buyer share to catch news/patch moves early.</div>
-      <div><strong>Wall Depth (₿) &amp; Clear Time</strong> — Distance-weighted near-book wall size (<code>H=2%</code>, in ₿) and estimated hours for normal 24h hourly volume to absorb it. Check wall depth before sizing large orders on thin markets.</div>
-      <div><strong>3d Supply (ΔPP/hr)</strong> — 72-hour change in active global company production. Falling production tightens supply (bullish); rising production adds future sell pressure (bearish).</div>
-      <div><strong>Live Forecast History</strong> — Price &amp; Signals shows recorded Mid and Score. Tap a signal for its entry, active phase and first ±0.5% crossing. Directional moves exclude trading costs.</div>
-      <div class="text-muted" style="font-size:0.78rem">Note: <strong>Cases &amp; Scraps</strong> have no company production, so their 24h forecast relies solely on order-book pressure and 7d price reversion — treat their 24h signals as lower-confidence than manufactured items.</div>
-    </div>
-  `,
+  favorites: `<p>Each card shows the price, its change over the chosen range and how both signals lean. Open a card for the chart, buy pressure and the time needed to clear the walls. Bid is what buyers offer now, Ask is what sellers want. Your choice of items stays on this device.</p>`,
+  signals: `<p>Arrows show where the order book and production lean. One arrow is a regular signal, two are strong. The time next to them is how long that level has held. 6h is for timing an order, 24h for the day ahead. Vol 1h compares the last hour with the daily average. Open an item to see why.</p>
+    <details class="guide-formulas"><summary>Formulas</summary>
+      <div><strong>24h signal</strong>: Buy Pressure against its last 72 hours, 24h order flow, distance from the 7-day average, 3-day production change and relative margin.</div>
+      <div><strong>6h signal</strong>: Buy Pressure (<code>H = 1%</code>), Depth balance (<code>H = 1%</code> minus <code>H = 5%</code>), Buy Pressure against its last 72 hours and 6h order flow.</div>
+      <div><strong>Buy Pressure</strong>: share of bids in the order book. An order loses half its weight for each 1% away from the best price.</div>
+      <div><strong>Wall</strong>: orders near the best price, half weight for each 2% (<code>H = 2%</code>). Time to clear divides the wall by the average hourly volume of the last 24 hours.</div>
+      <div><strong>Hot volume</strong>: the last hour is at least 3× the average and at least 5,000 ₿.</div>
+      <div>Each factor is compared with its 30-day group average. Cases and Scraps have no production data, so their 24h signal is less reliable.</div>
+    </details>`,
+  results: `<p>For every past signal we check which came first: a move with it or against it. The white mark shows what the same items usually do at any time. Green well above the mark means the signal helped. Spread and execution are not included, so this is not profit.</p>
+    <details class="guide-formulas"><summary>Formulas</summary>
+      <div>The start is Mid, halfway between Bid and Ask, at the first arrow. Strong starts at the first double arrow and is counted separately, so both windows may overlap.</div>
+      <div>The window is 6 or 24 hours. The first recorded price beyond the chosen threshold decides the outcome. Signals with a gap in price data are left out.</div>
+      <div><strong>Usually</strong>: the same check started every hour, with or without a signal, weighted by how many signals each item had.</div>
+    </details>`,
+  events: `<p>Signal changes over the last 24 hours. Important shows strong signals, their end, reversals, new signals that lasted, and volume spikes. Every change shows each arrow change.</p>
+    <details class="guide-formulas"><summary>Formulas</summary>
+      <div>A new regular signal is important when it held for an hour or is still the latest change for that item and model.</div>
+      <div>A volume spike means the last hour was at least 3× the 24h hourly average and at least 5,000 ₿.</div>
+    </details>`,
   companies: `
     <div style="display:flex;flex-direction:column;gap:8px;font-size:0.83rem">
       <div><strong>Scope</strong> — Includes all active (non-disabled) companies owned by players of <strong>Level 15+</strong>.</div>

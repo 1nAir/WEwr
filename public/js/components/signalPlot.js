@@ -1,195 +1,181 @@
-const number = Number.isFinite;
-const dt = new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
-export const stamp = t => t ? dt.format(t*1000) : '—';
-export const midText = m => number(m)?m.toFixed(4).replace(/0$/,''):'—';
-const level = t => ['↓↓','↓','•','↑','↑↑'][t+2] || '—';
-const color = t => t>0?'#50dcab':t<0?'#ff7886':'#c9d3ec';
-function lower(a,t) {
-  let l=0,r=a.length;
-  while(l<r) {const m=(l+r)>>1; if(a[m]<t) l=m+1; else r=m;}
+import { buildLinearTimeTicks } from '../utils/format.js';
+import { lineGap, linePath, niceTicks, priceDomain, tierWord, midText } from '../utils/series.js';
+import { phaseAt, phaseOf, phasesOf, startAt, stamp, zonesOf } from '../utils/signals.js';
+
+const ok = Number.isFinite;
+const hue = sign => sign > 0 ? '#34d399' : '#fb7185';
+const px = n => n.toFixed(1);
+const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' });
+const hour = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' });
+const LANE = 54, DATES = 18, TOP = 6, SPACE = 8;
+
+function lower(a, t) {
+  let l = 0, r = a.length;
+  while (l < r) { const m = (l + r) >> 1; if (a[m] < t) l = m + 1; else r = m; }
   return l;
 }
 
-// Positions always use recorded seconds. A missing sample splits the path.
-export function signalPlot(root,data,code,h,hours,{mini=false,onMarker,eventTs,onScrub,selectedMarker}={}) {
-  const row=data.items[code], times=data.labels;
-  if(!row || !times.length) {root.textContent='No observations';return;}
-  const suffix=h.slice(0,-1), scores=row['s'+suffix], tiers=row['t'+suffix];
-  const end=times.at(-1), from=hours?end-hours*3600:times[0], start=lower(times,from);
-  const gaps=new Set(data.gaps), broken=new Set(row.mg);
-  const markers=(row['m'+suffix]||[]).filter(r=>r[0]>=from);
-  const zones=row['z'+suffix]?.filter(z=>z[1]>=from) || [];
-  if (!row['z'+suffix]) {
-    for(let i=start;i<times.length;i++) {
-      const t=tiers[i], prev=tiers[i-1];
-      if(!number(t) || !number(scores[i])) continue;
-      const joined=i>0 && !gaps.has(i) && number(prev) && number(scores[i-1]);
-      if(joined && t!==prev) markers.push([times[i],t?0:3,t,row.mid[i]]);
-      if(t && joined && t===prev && zones.length) zones.at(-1)[1]=times[i];
-      else if(t) zones.push([times[i],times[i],t]);
-    }
-  }
-  let selected=times.length-1;
-  let lastPhase=null;
-  let lastW=0;
-  const markerKey=m=>m?`${m[0]}:${m[1]}:${m[2]}`:'';
-  let pickedKey=markerKey(selectedMarker);
-  function syncSelect(pick) {
-    if(!pick)return;
-    const idx=pickedKey?markers.findIndex(m=>markerKey(m)===pickedKey):-1;
-    pick.value=idx>=0?String(idx):'';
-  }
+/**
+ * Price on top, signal below, one time axis. The size comes from the element, so the
+ * page decides how tall the chart is and full screen simply gives it more room.
+ *
+ * onCursor gets the sample under the cursor, onSelect gets the start of a tapped phase.
+ */
+export function signalPlot(root, data, code, horizon, hours, { selected = null, onCursor, onSelect } = {}) {
+  const row = data.items[code], all = data.labels, key = horizon.slice(0, -1);
+  root._plot?.destroy();
+  if (!row || !all.length) { root.textContent = 'No observations'; return null; }
+  const end = all.at(-1), from = hours ? Math.max(all[0], end - hours * 3600) : all[0];
+  const start = lower(all, from), times = all.slice(start), last = times.length - 1;
+  const cut = name => row[name]?.slice(start) || [];
+  const mids = cut('mid'), scores = cut('s' + key), tiers = cut('t' + key);
+  const gaps = new Set(data.gaps.map(i => i - start));
+  const reach = lineGap(times);
+  const marks = row['m' + key] || [];
+  const zones = row['z' + key] || zonesOf(all, row['t' + key], new Set(data.gaps));
+  const phases = phasesOf(zones);
+  const domain = priceDomain(mids), bound = Math.max(1.5, ...scores.filter(ok).map(Math.abs));
+  let cursor = last, moved = false, size = '', geo = null, svg = null, hidden = false;
+
+  const home = () => {
+    if (!selected || selected[0] < from) return last;
+    const i = lower(times, selected[0]);
+    return Math.min(last, i);
+  };
+
   function draw() {
-    const w=Math.max(220,root.clientWidth||320),height=mini?78:204,pad=mini?7:14;
-    const left=mini?6:46,right=mini?w-6:w-36,range=right-left;
-    lastW=w;
-    const x=t=>left+range*(t-from)/Math.max(1,end-from);
-    const prices=row.mid.slice(start).filter(number);
-    for(const marker of markers) if(number(marker[3])) prices.push(marker[3]);
-    const min=prices.length?Math.min(...prices):0,max=prices.length?Math.max(...prices):1;
-    const bound=Math.max(1,...scores.slice(start).filter(number).map(Math.abs));
-    const y=m=>min===max?height/2:pad+(height-2*pad)*(max-m)/(max-min);
-    const sy=s=>height/2-(height/2-pad)*s/bound;
-    const fmt=n=>n.toFixed(1);
-    function path(values,project,price) {
-      let d='',pen=false,dots='';
-      for(let i=start;i<times.length;i++) {
-        const v=values[i];
-        if(!number(v)){pen=false;continue;}
-        const px=fmt(x(times[i])),py=fmt(project(v));
-        const move=!pen||gaps.has(i)||(price && broken.has(i));
-        d+=(move?'M':'L')+px+' '+py;
-        if(move && (!number(values[i+1])||gaps.has(i+1)||(price && broken.has(i+1)))) dots+=`<circle cx="${px}" cy="${py}" r="2.5"/>`;
-        pen=true;
-      }
-      return `<g fill="${price?'#8dccff':'#efbc67'}">${dots}<path d="${d}" stroke="${price?'#8dccff':'#efbc67'}" fill="none" stroke-width="${price?1.9:1.35}" vector-effect="non-scaling-stroke"/></g>`;
-    }
-    const axis=mini?'':[0,.5,1].map(k=>{
-      const yy=pad+k*(height-2*pad);
-      return `<path d="M${left} ${yy}H${right}" stroke="#52607c" opacity=".35" stroke-dasharray="3 3"/>
-        <text x="0" y="${yy+4}" fill="#8dccff">${prices.length && (max!==min || k===.5)?midText(max-k*(max-min)):''}</text>
-        <text x="${w-3}" text-anchor="end" y="${yy+4}" fill="#efbc67">${fmt((1-2*k)*bound)}</text>`;
-    }).join('');
-    const dense=markers.length>range/5;
-    const dots=markers.map(([t,k,v,m],i)=>{
-      if(!number(m))return '';
-      return `<g data-point="${i}" transform="translate(${fmt(x(t))} ${fmt(y(m))})" color="${color(v)}" fill="${color(v)}">
-        <circle r="${dense?1.5:mini?2:3}" stroke="#161c29"/>${Math.abs(v)===2 && !dense?'<circle r="5" fill="none" stroke="currentColor" opacity=".6"/>':''}
-        <circle r="${dense?4:8}" fill="transparent"/></g>`;
-    }).join('');
-    const empty=!prices.length?'No valid mid prices':times.length-start===1?'One observation':!zones.length?'No active signals':'';
-    root.innerHTML=`${mini?'':'<div class="plot-key"><span>Mid ₿</span><span>Score</span></div>'}
-      <svg class="signal-plot" viewBox="0 0 ${w} ${height}" ${mini?'aria-hidden="true"':'role="slider" tabindex="0" aria-label="Observation time"'} >
-      ${zones.map(([a,b,v])=>`<rect x="${fmt(x(Math.max(from,a)))}" width="${fmt(Math.max(1,x(b)-x(Math.max(a,from))))}" height="${height}" fill="${color(v)}" opacity="${Math.abs(v)===2 ? .2 : .085}"/>`).join('')}
-      <rect data-phase fill="#beb6ff" opacity=".16" height="${height}" width="0"/>
-      ${axis}${mini?'':path(scores,sy,false)}${path(row.mid,y,true)}${dots}
-      <path data-cursor stroke="#d6deef" opacity=".8" pointer-events="none"/></svg>
-      ${mini?'':`<div class="plot-dates"><span>${stamp(from)}</span><span>${stamp(end)}</span></div>
-      <div class="plot-readout"></div>
-      ${empty?`<div class="plot-empty">${empty} ${onMarker && hours && hours<168?'<button class="action" data-widen>Show 7 days</button>':''}</div>`:''}`}`;
-    if(mini)return;
-    const svg=root.querySelector('svg'),readout=root.querySelector('.plot-readout');
-    svg.setAttribute('aria-valuemin',start);svg.setAttribute('aria-valuemax',times.length-1);
-    function show(i) {
-      selected=Math.max(start,Math.min(times.length-1,i));
-      i=selected;
-      const s=scores[i],p=row.bp?.[i],t=times[i];
-      svg.setAttribute('aria-valuenow',i);
-      svg.querySelector('[data-cursor]').setAttribute('d',`M${x(t)} 0V${height}`);
-      readout.innerHTML=`<time>${stamp(t)}</time><span>Mid <b>${midText(row.mid[i])}</b></span>
-        <span>Score <b>${level(tiers[i])} ${number(s)?s.toFixed(2):'—'}</b></span>
-        ${row.bp?`<div>Buy Pressure <b>${number(p)?p.toFixed(1)+'%':'—'}</b><i style="--bp:${number(p)?p:0}%"></i></div>`:''}`;
-      svg.setAttribute('aria-valuetext',readout.innerText);
-      onScrub?.(i<times.length-1);
-    }
-    const reset=()=>show(times.length-1);
-    show(selected);
-    if(lastPhase) {
-      const [a,b]=lastPhase;
-      const rect=svg.querySelector('[data-phase]');
-      rect.setAttribute('x',x(Math.max(from,a)));
-      rect.setAttribute('width',Math.max(0,x(b)-x(Math.max(from,a))));
-      if(a>=from && times[lower(times,a)]!==a) {
-        svg.querySelector('[data-cursor]').setAttribute('d',`M${x(a)} 0V${height}`);
-        readout.textContent=stamp(a)+' · Signal between archived samples';
-      }
-    }
-    svg.onkeydown=e=>{
-      const i={ArrowLeft:selected-1,ArrowRight:selected+1,Home:start,End:times.length-1,Escape:times.length-1}[e.key];
-      if(i!==undefined){e.preventDefault();show(i);}
-      if(e.key==='Enter' && onMarker) {
-        const mark=markers.find(m=>m[0]===times[selected]);
-        if(mark)onMarker(mark);
-      }
+    const w = Math.max(200, root.clientWidth), height = Math.max(150, root.clientHeight);
+    size = w + 'x' + height;
+    const narrow = w < 520;
+    const { ticks, digits } = domain ? niceTicks(...domain, narrow ? 3 : 4) : { ticks: [], digits: 2 };
+    const gutter = Math.max(40, 8 + 6.4 * Math.max(0, ...ticks.map(t => t.toFixed(digits).length)));
+    const left = 2, right = w - gutter, bottom = height - DATES - LANE - SPACE, middle = height - DATES - LANE / 2;
+    const x = t => left + (right - left) * (t - from) / Math.max(1, end - from);
+    const y = v => TOP + (bottom - TOP) * (domain[1] - v) / (domain[1] - domain[0]);
+    const lane = v => middle - (LANE / 2 - 1) * v / bound;
+    const price = domain ? linePath(times, mids, x, y, reach, gaps) : { d: '', dots: [] };
+    const signal = linePath(times, scores, x, lane, reach, gaps);
+    const area = sign => signal.segments.filter(s => s.length > 1).map(s =>
+      `M${px(x(times[s[0]]))} ${middle}L` + s.map(i => px(x(times[i])) + ' ' + px(lane(sign > 0 ? Math.max(0, scores[i]) : Math.min(0, scores[i])))).join('L') +
+      `L${px(x(times[s.at(-1)]))} ${middle}Z`).join('');
+    const band = (a, b) => `x="${px(x(Math.max(from, a)))}" width="${px(Math.max(1, x(Math.max(from, b)) - x(Math.max(from, a))))}"`;
+    const dates = buildLinearTimeTicks(from, end, narrow ? 4 : 7).map(t => t.value)
+      .filter(t => x(t) > left + 14 && x(t) < right - 8);
+    const label = end - from <= 26 * 3600 ? hour : day;
+    geo = { x, y, left, right, bottom, middle, width: w, height };
+    root.innerHTML = `<svg class="signal-plot" viewBox="0 0 ${w} ${height}" width="${w}" height="${height}" role="slider" tabindex="0"
+        aria-label="Price and signal over time" aria-valuemin="0" aria-valuemax="${last}">
+      ${zones.filter(z => Math.abs(z[2]) === 2 && z[1] >= from).map(z => `<rect ${band(z[0], z[1])} y="0" height="${bottom}" fill="${hue(z[2])}" opacity=".13"/>`).join('')}
+      <rect data-hover y="0" height="${height - DATES}" fill="#beb6ff" opacity=".1" width="0"/>
+      <rect data-phase y="0" height="${height - DATES}" fill="#beb6ff" opacity=".14" width="0"/>
+      ${ticks.map(t => `<path d="M${left} ${px(y(t))}H${right}" stroke="#fff" opacity=".07"/><text x="${w}" y="${px(y(t) + 4)}" text-anchor="end">${t.toFixed(digits)}</text>`).join('')}
+      <path d="M${left} ${middle}H${right}" stroke="#fff" opacity=".22"/>
+      <path d="${area(1)}" fill="${hue(1)}" opacity=".62"/><path d="${area(-1)}" fill="${hue(-1)}" opacity=".62"/>
+      <text x="${w}" y="${middle + 4}" text-anchor="end">signal</text>
+      <path d="${price.d}" fill="none" stroke="#e6eefc" stroke-width="1.7" stroke-linejoin="round"/>
+      ${price.dots.map(([a, b]) => `<circle cx="${px(a)}" cy="${px(b)}" r="2" fill="#e6eefc"/>`).join('')}
+      ${domain ? '' : `<text x="${(left + right) / 2}" y="${bottom / 2}" text-anchor="middle">No price data in this range</text>`}
+      ${dates.map(t => `<text x="${px(x(t))}" y="${height - 4}" text-anchor="middle">${label.format(t * 1000)}</text>`).join('')}
+      <path data-pick stroke="#a5b4fc" stroke-dasharray="4 3" pointer-events="none"/>
+      <circle data-pick-dot r="4.5" fill="#0d121d" stroke="#a5b4fc" stroke-width="2" pointer-events="none" visibility="hidden"/>
+      <path data-cursor stroke="#d6deef" opacity=".55" pointer-events="none"/>
+      <circle data-cursor-dot r="3" fill="#e6eefc" pointer-events="none" visibility="hidden"/></svg>`;
+    svg = root.firstElementChild;
+    bind();
+    mark();
+    show(cursor, hidden);
+  }
+
+  const paint = (name, phase) => {
+    const rect = svg.querySelector(`[data-${name}]`);
+    const seen = phase && phase.to >= from;
+    rect.setAttribute('x', seen ? px(geo.x(Math.max(from, phase.from))) : 0);
+    rect.setAttribute('width', seen ? px(Math.max(2, geo.x(phase.to) - geo.x(Math.max(from, phase.from)))) : 0);
+  };
+
+  function mark() {
+    const seen = selected && selected[0] >= from;
+    paint('phase', seen ? phaseOf(phases, selected) : null);
+    svg.querySelector('[data-pick]').setAttribute('d', seen ? `M${px(geo.x(selected[0]))} 0V${geo.height - DATES}` : '');
+    const dot = svg.querySelector('[data-pick-dot]'), priced = seen && domain && ok(selected[3]);
+    dot.setAttribute('visibility', priced ? 'visible' : 'hidden');
+    if (priced) { dot.setAttribute('cx', px(geo.x(selected[0]))); dot.setAttribute('cy', px(geo.y(selected[3]))); }
+  }
+
+  /** `quiet` keeps the crosshair off the resting position. */
+  function show(i, quiet = false, at = null) {
+    cursor = Math.max(0, Math.min(last, i));
+    hidden = quiet;
+    const ts = at ?? times[cursor], missing = at != null || !ok(mids[cursor]);
+    svg.querySelector('[data-cursor]').setAttribute('d', quiet ? '' : `M${px(geo.x(ts))} 0V${geo.height - DATES}`);
+    const dot = svg.querySelector('[data-cursor-dot]');
+    dot.setAttribute('visibility', quiet || missing || !domain ? 'hidden' : 'visible');
+    if (!missing && domain) { dot.setAttribute('cx', px(geo.x(ts))); dot.setAttribute('cy', px(geo.y(mids[cursor]))); }
+    const tier = missing ? null : tiers[cursor];
+    svg.setAttribute('aria-valuenow', cursor);
+    svg.setAttribute('aria-valuetext', stamp(ts) + (missing ? ', no data at this time' : `, price ${midText(mids[cursor])}, ${ok(tier) ? tierWord(tier) : 'no signal data'}`));
+    onCursor?.({ ts, missing, mid: missing ? null : mids[cursor], tier, index: cursor, live: cursor === last && at == null });
+  }
+
+  const rest = () => { const i = home(); show(i, true); };
+  const timeAt = e => {
+    const box = svg.getBoundingClientRect();
+    const share = ((e.clientX - box.left) * geo.width / box.width - geo.left) / (geo.right - geo.left);
+    return from + Math.max(0, Math.min(1, share)) * (end - from);
+  };
+  const startNear = t => {
+    const phase = phaseAt(phases, t), found = phase && startAt(marks, t);
+    return found && Math.sign(found[2]) === phase.sign ? found : null;
+  };
+
+  function bind() {
+    let downX = 0;
+    const track = e => {
+      const t = timeAt(e);
+      let i = Math.min(last, lower(times, t));
+      if (i && t - times[i - 1] < times[i] - t) i--;
+      // Between two samples that no line joins there is nothing to read.
+      const far = Math.abs(t - times[i]) > 900 && i + (t > times[i]) <= last &&
+        times[i + (t > times[i])] - times[i + (t > times[i]) - 1] > reach(i + (t > times[i]));
+      show(i, false, far ? t : null);
+      const phase = onSelect && e.pointerType === 'mouse' && startNear(t) ? phaseAt(phases, t) : null;
+      svg.style.cursor = phase ? 'pointer' : '';
+      paint('hover', phase);
     };
-    svg.onpointerdown=svg.onpointermove=e=>{
-      const box=svg.getBoundingClientRect();
-      const t=from+((e.clientX-box.left)*w/box.width-left)/range*(end-from);
-      let i=lower(times,t);
-      const missing=(gaps.has(i)||broken.has(i)) && times[i]!==t;
-      if(i>start && (i===times.length || t-times[i-1]<times[i]-t))i--;
-      if(missing && Math.abs(t-times[i])>900) {
-        readout.textContent='Observation unavailable';svg.querySelector('[data-cursor]').removeAttribute('d');onScrub?.(true);return;
-      }
-      show(i);
+    svg.onpointerdown = e => { downX = e.clientX; moved = false; track(e); };
+    svg.onpointermove = e => { if (Math.abs(e.clientX - downX) > 8) moved = e.buttons > 0 || moved; track(e); };
+    svg.onpointerleave = e => { if (e.pointerType === 'mouse') { paint('hover', null); rest(); } };
+    svg.onclick = e => {
+      if (!onSelect || moved) return;
+      const pick = startNear(timeAt(e));
+      if (pick) onSelect(pick);
     };
-    svg.onpointerleave=e=>{if(e.pointerType==='mouse')reset();};
-    svg.ondblclick=reset;
-    if (onMarker) {
-      svg.onclick=e=>{
-        const point=e.target.closest('[data-point]');
-        if(point) {
-          const idx=Number(point.dataset.point);
-          pickedKey=markerKey(markers[idx]);
-          const pick=root.querySelector('select');
-          if(pick) pick.value=String(idx);
-          onMarker(markers[idx]);
-        }
-      };
-      if(markers.length) {
-        const pick=document.createElement('select');
-        pick.setAttribute('aria-label','Historical signal');
-        pick.innerHTML='<option value="">Select a historical signal</option>'+markers.map(([t,k,v],i)=>
-          `<option value="${i}">${stamp(t)} · ${level(v)} ${['Regular','Strong','Level change','Faded'][k]}</option>`).reverse().join('');
-        syncSelect(pick);
-        pick.onchange=()=>{
-          if(pick.value) {
-            const idx=Number(pick.value);
-            pickedKey=markerKey(markers[idx]);
-            onMarker(markers[idx]);
-          } else {
-            pickedKey='';
-          }
-        };
-        root.append(pick);
-      }
-    }
-    return (a,b,marker)=>{
-      if(marker!==undefined) {
-        pickedKey=marker?markerKey(marker):'';
-        syncSelect(root.querySelector('select'));
-      }
-      lastPhase=[a,b];
-      const rect=svg.querySelector('[data-phase]');
-      rect.setAttribute('x',x(Math.max(from,a)));
-      rect.setAttribute('width',Math.max(0,x(b)-x(Math.max(from,a))));
-      if(a>=from && times[lower(times,a)]===a) show(lower(times,a));
-      else if(a>=from) {
-        svg.querySelector('[data-cursor]').setAttribute('d',`M${x(a)} 0V${height}`);
-        readout.textContent=stamp(a)+' · Signal between archived samples';
+    svg.ondblclick = rest;
+    svg.onkeydown = e => {
+      const i = { ArrowLeft: cursor - 1, ArrowRight: cursor + 1, Home: 0, End: last }[e.key];
+      if (i !== undefined) { e.preventDefault(); show(i); }
+      else if (e.key === 'Escape' && !hidden) { e.preventDefault(); e.stopPropagation(); rest(); }
+      else if (e.key === 'Enter' && onSelect) {
+        const pick = startNear(times[cursor]);
+        if (pick) onSelect(pick);
       }
     };
   }
-  if(eventTs && times[lower(times,eventTs)]===eventTs) selected=lower(times,eventTs);
-  let hl=draw();
-  if(root._plotRO) root._plotRO.disconnect();
-  if(typeof ResizeObserver==='function') {
-    root._plotRO=new ResizeObserver(()=>{
-      if(!root.isConnected){root._plotRO.disconnect();root._plotRO=null;return;}
-      const nw=Math.max(220,root.clientWidth||320);
-      if(Math.abs(nw-lastW)>=12) hl=draw();
-    });
-    root._plotRO.observe(root);
-  }
-  return mini?undefined:(a,b,marker)=>hl?.(a,b,marker);
+
+  cursor = home();
+  hidden = true;
+  draw();
+  const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
+    if (!root.isConnected) return;
+    if (root.clientWidth && size !== Math.max(200, root.clientWidth) + 'x' + Math.max(150, root.clientHeight)) draw();
+  }) : null;
+  observer?.observe(root);
+  return root._plot = {
+    marks, phases, from, end,
+    cursorTime: () => hidden && !selected ? Infinity : times[cursor],
+    select(next) { selected = next; mark(); rest(); },
+    goTo(ts) { const i = Math.min(last, lower(times, ts)); show(i, false, times[i] === ts ? null : ts); },
+    focus() { svg.focus({ preventScroll: true }); },
+    destroy() { observer?.disconnect(); root._plot = null; },
+  };
 }

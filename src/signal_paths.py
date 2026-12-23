@@ -1,6 +1,7 @@
 """Causal signal episodes and independent first-passage statistics."""
 
 from bisect import bisect_left, bisect_right
+from itertools import accumulate
 from math import isfinite
 
 from src import config
@@ -20,13 +21,20 @@ def valid_num(v):
     return type(v) in (float, int) and isfinite(v)
 
 
+def pair_ticks(bid, ask):
+    """Bid plus Ask in ticks, so Mid is half of it. None when the pair is unusable.
+
+    Bid and Ask come from separate requests. The price can move between them and
+    leave Bid slightly above Ask, up to 1% is such a skew and not a broken pair.
+    """
+    if not (valid_num(bid) and valid_num(ask)):
+        return None
+    b, a = round(bid * 1000), round(ask * 1000)
+    return b + a if 0 < b and 0 < a and b * 100 <= a * 101 else None
+
+
 def mids_of(v):
-    return [
-        round(b * 1000) + round(a * 1000)
-        if valid_num(b) and valid_num(a) and 0 < b <= a
-        else None
-        for b, a in zip(v["best_bid"], v["best_ask"])
-    ]
+    return [pair_ticks(b, a) for b, a in zip(v["best_bid"], v["best_ask"])]
 
 
 def version(log, ts):
@@ -236,6 +244,59 @@ def evaluate(ts, tiers, mids, i, kind, parent, deadline, fault):
     return rec, state, with_at, against_at
 
 
+def usual(ts, mids, faults, lower, starts):
+    """The same first-passage check from every hour, with or without a signal.
+
+    Returns, for each horizon, one cell per start time: how many windows were complete,
+    and for each threshold how often the price crossed the upper and the lower bound first.
+    """
+    cells = {h: [[0, [[0, 0] for _ in LIMITS]] for _ in starts] for h in HOURS}
+    down = [-m if m else None for m in mids]
+    due = lower
+    for i in range(bisect_left(ts, lower), len(ts)):
+        if ts[i] < due:
+            continue
+        due = ts[i] + 3600
+        m = mids[i]
+        if not m:
+            continue
+        ends = {}
+        for h, seconds in HOURS.items():
+            deadline = ts[i] + seconds
+            if deadline > ts[-1]:
+                continue
+            last = bisect_right(ts, deadline, i) - 1
+            if deadline - ts[last] <= 1800 and faults[h][bisect_right(faults[h], i)] > last:
+                ends[h] = last - i
+        if not ends:
+            continue
+        # Running extremes only grow, so a bisect finds the first crossing of any bound.
+        # The short window is the beginning of the long one, both share the extremes.
+        stop = i + 1 + max(ends.values())
+        highs = list(accumulate(mids[i + 1 : stop], max))
+        lows = list(accumulate(down[i + 1 : stop], max))
+        reach = max(highs[-1] - m, lows[-1] + m)
+        crossed = []
+        for b in LIMITS:
+            need = (m * b + 999) // 1000
+            if need > reach:
+                break
+            up, low = bisect_left(highs, m + need), bisect_left(lows, need - m)
+            crossed.append((up, 0) if up < low else (low, 1))
+        for h, size in ends.items():
+            for start, cell in zip(starts, cells[h]):
+                if ts[i] < start:
+                    continue
+                cell[0] += 1
+                for pair, (at, side) in zip(cell[1], crossed):
+                    if at < size:
+                        pair[side] += 1
+    return {
+        h: [{"n": n, "t": t} if n else {"n": 0} for n, t in found]
+        for h, found in cells.items()
+    }
+
+
 def build(log, history):
     ts = log.get("labels") or []
     ww = dict(
@@ -244,6 +305,7 @@ def build(log, history):
         default_threshold_idx=4,
         groups=GROUPS,
         periods={},
+        latest_mid={},
     )
     perf = dict(**header(log), threshold_tenths=5, items={})
     history.update(header(log, 2))
@@ -272,14 +334,23 @@ def build(log, history):
             continue
         mids = mids_of(v)
         missing = [i for i, m in enumerate(mids) if not m]
+        if mids and mids[-1]:
+            ww["latest_mid"][code] = mids[-1] / 2000
         chart = history["items"].setdefault(code, {})
         chart["mg"] = gaps(missing)
         chart["mid"] = [mids[j] / 2000 if mids[j] else None for j in selected]
         perf["items"][code] = {}
+        scans = {h: scan(log, code, h) for h in HOURS}
+        fault_lists = {
+            h: sorted(set(bad + missing + breaks)) + [len(ts)]
+            for h, (_, _, bad, breaks, _) in scans.items()
+        }
+        starts = [p["coverage_start_ts"] for p in ww["periods"].values()]
+        common = usual(ts, mids, fault_lists, lower, starts)
         for h, seconds in HOURS.items():
             tiers = v["tier_" + h]
-            events, zones, bad, breaks, _ = scan(log, code, h)
-            faults = sorted(set(bad + missing + breaks)) + [len(ts)]
+            events, zones = scans[h][:2]
+            faults = fault_lists[h]
             chart["z" + h[:-1]] = zones
             chart["m" + h[:-1]] = [
                 [ts[i], k, tiers[i], mids[i] / 2000 if mids[i] else None]
@@ -287,11 +358,12 @@ def build(log, history):
             ]
             records = perf["items"][code][h] = []
             periods = []
-            for p in ww["periods"].values():
+            for p, cell in zip(ww["periods"].values(), common[h]):
                 dest = p["items"].setdefault(code, {})[h] = {
                     side: {"regular": bucket(), "strong": bucket()}
                     for side in ("bull", "bear")
                 }
+                dest["usual"] = cell
                 periods.append((p["coverage_start_ts"], dest))
             for i, k, parent in events:
                 if k == 3:

@@ -13,18 +13,6 @@
   border: 1px solid var(--border-subtle);
 }
 
-.filter-pills {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  max-width: 100%;
-}
-.filter-pills::-webkit-scrollbar {
-  display: none;
-}
-
 .filter-pill {
   padding: 5px 11px;
   border-radius: var(--radius-sm);
@@ -591,11 +579,6 @@
   margin-top: 4px;
 }
 
-.drawer-top-actions {
-  margin-left: auto;
-  margin-top: 0;
-}
-
 .drawer-quick-link {
   display: inline-flex;
   align-items: center;
@@ -934,8 +917,6 @@
 .entity-type-tag.type-mu { color: #f43f5e; background: rgba(244, 63, 94, 0.12); }
 .entity-type-tag.type-party { color: #a78bfa; background: rgba(167, 139, 250, 0.12); }
 .entity-type-tag.type-user { color: #34d399; background: rgba(52, 211, 153, 0.12); }
-
-
 
 .order-lot-pill {
   font-family: var(--font-mono);
@@ -1457,450 +1438,17 @@
   gap: 12px;
 }
 
-.chart-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.chart-title-group {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
 .chart-title {
   font-size: 0.94rem;
   font-weight: 700;
   color: var(--text-primary);
 }
 
-.chart-scrub-badge {
-  font-size: 0.7rem;
-  padding: 2px 7px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid var(--border-subtle);
-  color: var(--text-muted);
-}
-
-.chart-scrub-badge.is-scrubbing {
-  background: var(--accent-primary-bg);
-  border-color: var(--border-focus);
-  color: var(--text-primary);
-}
-
-.chart-controls {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.chart-controls .filter-pills {
-  padding: 2px;
-  gap: 3px;
-  border-radius: var(--radius-md);
-  background: rgba(255, 255, 255, 0.02);
-  border: 1px solid var(--border-subtle);
-}
-
-.chart-controls .filter-pill {
-  padding: 4px 9px;
-  font-size: 0.74rem;
-}
-
-.chart-canvas-container {
-  position: relative;
-  height: 320px;
-  width: 100%;
-  min-width: 0;
-}
-
-.chart-canvas-container canvas {
-  touch-action: pan-y;
-}
-
 /* Custom Non-Clipping Multi-Column Floating HTML Tooltip */
-.chart-html-tooltip {
-  position: absolute;
-  z-index: 20;
-  pointer-events: none;
-  background: rgba(11, 15, 23, 0.92);
-  backdrop-filter: blur(8px);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 6px;
-  padding: 7px 9px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-  max-width: min(360px, 92%);
-  overflow-y: auto;
-}
-
-.chart-tt-header {
-  font-size: 0.7rem;
-  font-weight: 700;
-  color: var(--text-primary);
-  border-bottom: 1px solid var(--border-subtle);
-  padding-bottom: 4px;
-  margin-bottom: 5px;
-}
-
-.chart-tt-grid {
-  display: grid;
-  gap: 3px 12px;
-}
-
-.chart-tt-grid.two-cols {
-  grid-template-columns: repeat(2, minmax(125px, 1fr));
-}
-
-.chart-tt-grid.one-col {
-  grid-template-columns: minmax(135px, 1fr);
-}
-
-.chart-tt-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  font-size: 0.69rem;
-  line-height: 1.3;
-}
-
-.chart-tt-left {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
-  overflow: hidden;
-}
-
-.chart-tt-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 2px;
-  flex-shrink: 0;
-}
-
-.chart-tt-name {
-  color: var(--text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.chart-tt-val {
-  color: var(--text-primary);
-  font-weight: 600;
-  flex-shrink: 0;
-}
 
 /* Interactive Commodity Icon Chip Grid with Live Values */
-.chart-chips-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 5px;
-  border-top: 1px solid var(--border-subtle);
-  padding-top: 10px;
-}
-
-.chart-chips-grid.is-scrollable {
-  max-height: 152px;
-  overflow-y: auto;
-  padding-right: 4px;
-}
-
-.chart-item-chip {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 8px 5px 10px;
-  border-radius: var(--radius-xs);
-  background: var(--bg-canvas);
-  border: 1px solid var(--border-subtle);
-  font-size: 0.74rem;
-  color: var(--text-primary);
-  overflow: hidden;
-  transition: all var(--transition-fast);
-}
-
-.chart-item-chip:hover {
-  border-color: var(--border-default);
-  background: var(--bg-elevated);
-}
-
-.chart-item-chip.is-hidden {
-  opacity: 0.32;
-  filter: grayscale(0.6);
-}
-
-.chart-item-chip.is-radio-dim {
-  opacity: 0.68;
-}
-
-.chart-item-chip.is-radio-dim:hover {
-  opacity: 0.95;
-}
-
-.chart-item-chip.is-selected {
-  opacity: 1;
-  border-color: var(--border-focus);
-  background: var(--accent-primary-bg);
-}
 
 /* Live Forecast History Chart extras */
-.fhc-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-}
-
-.fhc-title-icon {
-  width: 18px;
-  height: 18px;
-  object-fit: contain;
-  flex-shrink: 0;
-}
-
-.fhc-legend-bar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 14px;
-  font-size: 0.7rem;
-  color: var(--text-secondary);
-  margin-top: -2px;
-}
-
-.fhc-legend-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  white-space: nowrap;
-}
-
-.fhc-legend-note {
-  margin-left: auto;
-  font-size: 0.68rem;
-}
-
-.fhc-swatch {
-  display: inline-block;
-  flex-shrink: 0;
-}
-
-.fhc-swatch.line-price {
-  width: 12px;
-  height: 2px;
-  background: #f8fafc;
-  border-radius: 1px;
-}
-
-.fhc-swatch.line-score {
-  width: 12px;
-  height: 0;
-  border-top: 2px dashed #818cf8;
-}
-
-.fhc-swatch.zone-strong-bull {
-  width: 10px;
-  height: 10px;
-  border-radius: 2px;
-  background: rgba(16, 185, 129, 0.34);
-  border: 1px solid rgba(16, 185, 129, 0.9);
-}
-
-.fhc-swatch.zone-bull {
-  width: 10px;
-  height: 10px;
-  border-radius: 2px;
-  background: rgba(16, 185, 129, 0.13);
-  border: 1px solid rgba(16, 185, 129, 0.45);
-}
-
-.fhc-swatch.zone-bear {
-  width: 10px;
-  height: 10px;
-  border-radius: 2px;
-  background: rgba(244, 63, 94, 0.13);
-  border: 1px solid rgba(244, 63, 94, 0.45);
-}
-
-.fhc-swatch.zone-strong-bear {
-  width: 10px;
-  height: 10px;
-  border-radius: 2px;
-  background: rgba(244, 63, 94, 0.34);
-  border: 1px solid rgba(244, 63, 94, 0.9);
-}
-
-.fhc-swatch.line-move {
-  width: 12px;
-  height: 2px;
-  background: linear-gradient(90deg, #10b981 50%, #f43f5e 50%);
-  border-radius: 1px;
-}
-
-.fhc-swatch.line-forecast {
-  width: 12px;
-  height: 2px;
-  background: #fbbf24;
-  border-radius: 1px;
-}
-
-.fhc-empty-overlay {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  text-align: center;
-  padding: 16px;
-  background: rgba(11, 15, 23, 0.45);
-  border: 1px dashed var(--border-subtle);
-  border-radius: var(--radius-sm);
-}
-
-.fhc-empty-overlay[hidden] {
-  display: none;
-}
-
-.fhc-empty-title {
-  font-size: 0.86rem;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.fhc-empty-sub {
-  font-size: 0.78rem;
-  color: var(--color-btc-bright);
-}
-
-.fhc-empty-hint {
-  font-size: 0.74rem;
-  color: var(--text-muted);
-  max-width: 380px;
-}
-
-.chart-tt-outcome {
-  border-top: 1px solid var(--border-subtle);
-  padding-top: 4px;
-  margin-top: 2px;
-}
-
-.fhc-mobile-readout {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 44px;
-  padding: 6px 9px;
-  border-radius: var(--radius-sm);
-  background: rgba(11, 15, 23, 0.85);
-  border: 1px solid var(--border-focus);
-  font-size: 0.7rem;
-  line-height: 1.35;
-}
-
-.fhc-mobile-readout[hidden] {
-  display: none;
-}
-
-.fhc-mob-body {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.fhc-mob-close {
-  width: 28px;
-  height: 28px;
-  flex-shrink: 0;
-  border-radius: var(--radius-xs);
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid var(--border-default);
-  color: var(--text-secondary);
-  font-size: 0.76rem;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.fhc-mob-close:hover {
-  color: var(--text-primary);
-  background: rgba(255, 255, 255, 0.12);
-}
-
-.fhc-mob-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.chart-chip-bar {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 3px;
-}
-
-.chart-chip-icon {
-  width: 16px;
-  height: 16px;
-  object-fit: contain;
-  flex-shrink: 0;
-}
-
-.chart-chip-name {
-  font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-}
-
-.chart-chip-val {
-  margin-left: auto;
-  font-size: 0.69rem;
-  font-weight: 600;
-  color: var(--text-secondary);
-  flex-shrink: 0;
-}
-
-.chart-toggle-all-chip {
-  justify-content: center;
-  background: var(--accent-primary-bg);
-  border-color: var(--border-focus);
-  color: var(--text-primary);
-}
-
-.chart-toggle-all-chip:hover {
-  background: rgba(99, 102, 241, 0.22);
-}
-
-.chart-preset-chip {
-  justify-content: center;
-  background: var(--color-btc-bg);
-  border-color: var(--color-btc-border);
-  color: var(--color-btc-bright);
-}
-
-.chart-preset-chip:hover {
-  background: rgba(245, 158, 11, 0.22);
-  border-color: var(--color-btc);
-}
 
 /* ============================================================================
    7B. COMPANIES & REGIONAL TAX VIEW
@@ -1962,30 +1510,6 @@
   background: var(--bg-canvas);
   border: 1px solid var(--border-subtle);
   flex-shrink: 0;
-}
-
-.country-code-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 24px;
-  border-radius: 4px;
-  background: rgba(99, 102, 241, 0.14);
-  border: 1px solid rgba(99, 102, 241, 0.35);
-  color: var(--text-primary);
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.03em;
-  flex-shrink: 0;
-}
-
-.country-code-badge.chart-chip-badge {
-  width: 22px;
-  height: 16px;
-  font-size: 0.6rem;
-  border-radius: 3px;
 }
 
 .comp-isolate-btn {
@@ -2227,17 +1751,6 @@
   color: var(--text-primary);
 }
 
-.drawer-analytics-link {
-  font-size: 0.74rem;
-  font-weight: 600;
-  color: var(--accent-primary-hover);
-  transition: color var(--transition-fast);
-}
-
-.drawer-analytics-link:hover {
-  color: var(--text-primary);
-}
-
 .factor-bars-list {
   display: flex;
   flex-direction: column;
@@ -2355,18 +1868,7 @@
 .text-primary { color: var(--text-primary); }
 .text-dim { color: var(--text-dim); }
 
-.analytics-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
 /* Top Signal & Anomaly Grid (Market -> Analytics) */
-.analytics-pulse-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
 
 .analytics-filter-bar {
   display: inline-flex;
@@ -2380,152 +1882,7 @@
   border: 1px solid var(--border-subtle);
 }
 
-.pulse-card {
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  padding: 11px 13px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-
-.pulse-card-clickable {
-  cursor: pointer;
-  transition: border-color var(--transition-fast), background var(--transition-fast);
-}
-
-.pulse-card-clickable:hover {
-  border-color: var(--border-focus);
-  background: var(--bg-elevated);
-}
-
-.pulse-card-label {
-  font-size: 0.7rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--text-muted);
-}
-
-.pulse-card-main {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 1.02rem;
-  font-weight: 700;
-  color: var(--text-primary);
-}
-
-.pulse-card-sub {
-  font-size: 0.71rem;
-  color: var(--text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.pulse-ratio-badge {
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
-  font-weight: 700;
-  padding: 1px 6px;
-  border-radius: var(--radius-xs);
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--text-secondary);
-}
-
-.pulse-ratio-badge.hot {
-  background: var(--color-btc-bg);
-  border: 1px solid var(--color-btc-border);
-  color: var(--color-btc-bright);
-}
-
-.hot-anomalies-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  margin-top: 2px;
-}
-
-.hot-anomaly-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 8px;
-  border-radius: var(--radius-sm);
-  background: var(--bg-canvas);
-  border: 1px solid var(--color-btc-border);
-  font-size: 0.74rem;
-  font-weight: 600;
-  color: var(--text-primary);
-  transition: background var(--transition-fast), transform var(--transition-fast);
-}
-
-.hot-anomaly-chip:hover {
-  background: var(--color-btc-bg);
-  transform: translateY(-1px);
-}
-
-.hot-chip-icon {
-  width: 15px;
-  height: 15px;
-  object-fit: contain;
-}
-
 /* Analytics Table & Expanded Drawer */
-.analytics-signal-cell {
-  display: inline-flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-}
-
-.analytics-score-sub {
-  font-size: 0.67rem;
-  color: var(--text-muted);
-}
-
-.analytics-diag-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.analytics-diag-box {
-  background: var(--bg-canvas);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  padding: 8px 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.analytics-diag-label {
-  font-size: 0.68rem;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-}
-
-.analytics-diag-val {
-  font-size: 0.86rem;
-  font-weight: 700;
-}
-
-.analytics-diag-sub {
-  font-size: 0.69rem;
-  color: var(--text-secondary);
-}
-
-.analytics-factors-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
 
 /* ============================================================================
    8. MOBILE RESPONSIVE OVERRIDES (<= 768px)
@@ -2667,11 +2024,6 @@
     white-space: nowrap;
   }
 
-  .drawer-top-actions {
-    margin-left: 0;
-    width: 100%;
-  }
-
   .orderbook-dual-grid {
     grid-template-columns: 1fr;
   }
@@ -2703,12 +2055,6 @@
   .comp-country-flag {
     width: 22px;
     height: 16px;
-  }
-
-  .country-code-badge {
-    width: 26px;
-    height: 20px;
-    font-size: 0.64rem;
   }
 
   .comp-country-cards-grid {
@@ -2777,47 +2123,6 @@
     overflow: hidden;
   }
 
-  .chart-controls {
-    width: 100%;
-    gap: 5px;
-  }
-
-  .chart-controls .filter-pills {
-    flex-wrap: wrap;
-    overflow-x: visible;
-    max-width: 100%;
-    gap: 3px;
-  }
-
-  .chart-controls .filter-pill {
-    padding: 4px 7px;
-    font-size: 0.7rem;
-  }
-
-  .chart-canvas-container {
-    height: 230px;
-  }
-
-  .chart-chips-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 4px;
-  }
-
-  .chart-item-chip {
-    padding: 4px 5px 4px 7px;
-    gap: 4px;
-    font-size: 0.68rem;
-  }
-
-  .chart-chip-icon {
-    width: 14px;
-    height: 14px;
-  }
-
-  .chart-chip-val {
-    font-size: 0.64rem;
-  }
-
   .lb-item-chip {
     padding: 3px 6px;
     font-size: 0.7rem;
@@ -2872,34 +2177,6 @@
     display: none;
   }
 
-  .analytics-pulse-grid {
-    grid-template-columns: 1fr;
-    gap: 6px;
-  }
-
-  .pulse-card {
-    padding: 8px 10px;
-  }
-
-  .pulse-card-main {
-    font-size: 0.92rem;
-  }
-
-  .analytics-table thead th:nth-child(1) { width: 31% !important; }
-  .analytics-table thead th:nth-child(2) { width: 15% !important; }
-  .analytics-table thead th:nth-child(3) { width: 15% !important; }
-  .analytics-table thead th:nth-child(4) { width: 39% !important; }
-
-  .analytics-diag-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px;
-  }
-
-  .analytics-factors-grid {
-    grid-template-columns: 1fr;
-    gap: 8px;
-  }
-
   .factor-bar-row {
     grid-template-columns: minmax(120px, 1.3fr) minmax(60px, 1fr) 38px;
     gap: 6px;
@@ -2926,15 +2203,6 @@
   .hot-vol-pill {
     padding: 1px 4px;
     font-size: 0.6rem;
-  }
-
-  .fhc-legend-note {
-    display: none;
-  }
-
-  .fhc-legend-bar {
-    min-height: 44px;
-    align-content: center;
   }
 
   /* Profitability mobile keeps classic 4-column layout with Forecast badge under item name */
@@ -3032,11 +2300,6 @@
   .filter-pill {
     min-height: 30px;
     padding: 5px 9px;
-  }
-
-  .chart-controls .filter-pill {
-    min-height: 28px;
-    padding: 4px 8px;
   }
 
   .lb-item-chip {

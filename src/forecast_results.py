@@ -8,14 +8,7 @@ from src import signal_paths
 
 HORIZONS = {"6h": 21600, "24h": 86400}
 GAP = 1800
-
-
-def mid_ticks(bid, ask):
-    return (
-        round(bid * 1000) + round(ask * 1000)
-        if bid and ask and 0 < bid <= ask
-        else None
-    )
+mid_ticks = signal_paths.pair_ticks
 
 
 def movement(start, end):
@@ -152,7 +145,7 @@ def roll_open(log, cut):
 def build(log, history, analytics):
     labels = log.get("labels", [])
     if not labels:
-        return {"periods": {}, "events": [], "last_event_ts_by_item": {}}
+        return {"periods": {}, "events": [], "last_event_ts_by_item": {}, "last_strong_ts_by_item": {}}
     now = labels[-1]
     versions = log.get("spec_history", [])
     lower = max(
@@ -171,7 +164,7 @@ def build(log, history, analytics):
         return events.setdefault((code, ts), dict(item=code, ts=ts, changes=[]))
 
     for code, v in log["items"].items():
-        mids = [mid_ticks(b, a) for b, a in zip(v["best_bid"], v["best_ask"])]
+        mids = signal_paths.mids_of(v)
         hot = v.get("is_hot_vol", [])
         if hot:
             t = next((ts for ts, flag in zip(labels, hot) if flag is not None), None)
@@ -251,6 +244,11 @@ def build(log, history, analytics):
             history["items"][code]["o" + h[:-1]] = series
     ordered = sorted(events.values(), key=lambda x: (-x["ts"], x["item"]))
     last = {e["item"]: e["ts"] for e in reversed(ordered)}
+    last_strong = {
+        e["item"]: e["ts"]
+        for e in reversed(ordered)
+        if any(abs(c["to_tier"]) == 2 for c in e["changes"])
+    }
     periods = {}
     codes = list(log["items"])
     for period, days in (("7d", 7), ("30d", 30), ("all", 180)):
@@ -291,6 +289,7 @@ def build(log, history, analytics):
         timestamp=now,
         events=ordered,
         last_event_ts_by_item=last,
+        last_strong_ts_by_item=last_strong,
         periods=periods,
         hot_vol_events_since_ts=hot_since,
     )

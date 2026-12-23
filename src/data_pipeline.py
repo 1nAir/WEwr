@@ -307,6 +307,19 @@ def git(*args):
     ).strip()
 
 
+def valid_usual(cell):
+    """Hourly windows of one item: their number and 12 pairs of first crossings."""
+    def count(v):
+        return type(v) is int and v >= 0
+    if not isinstance(cell, dict) or not count(cell.get("n")):
+        return False
+    if not cell["n"]:
+        return "t" not in cell
+    rows = cell.get("t")
+    return (isinstance(rows, list) and len(rows) == 12 and
+            all(isinstance(r, list) and len(r) == 2 and all(map(count, r)) and sum(r) <= cell["n"] for r in rows))
+
+
 def validate_exports(root):
     summary = read(root / "summary.json")
     if (root / "summary.json").stat().st_size > 20000:
@@ -325,12 +338,19 @@ def validate_exports(root):
             groups = sum(data["groups"].values(), [])
             if set(groups) != codes or len(groups) != len(codes) or len(data["thresholds"]) != 12:
                 raise ValueError("Invalid item groups or thresholds")
+            # A missing item is fine: its last quote may be unusable for a moment.
+            mids = data.get("latest_mid", {})
+            if (not isinstance(mids, dict) or not set(mids) <= codes or
+                    any(type(m) not in (int, float) or not 0 < m < float("inf") for m in mids.values())):
+                raise ValueError("Invalid latest prices")
             for period in ("7d", "30d", "all"):
                 items = data["periods"][period]["items"]
                 if set(items) != codes:
                     raise ValueError("Incomplete results")
                 for item in items.values():
                     for h in ("6h","24h"):
+                        if "usual" in item[h] and not valid_usual(item[h]["usual"]):
+                            raise ValueError("Invalid usual counts")
                         for side in ("bull","bear"):
                             for strength in ("regular","strong"):
                                 cell = item[h][side][strength]

@@ -1,6 +1,7 @@
 /**
  * DOM Utilities & Lazy IntersectionObserver Wrapper.
  */
+import { sliceTime } from './freshness.js';
 
 export function observeOnce(element, callback, rootMargin = '220px') {
   if (!element) return;
@@ -26,9 +27,8 @@ export function observeOnce(element, callback, rootMargin = '220px') {
   return () => observer.disconnect();
 }
 
-export function isMobileViewport() {
-  return window.innerWidth <= 768;
-}
+/** Two columns on the Signals screen. The same width is in release.css. */
+export const WIDE = '(min-width: 1200px)';
 
 // Match the same control after a synchronous table rebuild, including side or mode.
 export function renderKeepingFocus(root, control, render) {
@@ -40,4 +40,73 @@ export function renderKeepingFocus(root, control, render) {
     .map(name => `[${name}="${CSS.escape(control.getAttribute(name))}"]`)
     .join('');
   if (selector) root.querySelector(selector)?.focus({ preventScroll: true });
+}
+
+
+/** Swapping data must not pull a chart, a list or a text field from under the user. */
+let touching = false, selectUsed = 0;
+if (typeof document !== 'undefined') {
+  const charts = '.signal-plot,canvas';
+  document.addEventListener('pointerdown', e => { touching = !!e.target.closest?.(charts); }, true);
+  for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, () => { touching = false; }, true);
+  // A closed select keeps the focus, so only a recent touch counts as an open list.
+  for (const type of ['focusin', 'pointerdown', 'keydown']) {
+    document.addEventListener(type, e => { if (e.target.matches?.('select')) selectUsed = Date.now(); }, true);
+  }
+  document.addEventListener('change', e => { if (e.target.matches?.('select')) selectUsed = 0; }, true);
+}
+export function userIsBusy() {
+  const active = document.activeElement;
+  return touching || !!document.querySelector('.chart-expanded') || !!active?.matches('input[type=text]') ||
+    (!!active?.matches('select') && Date.now() - selectUsed < 60000);
+}
+/** Waits until the user is free. False when `wanted` stops being true. */
+userIsBusy.settled = async wanted => {
+  while (wanted() && userIsBusy()) await new Promise(resolve => setTimeout(resolve, 1000));
+  return wanted();
+};
+
+export function nearViewport(element, margin = 220) {
+  if (!element?.isConnected || !element.getClientRects().length) return false;
+  const box = element.getBoundingClientRect();
+  return box.bottom > -margin && box.top < window.innerHeight + margin;
+}
+
+/** Rebuilds part of a screen with fresh data. Scroll position and focus stay where they were. */
+export function keepPlace(root, render) {
+  const active = root.contains(document.activeElement) ? document.activeElement : null;
+  const y = window.scrollY;
+  let selector = '';
+  if (active) {
+    const names = active.getAttributeNames().filter(n => n === 'id' || n === 'name' || n === 'href' || n.startsWith('data-'));
+    selector = names.map(n => `[${n}="${CSS.escape(active.getAttribute(n))}"]`).join('');
+  }
+  render();
+  if (active && !active.isConnected && selector) root.querySelector(active.tagName + selector)?.focus({ preventScroll: true });
+  if (window.scrollY !== y) window.scrollTo({ top: y, behavior: 'instant' });
+}
+
+/**
+ * Keeps a history file in step with its screen: at once when the chart is near,
+ * otherwise on the way to it. Returns a function that cancels the wait.
+ */
+export function refreshHistory(store, file, mount, apply, minTs = 0) {
+  const known = store.cache.get(file);
+  if (!known || !mount) return () => {};
+  const shown = sliceTime(file, known);
+  let stopped = false, cancel = () => {}, timer, tries = 0;
+  const live = () => !stopped && mount.isConnected;
+  const load = async () => {
+    const data = await store.replaceSlice(file, minTs);
+    if (!live()) return;
+    if (data && sliceTime(file, data) > shown) {
+      if (await userIsBusy.settled(live)) apply(data);
+    } else if (++tries < 3) timer = setTimeout(load, 150000); // The CDN still has the old file
+  };
+  if (nearViewport(mount)) load();
+  else {
+    store.cache.delete(file);
+    cancel = observeOnce(mount, load) || cancel;
+  }
+  return () => { stopped = true; clearTimeout(timer); cancel(); };
 }

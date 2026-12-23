@@ -8,7 +8,7 @@ import {
   escapeHtml,
   renderItemName,
 } from '../utils/format.js';
-import { observeOnce, renderKeepingFocus } from '../utils/dom.js';
+import { observeOnce, renderKeepingFocus, keepPlace, refreshHistory } from '../utils/dom.js';
 import { renderSparklineSvg } from '../components/sparkline.js';
 import { HistoryChartWidget } from '../components/historyChart.js';
 
@@ -96,6 +96,21 @@ export class CompaniesView {
     this.render();
   }
 
+  refresh(data) {
+    this.data = data;
+    if (!this.chartWidget) this.historyData = null;
+    keepPlace(this.mountEl, () => this.render(true));
+    if (this.subtab === 'items') {
+      this.stopHistory = refreshHistory(store, 'companies_history.json',
+        this.mountEl.querySelector('#companies-history-mount'), history => {
+          this.historyData = history;
+          this.chartWidget?.refreshData(history);
+        });
+    } else {
+      store.cache.delete('companies_history.json');
+    }
+  }
+
   setSubtab(subtab) {
     if (!['items', 'countries'].includes(subtab)) return;
     this.subtab = subtab;
@@ -136,10 +151,14 @@ export class CompaniesView {
       : 'assets/guide.webp';
   }
 
-  render() {
-    this.cancelObserver?.();
-    this.chartWidget?.destroy();
-    this.chartWidget = null;
+  render(keepChart = false) {
+    this.stopHistory?.();
+    const chart = keepChart && this.chartWidget && this.mountEl.querySelector('#companies-history-mount');
+    if (!chart) {
+      this.cancelObserver?.();
+      this.chartWidget?.destroy();
+      this.chartWidget = null;
+    }
     if (!this.mountEl || !this.data) return;
 
     const summary = this.data.summary || {};
@@ -285,7 +304,8 @@ export class CompaniesView {
 
     this.renderActiveTableRows();
     this.bindEvents();
-    this.setupLazyChart();
+    if (chart) this.mountEl.querySelector('#companies-history-mount').replaceWith(chart);
+    else this.setupLazyChart();
   }
 
   renderItemsTableShell() {
@@ -493,13 +513,6 @@ export class CompaniesView {
           <div class="drawer-container">
             <div class="signal-times">3D · Output ${it.delta_pp_72h_pct == null ? '—' : (it.delta_pp_72h_pct>0?'+':'')+it.delta_pp_72h_pct+'%'}
               · Companies ${it.delta_companies_72h == null ? '—' : (it.delta_companies_72h>0?'+':'')+it.delta_companies_72h}</div>
-            <div class="drawer-cross-links" style="margin-top:0;margin-bottom:2px">
-        ${store.watchButton(code)}
-              <a href="#profitability?item=${encodeURIComponent(code)}" class="drawer-quick-link" data-stop-prop="1">Profitability ↗</a>
-              <a href="#market/orderbook?item=${encodeURIComponent(code)}" class="drawer-quick-link" data-stop-prop="1">Order Book ↗</a>
-              <a href="#market/trades?item=${encodeURIComponent(code)}" class="drawer-quick-link" data-stop-prop="1">Trades ↗</a>
-              <a href="#analytics/signals?item=${encodeURIComponent(code)}" class="drawer-quick-link" data-stop-prop="1">Analytics ↗</a>
-            </div>
 
             <div class="recipe-grid">
               <!-- Card 1: Production & Market Absorption (Output vs Market) -->
@@ -541,6 +554,13 @@ export class CompaniesView {
                   <strong class="text-btc nowrap">${formatMetric(it.wages_24h)} ₿ / 24h</strong>
                 </div>
               </div>
+            </div>
+            <div class="drawer-cross-links">
+              ${store.watchButton(code)}
+              <a href="#profitability?item=${encodeURIComponent(code)}" class="drawer-quick-link" data-stop-prop="1">Profitability ↗</a>
+              <a href="#market/orderbook?item=${encodeURIComponent(code)}" class="drawer-quick-link" data-stop-prop="1">Order Book ↗</a>
+              <a href="#market/trades?item=${encodeURIComponent(code)}" class="drawer-quick-link" data-stop-prop="1">Trades ↗</a>
+              <a href="#analytics/signals?item=${encodeURIComponent(code)}" class="drawer-quick-link" data-stop-prop="1">Analytics ↗</a>
             </div>
           </div>
         </td>
@@ -919,7 +939,7 @@ export class CompaniesView {
         this.chartWidget = new HistoryChartWidget({
           mountEl: chartMount,
           title: 'Companies History — By Items',
-          historyKey: 'items',
+          state: this.chartState ||= {},
           metrics: [
             {
               key: 'traded_pct',
@@ -948,9 +968,6 @@ export class CompaniesView {
             },
           ],
           defaultMetric: 'traded_pct',
-          defaultVisibleCount: 5,
-          defaultVisibleSort: 'top',
-          includeCases: false,
         });
 
         this.chartWidget.setData(this.historyData);

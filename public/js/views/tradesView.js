@@ -1,4 +1,3 @@
-import { pct, delta } from './favoritesView.js';
 import { store } from '../store.js';
 import {
   formatPrice,
@@ -10,8 +9,10 @@ import {
   escapeHtml,
   renderItemName,
   formatDateRange,
+  delta,
+  pct,
 } from '../utils/format.js';
-import { observeOnce, renderKeepingFocus } from '../utils/dom.js';
+import { observeOnce, renderKeepingFocus, keepPlace, refreshHistory } from '../utils/dom.js';
 import { renderSparklineSvg } from '../components/sparkline.js';
 import { HistoryChartWidget } from '../components/historyChart.js';
 
@@ -35,6 +36,13 @@ export class TradesView {
     await store.ensureMeta(forceRefresh);
     this.data = await store.fetchSlice('trades.json', forceRefresh);
     this.render();
+  }
+
+  refresh(data) {
+    this.data = data;
+    keepPlace(this.mountEl, () => this.render(true));
+    this.stopHistory = refreshHistory(store, 'trades_history.json',
+      this.mountEl.querySelector('#trades-history-mount'), history => this.chartWidget?.refreshData(history));
   }
 
   focusItem(code, windowKey = null) {
@@ -82,16 +90,26 @@ export class TradesView {
     };
   }
 
-  comparison(obj) {
+  comparison(obj, label = '') {
     const value = obj?.comparison?.turnover_delta_pct;
     if (this.activeWindow==='all' || !Number.isFinite(value)) return '';
-    return `<span class="metric-sub ${value>0?'text-buy':value<0?'text-sell':''}">${value>0?'+':''}${value.toFixed(1)}% vs prev ${this.activeWindow}</span>`;
+    return `<span class="metric-sub ${value>0?'text-buy':value<0?'text-sell':''}">${value>0?'+':''}${value.toFixed(1)}%${label && ` ${label}`}</span>`;
   }
 
-  render() {
-    this.cancelObserver?.();
-    this.chartWidget?.destroy();
-    this.chartWidget = null;
+  /** Named once in the column header, and only while the rows really compare. */
+  comparedWith() {
+    const rows = Object.values(this.getActivePeriodBlock().items);
+    return rows.some(it => this.comparison(it)) ? `vs prev ${this.activeWindow}` : '';
+  }
+
+  render(keepChart = false) {
+    this.stopHistory?.();
+    const chart = keepChart && this.chartWidget && this.mountEl.querySelector('#trades-history-mount');
+    if (!chart) {
+      this.cancelObserver?.();
+      this.chartWidget?.destroy();
+      this.chartWidget = null;
+    }
     if (!this.mountEl || !this.data) return;
     const { summary } = this.getActivePeriodBlock();
 
@@ -123,7 +141,7 @@ export class TradesView {
         <div class="kpi-card">
           <span class="kpi-label">${escapeHtml(this.activeWindow.toUpperCase())} Market Turnover</span>
           <span class="kpi-value text-btc">${formatCompact(summary.total_market_money || 0)} ₿</span>
-          <details class="kpi-sub"><summary>${this.comparison(summary) || 'Exact value'}</summary>${formatMoney(summary.total_market_money)} ₿</details>
+          <details class="kpi-sub"><summary>${this.comparison(summary, `vs prev ${this.activeWindow}`) || 'Exact value'}</summary>${formatMoney(summary.total_market_money)} ₿</details>
         </div>
         <div class="kpi-card">
           <span class="kpi-label">${escapeHtml(this.activeWindow.toUpperCase())} Trades Executed</span>
@@ -159,6 +177,7 @@ export class TradesView {
               </th>
               <th tabindex="0" aria-sort="${this.sortField === 'total_money' ? (this.sortDesc ? 'descending' : 'ascending') : 'none'}" class="sortable ${this.sortField === 'total_money' ? 'sorted' : ''}" data-sort="total_money" style="width:24%;text-align:right">
                 <span class="desktop-only">Turnover (₿)</span><span class="mobile-only">Value ₿</span> ${this.renderSortArrow('total_money')}
+                ${this.comparedWith() ? `<small class="th-note">${this.comparedWith()}</small>` : ''}
               </th>
               <th tabindex="0" aria-sort="${this.sortField === 'vwap' ? (this.sortDesc ? 'descending' : 'ascending') : 'none'}" class="sortable ${this.sortField === 'vwap' ? 'sorted' : ''}" data-sort="vwap" style="width:23%;text-align:right">
                 VWAP (₿) ${this.renderSortArrow('vwap')}
@@ -176,7 +195,8 @@ export class TradesView {
 
     this.renderTableRows();
     this.bindEvents();
-    this.setupLazyChart();
+    if (chart) this.mountEl.querySelector('#trades-history-mount').replaceWith(chart);
+    else this.setupLazyChart();
   }
 
   renderSortArrow(field) {
@@ -437,7 +457,6 @@ export class TradesView {
                   <br>Top 3 by value · Buyers ${pct(it.top3_buyers_money_share_pct)} · Sellers ${pct(it.top3_sellers_money_share_pct)}
                   ${it.active_participants_24h ? `<br>Active · ${formatInt(it.active_participants_24h.buyers)} buyers · ${formatInt(it.active_participants_24h.sellers)} sellers · ${formatInt(it.active_participants_24h.unique)} unique`:''}
                 </div>
-                ${crossLinksHtml}
               </div>
 
               <div class="sparkline-box" title="7d VWAP Price Trend">
@@ -477,6 +496,7 @@ export class TradesView {
               </table>
               ${profileExpandBtnHtml}
             </div>
+            ${crossLinksHtml}
           </div>
         </td>
       </tr>
@@ -530,6 +550,7 @@ export class TradesView {
         this.chartWidget = new HistoryChartWidget({
           mountEl: chartMount,
           title: 'Market Transactions History',
+          state: this.chartState ||= {},
           metrics: [
             {
               key: 'hourly_money',
@@ -562,8 +583,6 @@ export class TradesView {
             },
           ],
           defaultMetric: 'hourly_money',
-          defaultVisibleCount: 5,
-          defaultVisibleSort: 'top',
           includeCases: true,
           yFormatter: (v) => formatCompact(v),
         });

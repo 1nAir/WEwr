@@ -1,0 +1,306 @@
+import assert from 'node:assert/strict';
+import { priceDomain, niceTicks, change, linePath, lineGap, shortAge, tierWord, midText } from '../public/js/utils/series.js';
+import { SECTIONS, checkAfter, nextCheck, freshness, sliceTime, mayReplace } from '../public/js/utils/freshness.js';
+import { store } from '../public/js/store.js';
+
+// Price scale: a tiny move keeps a 2% window, a real one is not cut
+assert.deepEqual(priceDomain([100, 100.1]).map(x => +x.toFixed(2)), [99.05, 101.05]);
+assert.deepEqual(priceDomain([1, null, 2, NaN]), [1, 2]);
+assert.equal(priceDomain([null, undefined]), null);
+assert.deepEqual(priceDomain([5, 5]).map(x => +x.toFixed(2)), [4.95, 5.05]);
+
+// Ticks are round, inside the range and never print the same label twice
+for (const [lo, hi, n] of [[1.975, 2.015, 3], [3.27, 3.99, 4], [0.0995, 0.1035, 3], [0, 100, 4], [120, 98000, 4], [0.068, 0.117, 5]]) {
+  const { ticks, digits } = niceTicks(lo, hi, n);
+  assert.ok(ticks.length >= 2 && ticks.length <= n + 1, `${lo}-${hi}: ${ticks}`);
+  assert.ok(ticks.every(t => t >= lo - 1e-9 && t <= hi + 1e-9));
+  const labels = ticks.map(t => t.toFixed(digits));
+  assert.equal(new Set(labels).size, labels.length);
+  assert.ok(labels.every((l, i) => Math.abs(Number(l) - ticks[i]) < 1e-9));
+}
+assert.equal(niceTicks(0, 1, 4).digits, 2);
+assert.deepEqual(niceTicks(0, 1, 4).ticks, [0, 0.25, 0.5, 0.75, 1]);
+
+assert.deepEqual(change([null, 2, 5, 1, 3, null]), { first: 2, last: 3, lo: 1, hi: 5, pct: 50 });
+assert.equal(change([2]).pct, null);
+assert.equal(change([null]).last, null);
+
+// Lines: one missing sample is bridged, a long silence and a recorded gap are not
+const id = v => v;
+const t = [0, 600, 1200, 1800, 2400];
+assert.deepEqual(linePath(t, [1, null, 1, 1, 1], id, id).segments, [[0, 2, 3, 4]]);
+assert.deepEqual(linePath(t, [1, null, null, null, 1], id, id).segments, [[0], [4]]);
+assert.deepEqual(linePath(t, [1, null, null, 1, 1], id, id).segments, [[0, 3, 4]]);
+assert.deepEqual(linePath(t, [1, 1, 1, 1, 1], id, id, 1800, new Set([2])).segments, [[0, 1], [2, 3, 4]]);
+assert.deepEqual(linePath(t, [1, 1, null, 1, 1], id, id, 1800, new Set([2])).segments, [[0, 1], [3, 4]]);
+assert.deepEqual(linePath(t, [null, 7, null, null, null], id, id).dots, [[600, 7]]);
+assert.equal(linePath(t, [null, null, null, null, null], id, id).d, '');
+assert.equal(lineGap(t)(2), 1800);
+assert.equal(lineGap([0, 7200, 14400, 21600])(1), 10800);
+// Archived samples, then live ones, then a real silence: only the last one cuts the line
+const mixed = [...Array.from({ length: 8 }, (_, i) => i * 7200), ...Array.from({ length: 12 }, (_, i) => 57000 + i * 600), 80000, 80600, 81200, 81800, 82400];
+assert.deepEqual(linePath(mixed, mixed.map(() => 1), id, id, lineGap(mixed)).segments.map(s => s.length), [20, 5]);
+
+assert.deepEqual([0, 59, 3599, 3600, 86399, 86400, 260000].map(s => shortAge(s)), ['0m', '0m', '59m', '1h', '23h', '1d', '3d']);
+assert.equal(shortAge(7300, true), '≥2h');
+assert.equal(shortAge(null), '—');
+assert.deepEqual([2, 1, 0, -1, -2, null].map(tierWord), ['Strong bullish', 'Bullish', 'Neutral', 'Bearish', 'Strong bearish', '—']);
+assert.deepEqual([1.9945, 1.885, 8.4, null].map(midText), ['1.9945', '1.885', '8.400', '—']);
+
+// Freshness: thresholds, background schedule and back-off
+assert.equal(checkAfter('analytics'), 660);
+assert.equal(checkAfter('companies'), 3900);
+assert.deepEqual([nextCheck(0, 0), nextCheck(2, 1), nextCheck(3), nextCheck(9)], [135, 165, 300, 300]);
+assert.deepEqual([1500, 1501, 3600, 3601].map(age => freshness(1e9, 'analytics', 1e9 + age)), ['fresh', 'late', 'late', 'stale']);
+assert.deepEqual([5400, 5401, 10801].map(age => freshness(1e9, 'companies', 1e9 + age)), ['fresh', 'late', 'stale']);
+assert.equal(freshness(undefined, 'analytics'), 'unknown');
+assert.equal(SECTIONS.favorites.stamp, 'analytics');
+assert.deepEqual(Object.keys(SECTIONS).filter(k => SECTIONS[k].manual), ['trades', 'leaderboards']);
+
+// File time: strict for snapshots, only non-decreasing for label-only histories
+assert.equal(sliceTime('analytics.json', { timestamp: 5 }), 5);
+assert.equal(sliceTime('rev/watchlist_history_9.json', { snapshot_ts: 9, labels: [1] }), 9);
+assert.equal(sliceTime('trades_history.json', { labels: [1, 7] }), 7);
+assert.equal(mayReplace('analytics.json', { timestamp: 99 }, 100), false);
+assert.equal(mayReplace('analytics.json', { timestamp: 100 }, 100), true);
+assert.equal(mayReplace('watchlist_history.json', { snapshot_ts: 99, labels: [99] }, 100), false);
+assert.equal(mayReplace('analytics_history.json', { snapshot_ts: 101, labels: [101] }, 100), true);
+for (const file of ['profitability_history', 'orderbook_history', 'trades_history', 'companies_history']) {
+  assert.equal(mayReplace(file + '.json', { labels: [40, 60] }, 100, { labels: [40, 50] }), true);
+  assert.equal(mayReplace(file + '.json', { labels: [40, 50] }, 100, { labels: [40, 50] }), true);
+  assert.equal(mayReplace(file + '.json', { labels: [40] }, 0, { labels: [40, 50] }), false);
+}
+
+globalThis.window ??= new EventTarget();
+const realFetch = globalThis.fetch;
+try {
+  const book = ts => ({ timestamp: ts, items: { steel: {} } });
+  store.clearCache();
+  store.cache.set('orderbook.json', book(100));
+  store.cache.set('rev/signal_performance_100.json', {});
+  let body = book(100);
+  globalThis.fetch = async () => new Response(JSON.stringify(body));
+  assert.equal(await store.replaceSlice('orderbook.json', 200), null, 'an old CDN copy must not replace the screen');
+  assert.equal(store.cache.get('orderbook.json').timestamp, 100);
+  body = {};
+  assert.equal(await store.replaceSlice('orderbook.json', 0), null, 'a broken file must not replace the screen');
+  body = book(200);
+  assert.equal((await store.replaceSlice('orderbook.json', 200)).timestamp, 200);
+  assert.equal(store.cache.get('orderbook.json').timestamp, 200);
+  globalThis.fetch = async () => { throw new Error('offline'); };
+  assert.equal(await store.replaceSlice('orderbook.json', 300), null);
+  assert.equal(store.cache.get('orderbook.json').timestamp, 200);
+  // A manual refresh in the middle of the request wins
+  globalThis.fetch = async () => { store.clearCache(); return new Response(JSON.stringify(book(400))); };
+  assert.equal(await store.replaceSlice('orderbook.json', 300), null);
+  assert.equal(store.cache.has('orderbook.json'), false);
+  // meta.json from a lagging CDN node is ignored
+  const meta = ts => ({ items: { steel: {} }, timestamps: { analytics: ts }, last_event_ts_by_item: {} });
+  store.meta = meta(500);
+  globalThis.fetch = async () => new Response(JSON.stringify(meta(400)));
+  assert.equal((await store.refreshMeta()).timestamps.analytics, 500);
+  globalThis.fetch = async () => new Response(JSON.stringify(meta(600)));
+  assert.equal((await store.refreshMeta()).timestamps.analytics, 600);
+} finally {
+  globalThis.fetch = realFetch;
+  store.clearCache();
+}
+// Signal phases, navigation and result texts
+{
+  const { levelText, describeSignal, findMark, periodFor, phaseOf, phasesOf, readPref, rowsFor, signalCounter, signalList, startAt, stepSignal, zonesOf } =
+    await import('../public/js/utils/signals.js');
+  const T = 1_790_000_000, h = n => T + n * 3600;
+  const zones = [[h(1), h(2), 1], [h(2) + 600, h(4), 2], [h(6), h(7), -1]];
+  const phases = phasesOf(zones);
+  assert.deepEqual(phases.map(p => [p.from, p.to, p.sign]), [[h(1), h(4), 1], [h(6), h(7), -1]]);
+  assert.deepEqual(zonesOf([0, 600, 1200, 1800, 9000], [1, 1, 0, 2, 2]), [[0, 600, 1], [1800, 1800, 2], [9000, 9000, 2]]);
+  const marks = [[h(1), 0, 1, 10], [h(2) + 600, 1, 2, 10], [h(3), 2, 1, 10], [h(4) + 600, 3, 0, 11], [h(6), 0, -1, 11], [h(7) + 600, 3, 0, 11]];
+  assert.equal(phaseOf(phases, marks[3]), phases[0]);
+  assert.equal(startAt(marks, h(4))[1], 1, 'Strong start wins');
+  assert.equal(startAt(marks, h(1) + 60)[1], 0, 'Only starts before the pointer');
+  assert.equal(startAt(marks, h(5)), null, 'Nothing is open after a fade');
+  assert.equal(startAt([[1, 1, 2, 1], [5, 0, -1, 1]], 6)[2], -1, 'A reversal closes the opposite signal');
+  const strong = signalList(marks, 0), all = signalList(marks, 0, true), regular = signalList(marks, h(5));
+  assert.deepEqual([strong.name, strong.list.length, all.list.length, regular.name, regular.list.length], ['Strong', 1, 5, 'Regular', 1]);
+  assert.equal(signalCounter(strong, marks[1]), 'Strong · 1 / 1');
+  assert.equal(signalCounter(strong, marks[3]), 'Strong · – / 1');
+  assert.equal(signalCounter({ name: 'Regular', list: [] }, null), 'No signals');
+  assert.equal(stepSignal(strong.list, marks[3][0], -1), marks[1], 'From a fade back to the strong signal before it');
+  assert.equal(stepSignal(strong.list, marks[3][0], 1), null);
+  assert.equal(stepSignal(strong.list, Infinity, -1), marks[1]);
+  assert.equal(findMark([[5, 2, 1, 1], [5, 3, 0, 1], [5, 0, 1, 1]], 5)[1], 0);
+  assert.equal(findMark(marks, 1), null);
+  const end = h(1000);
+  assert.equal(periodFor(end - 23.5 * 3600, end, '24h'), '3d', 'An hour of room at the left edge');
+  assert.equal(periodFor(end - 22 * 3600, end, '24h'), '24h');
+  assert.equal(periodFor(end - 22 * 3600, end, '30d'), '30d', 'A period that fits is kept');
+  assert.equal(periodFor(end - 900 * 3600, end, '7d'), 'all');
+  const rules = { period: ['7d', ['24h', '7d']], horizon: ['24h', ['6h', '24h']] };
+  assert.deepEqual(readPref({ signals: { period: '24h', horizon: 'x' } }, 'signals', rules), { period: '24h', horizon: '24h' });
+  assert.deepEqual(readPref({ signals: 5 }, 'signals', rules), { period: '7d', horizon: '24h' });
+  assert.deepEqual(readPref(undefined, 'signals', rules), { period: '7d', horizon: '24h' });
+
+  assert.equal(levelText({ tier: -2, tier_age_sec: 25235, dir_age_sec: 32413, prev_tier: -1 }), 'Bearish for 9h, strong for 7h');
+  assert.equal(levelText({ tier: 2, tier_age_sec: 600, dir_age_sec: 600, prev_tier: 0 }), 'Strong bullish for 10m');
+  assert.equal(levelText({ tier: 1, tier_age_sec: 600, dir_age_sec: 7200, prev_tier: 2 }), 'Bullish for 2h, no longer strong');
+  assert.equal(levelText({ tier: 0, tier_age_sec: 3700, dir_age_sec: null, prev_tier: -1, tier_age_lower_bound: true }), 'Neutral for ≥1h, was bearish');
+  assert.equal(levelText(null), 'No data');
+
+  const row = (patch = {}) => Object.values({ t: h(1), k: 'str', v: -2, mid: 10, end: h(24), reason: 'neutral', close: 10, move: -1.9, hi: 0.3, ht: h(2), lo: -2.8, lt: h(9), result: 'against_first', cross: h(3), parent: null, ...patch });
+  let d = describeSignal(row(), '24h');
+  assert.equal(d.outcome, 'Moved against the signal first');
+  assert.equal(d.path, 'Active 23h, ended 1.9% against the signal. At best 0.3% with it, at worst 2.8% against it.');
+  assert.equal(d.late, '');
+  assert.match(describeSignal(row({ cross: h(24) + 600 }), '24h').late, /^Crossed 0\.5% after the signal ended, at /);
+  assert.match(describeSignal(row({ result: 'pending', reason: 'active' }), '24h').path, /^Active 23h so far, now 1\.9% against/);
+  assert.match(describeSignal(row({ result: 'pending' }), '24h').outcome, /^Still open until /);
+  assert.equal(describeSignal(row({ move: null, hi: null, lo: null, result: 'missing' }), '24h').path, '');
+  assert.match(describeSignal(row({ k: 'chg', result: null }), '24h').outcome, /^Signal strength changed/);
+  assert.equal(describeSignal(row({ move: 0.04, hi: 0.04, lo: 0 }), '6h').path, 'Active 23h, ended 0.04% with the signal. At best 0.04% with it, never against it.');
+  const rows = [row({ t: h(1), k: 'reg', end: h(4) + 600 }), row({ t: h(2) + 600, end: h(4) + 600 }), row({ t: h(3), k: 'chg', end: h(4) + 600 })];
+  assert.equal(rowsFor(rows, marks[3], marks).length, 2, 'A fade closes both runs');
+  assert.equal(rowsFor([row({ t: h(6), k: 'reg', end: h(6) + 60, reason: 'horizon_cap' })], marks[5], marks).length, 1, 'Window ended before the fade');
+}
+
+// Results against the usual level, important events, the dot on the star
+{
+  const { importantEvents, singleStep, usually } = await import('../public/js/utils/insights.js');
+  const { latestMid } = await import('../public/js/contracts.js');
+  const pairs = (up, down) => Array.from({ length: 12 }, () => [up, down]);
+  const cell = n => n ? { c: [n, 0, 0], t: Array.from({ length: 12 }, () => [1, 0, 0]) } : { c: [0, 0, 0] };
+  const item = (bull, bear, usual) => ({ '6h': { bull: { regular: cell(bull) }, bear: { regular: cell(bear) }, usual } });
+  const data = items => ({ groups: { raw: ['a'] }, periods: { all: { items } } });
+  const state = { item: 'all_items', period: 'all', horizon: '6h', side: 'both', threshold: 4 };
+  const a = item(3, 0, { n: 50, t: pairs(25, 5) }), b = item(0, 1, { n: 100, t: pairs(10, 40) });
+  // Bull 3 × (50, 10), bear 1 × (40, 10): shares of the bounds swap for bearish signals
+  const all = usually(data({ a, b }), state, 'regular');
+  assert.deepEqual([all.w, all.a, Math.round(all.rest * 1e6) / 1e6], [47.5, 10, 42.5]);
+  assert.deepEqual(usually(data({ a, b }), { ...state, side: 'bear' }, 'regular'), { w: 40, a: 10, rest: 50 });
+  assert.equal(usually(data({ a, b: item(0, 1, { n: 19, t: pairs(1, 1) }) }), state, 'regular'), null, 'Every item needs 20 hours');
+  assert.equal(usually(data({ a: item(3, 0, { n: 49, t: pairs(1, 1) }) }), state, 'regular'), null, '50 hours together');
+  assert.ok(usually(data({ a, b: item(0, 0, undefined) }), state, 'regular'), 'Items without signals do not matter');
+  for (const bad of [undefined, null, 5, { n: 60 }, { n: 60, t: pairs(1, 1).slice(1) }, { n: 60, t: pairs(50, 40) }, { n: 60, t: pairs(-1, 1) }]) {
+    assert.equal(usually(data({ a: item(3, 0, bad) }), state, 'regular'), null);
+  }
+  assert.equal(singleStep(0.1, 0.005), true);
+  assert.equal(singleStep(0.1045, 0.005), false);
+  assert.equal(singleStep(0.104, 0.005), true);
+  assert.equal(singleStep(null, 0.005), false);
+  assert.equal(latestMid({ latest_mid: { a: 1.5, b: '2', c: -1 } }, 'a'), 1.5);
+  for (const [d, code] of [[{}, 'a'], [{ latest_mid: [] }, 'a'], [{ latest_mid: { b: '2' } }, 'b'], [{ latest_mid: { c: -1 } }, 'c']]) assert.equal(latestMid(d, code), null);
+
+  const ev = (ts, from_tier, to_tier, horizon = '6h', code = 'x') => ({ item: code, ts, changes: [{ horizon, from_tier, to_tier }] });
+  const kept = events => importantEvents(events).map(e => e.ts);
+  assert.deepEqual(kept([ev(9000, 1, 2), ev(8000, 2, 1)]), [9000], 'A weaker signal is not news');
+  assert.deepEqual(kept([ev(9000, 1, -1)]), [9000]);
+  assert.deepEqual(kept([ev(9000, 2, 0), ev(8000, 1, 0)]), [9000]);
+  assert.deepEqual(kept([ev(9000, 0, 1)]), [9000], 'The latest change stays');
+  assert.deepEqual(kept([ev(9000, 1, 0), ev(5401, 0, 1)]), []);
+  assert.deepEqual(kept([ev(9000, 1, 0), ev(5400, 0, 1)]), [5400], 'Held exactly an hour');
+  assert.deepEqual(kept([ev(9000, 1, 0, '24h'), ev(8900, 0, 1, '6h'), ev(8800, 1, 0, '6h', 'y')]), [8900], 'Models and items are separate');
+  assert.deepEqual(importantEvents([{ ...ev(9000, 1, 0), hot_vol: { vol_spike_x: 3 } }]), [{ item: 'x', ts: 9000, changes: [], hot_vol: { vol_spike_x: 3 } }]);
+  assert.deepEqual(importantEvents([{ item: 'x', ts: 1, changes: [], hot_vol: {} }]).length, 1);
+
+  const { store } = await import('../public/js/store.js');
+  let saves = 0;
+  const save = store.save;
+  store.save = patch => { saves++; Object.assign(store.prefs, patch); };
+  store.prefs.last_seen_events_ts = null;
+  store.markRead({});
+  assert.deepEqual([saves, store.prefs.last_seen_events_ts], [1, 0], 'A first visit without events is remembered');
+  store.markRead({ last_event_ts_by_item: { a: 50 }, last_strong_ts_by_item: { a: 40, b: 60 } });
+  assert.deepEqual([saves, store.prefs.last_seen_events_ts], [2, 60]);
+  store.markRead({ last_event_ts_by_item: { a: 60 } });
+  store.markRead(null);
+  assert.equal(saves, 2, 'Nothing newer, nothing saved');
+  store.save = save;
+}
+
+// Charts with many lines
+{
+  const { lastOf, changeOf, defaultCodes, rankRows, dashesOf, spreadLabels, fade } = await import('../public/js/utils/multiLine.js');
+  assert.equal(lastOf([1, 2, null]), 2);
+  assert.equal(lastOf([null]), null);
+  assert.equal(changeOf([null, 2, 5, null]), 3);
+  assert.equal(changeOf([null]), null);
+
+  const row = (code, last, change) => ({ code, last, change, meta: { name: code } });
+  assert.deepEqual(rankRows([row('d', null, null), row('c', 1, 0), row('b', 1, 0), row('a', 1, 2), row('e', 3, -1)]).map(r => r.code),
+    ['e', 'a', 'b', 'c', 'd'], 'Value, then change, then name, empty rows last');
+
+  const values = { a: 48, b: 90, c: null, d: 5 };
+  assert.deepEqual(defaultCodes(['a', 'b', 'c', 'd'], c => values[c], v => Math.abs(v - 50), 2), ['d', 'b']);
+  assert.deepEqual(defaultCodes(['c', 'a', 'b'], c => values[c], v => v), ['b', 'a', 'c']);
+
+  const lines = [['lead', 'lightAmmo', 'ammo', 'heavyAmmo'], ['iron', 'steel']];
+  assert.deepEqual([...dashesOf(new Set(['steel', 'heavyAmmo', 'ammo', 'lead']), lines)], [['ammo', [7, 3]], ['heavyAmmo', [2, 3]]],
+    'The dash follows the production line, not the order of clicks');
+
+  for (const centers of [[10, 11, 12], [195, 196, 200], [0, 100, 200], [100, 100, 100, 100, 100, 100, 100, 100]]) {
+    const out = spreadLabels(centers, 22, 0, 200);
+    assert.ok(out.every((y, i) => y >= 11 - 1e-9 && y <= 189 && (!i || y - out[i - 1] >= 22 - 1e-9)), String(out));
+  }
+  assert.equal(fade('#ff0000', 0.2), '#ff000033');
+}
+
+// My Market keeps its old cards, header time and cache while the price history is behind
+{
+  globalThis.document = { addEventListener() {}, hidden: false };
+  globalThis.window = globalThis; globalThis.addEventListener ||= () => {};
+  globalThis.location = { hash: '#favorites' };
+  const { WealthrateApp } = await import('../public/js/app.js');
+  const { FavoritesView } = await import('../public/js/views/favoritesView.js');
+  const { AnalyticsView } = await import('../public/js/views/analyticsView.js');
+  const keep = { replaceSlice: store.replaceSlice, paired: store.paired, refreshMeta: store.refreshMeta, meta: store.meta };
+  const file = 'summary.json', T1 = { snapshot_ts: 100 }, T2 = { snapshot_ts: 200 };
+  store.meta = { timestamps: { analytics: 200 } };
+  store.replaceSlice = async () => { store.cache.set(file, T2); return T2; };
+  store.paired = async () => { store.cache.set(file, T2); throw Object.assign(new Error(), { code: 'SNAPSHOT_CHANGED' }); };
+
+  const view = Object.assign(Object.create(FavoritesView.prototype), { data: T1, selected: new Set(['iron']), editing: false });
+  const app = Object.assign(Object.create(WealthrateApp.prototype), {
+    views: { favorites: view }, routeKey: 'favorites', _routeSeq: 1, _quiet: 0, updateTimestampDisplay() {}, watchFreshness() { this.planned = true; },
+  });
+  globalThis.document.querySelector = () => null;
+  store.cache.set(file, T1);
+  assert.equal(await app.swapSlice('favorites', file, 200, () => true), false);
+  assert.deepEqual([view.data, store.cache.get(file), app.shownTime()], [T1, T1, 100]);
+  for (const quiet of [1, 2, 3]) {
+    await app.checkFresh();
+    assert.deepEqual([app._quiet, app.planned, app.shownTime()], [quiet, true, 100], 'Retries slow down');
+  }
+  // The screen was closed and opened again while the first attempt was still waiting
+  let open = true;
+  store.paired = async () => { open = false; throw new Error(); };
+  assert.equal(await app.swapSlice('favorites', file, 200, () => open), false);
+  assert.equal(store.cache.get(file), T2, 'The reopened screen already uses the newer file');
+  // The cache alone never moves the time in the header
+  assert.equal(app.shownTime(), 100);
+
+  // The second file arrives
+  Object.assign(view, { render() {}, seen() {}, root: { contains: () => false } });
+  globalThis.scrollY = 0;
+  store.cache.set(file, T1);
+  store.paired = async (a, b, data) => [data, {}];
+  await app.checkFresh();
+  assert.deepEqual([app._quiet, app.shownTime(), store.cache.get(file)], [0, 200, T2]);
+  Object.assign(store, keep);
+  store.clearCache();
+
+  // A link to a signal reaches the chart whole, now or after the history loads
+  const jumps = [], chart = { period: '7d', jump: link => jumps.push(link), selectItem: () => assert.fail('This would rewrite the address') };
+  const signals = Object.assign(Object.create(AnalyticsView.prototype), {
+    data: { items: { iron: {} } }, chartState: { item: 'wood', period: '7d', horizon: '24h' }, showSelected() {}, historyChart: chart, historyData: {},
+  });
+  const link = { item: 'iron', horizon: '6h', ts: 123, period: '7d' }, params = new URLSearchParams('item=iron&horizon=6h&ts=123');
+  signals.focusItem('iron', params);
+  assert.deepEqual(jumps, [link]);
+  signals.historyData = null;
+  signals.focusItem('iron', params);
+  assert.equal(jumps.length, 1, 'Waits for the history');
+  signals.historyData = {};
+  signals.jump();
+  assert.deepEqual(jumps, [link, link]);
+}
+
+console.log('Series, freshness and slice replacement passed');

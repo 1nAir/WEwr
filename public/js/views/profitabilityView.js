@@ -1,6 +1,6 @@
 import { store } from '../store.js';
 import { formatPrice, formatPPPrice, escapeHtml, renderItemName } from '../utils/format.js';
-import { observeOnce } from '../utils/dom.js';
+import { observeOnce, keepPlace, refreshHistory } from '../utils/dom.js';
 import { renderSparklineSvg } from '../components/sparkline.js';
 import { HistoryChartWidget } from '../components/historyChart.js';
 
@@ -12,7 +12,8 @@ export class ProfitabilityView {
     this.mountEl = mountEl;
     this.mobile = matchMedia('(max-width: 768px)');
     this.mobile.addEventListener('change', () => {
-      if (this.data) this.render();
+      // Only the rows differ. The chart stays, also in full screen.
+      if (this.data) keepPlace(this.mountEl, () => this.renderTableRows());
     });
     this.data = null;
     this.sortField = 'min_pp'; // 'min_pp' | 'max_pp' | 'forecast_24h'
@@ -27,6 +28,14 @@ export class ProfitabilityView {
     this.render();
   }
 
+  refresh(data) {
+    this.data = data;
+    keepPlace(this.mountEl, () => this.renderTableRows());
+    this.stopHistory?.();
+    this.stopHistory = refreshHistory(store, 'profitability_history.json',
+      this.mountEl.querySelector('#profitability-history-mount'), history => this.chartWidget?.refreshData(history));
+  }
+
   focusItem(code) {
     if (!code || !this.data?.items?.[code]) return;
     this.expandedItems.add(code);
@@ -39,6 +48,7 @@ export class ProfitabilityView {
 
   render() {
     this.cancelObserver?.();
+    this.stopHistory?.();
     this.chartWidget?.destroy();
     this.chartWidget = null;
     if (!this.mountEl || !this.data) return;
@@ -134,7 +144,7 @@ export class ProfitabilityView {
     const scoreStr = this.formatSigned(f24.score, 2);
     const tipParts = [
       `24h Price Forecast: ${f24.label || t.short} (${scoreStr})`,
-      `72h Pressure Z: ${this.formatSigned(f24.bp_h1_z72, 2)}`,
+      `Pressure vs usual: ${this.formatSigned(f24.bp_h1_z72, 2)}`,
       `24h OFI: ${this.formatSigned(f24.ofi_24h, 2)}`,
       `vs 7d Avg: ${this.formatSigned(f24.dist_ma_7d_pct, 1, '%')}`,
       `3d ΔPP/hr: ${this.formatSigned(f24.pp_chg_72h_pct, 1, '%')}`,
@@ -170,10 +180,10 @@ export class ProfitabilityView {
     const factors = [
       {
         key: 'z72',
-        label: '72h Pressure Z (1.5h)',
+        label: 'Pressure vs usual',
         raw: this.formatSigned(f24.bp_h1_z72, 2),
         contrib: comp.z72,
-        tip: `1.5h-smoothed Buy Pressure (H=1%) vs its own 72h baseline. Higher Z = stronger buying demand. ${fmtEffect(comp.z72)}`,
+        tip: `Buy Pressure compared with its own last 72 hours. Higher means stronger buying than usual. ${fmtEffect(comp.z72)}`,
       },
       {
         key: 'ofi24',
@@ -408,7 +418,6 @@ export class ProfitabilityView {
                   Sell Orders (Ask): <span class="text-sell nowrap">${formatPrice(it.ask)} ₿</span> •
                   Avg: <span class="nowrap">${formatPrice(it.avg)} ₿</span>
                 </div>
-                ${crossLinksHtml}
               </div>
 
               <div class="sparkline-box" title="7-Day Profitability Trend (Solid: Min ₿/PP, Dashed: Max ₿/PP)">
@@ -471,6 +480,7 @@ export class ProfitabilityView {
             </div>
 
             ${this.renderForecast24hDrawerSection(code, it.forecast_24h)}
+            ${crossLinksHtml}
           </div>
         </td>
       </tr>
@@ -520,23 +530,26 @@ export class ProfitabilityView {
         this.chartWidget = new HistoryChartWidget({
           mountEl: chartMount,
           title: 'Profitability History',
+          layout: 'rail',
+          unit: '₿ per PP',
+          state: this.chartState ||= {},
           metrics: [
             {
               key: 'min_pp',
               label: 'Min ₿/PP',
+              short: 'Min',
               yFormatter: (v) => `${Number(v).toFixed(3)} ₿`,
               itemFormatter: (v) => Number(v).toFixed(3),
             },
             {
               key: 'max_pp',
               label: 'Max ₿/PP',
+              short: 'Max',
               yFormatter: (v) => `${Number(v).toFixed(3)} ₿`,
               itemFormatter: (v) => Number(v).toFixed(3),
             },
           ],
           defaultMetric: 'min_pp',
-          includeCases: false,
-          yFormatter: (v) => `${Number(v).toFixed(3)} ₿`,
         });
         this.chartWidget.setData(histData);
       } catch {

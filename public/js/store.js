@@ -1,5 +1,6 @@
 import { validSlice } from './contracts.js';
 import { escapeHtml } from './utils/format.js';
+import { mayReplace } from './utils/freshness.js';
 
 const IS_LOCAL =
   typeof window !== 'undefined' &&
@@ -13,7 +14,7 @@ const REMOTE_DATA_BASE =
  * Centralized Data Loader & Application State Store.
  * - On localhost: reads static JSON slices from local `data/*.json`.
  * - On production (Vercel): reads live JSON slices directly from the GitHub `data` branch
- *   so data updates every 20 minutes without triggering any Vercel redeployments.
+ *   so data updates every 10 minutes without triggering any Vercel redeployments.
  */
 class DataStore {
   constructor() {
@@ -42,6 +43,7 @@ class DataStore {
     this.cache.clear();
     this.inflight.clear();
     this.meta = null;
+    this.epoch = (this.epoch || 0) + 1;
   }
 
   /**
@@ -94,6 +96,37 @@ class DataStore {
     throw new Error(`Unable to load ${filename}`);
   }
 
+  /**
+   * Swaps a cached file for a newer one. Returns null and keeps the old file when the
+   * network fails or the CDN still serves an earlier snapshot.
+   */
+  async replaceSlice(filename, minTs = 0) {
+    const epoch = this.epoch;
+    let data;
+    try { data = await this.load(filename, true); }
+    catch { return null; }
+    if (epoch !== this.epoch || !mayReplace(filename, data, minTs, this.cache.get(filename))) return null;
+    this.cache.set(filename, data);
+    // Pinned revisions belong to one snapshot. Drop the others so a long session stays small.
+    for (const key of this.cache.keys()) {
+      if (key.startsWith('rev/') && !key.endsWith(`_${data.snapshot_ts}.json`) && data.snapshot_ts) this.cache.delete(key);
+    }
+    return data;
+  }
+
+  /** Reads meta.json past every cache. An older answer from another CDN node is ignored. */
+  async refreshMeta() {
+    const epoch = this.epoch;
+    const data = await this.load('meta.json', true);
+    if (epoch !== this.epoch) return null;
+    const newest = meta => Math.max(0, ...Object.values(meta?.timestamps || {}).filter(Number.isFinite));
+    if (this.meta && newest(data) < newest(this.meta)) return this.meta;
+    this.cache.set('meta.json', data);
+    this.meta = data;
+    if (this.prefs.last_seen_events_ts == null) this.markRead(data);
+    return data;
+  }
+
   async paired(primary, secondary, base, { onRetry, retryDelays = [0, 2000] } = {}) {
     const matches = (b, e) =>
       !!b && !!e && b.snapshot_ts === e.snapshot_ts && b.model_version === e.model_version;
@@ -131,8 +164,10 @@ class DataStore {
   }
 
   markRead(source) {
-    this.save({last_seen_events_ts: Math.max(this.prefs.last_seen_events_ts || 0,
-      ...Object.values(source.last_event_ts_by_item || {}))});
+    const newest = Math.max(0, ...['last_event_ts_by_item', 'last_strong_ts_by_item'].flatMap(key => Object.values(source?.[key] || {})));
+    const seen = this.prefs.last_seen_events_ts;
+    // A first visit without any events must be remembered too.
+    if (seen == null || newest > seen) this.save({last_seen_events_ts: newest});
   }
 
   watchButton(code) {

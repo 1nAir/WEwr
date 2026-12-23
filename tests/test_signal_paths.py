@@ -1,8 +1,11 @@
 import unittest
+from itertools import product
+from random import Random
 
-from src import market_exports
+from src import forecast_results, market_exports
 from src import signal_paths as paths
 from src.analyzers.trades import archived_items
+from src.data_pipeline import valid_usual
 
 
 def series(tiers, ticks=None, step=600):
@@ -142,6 +145,91 @@ class Paths(unittest.TestCase):
             hist,
         )
         self.assertEqual(watch["items"]["steel"]["bp"], [42, None, None, 55])
+
+    def test_crossed_quotes(self):
+        cases = [
+            (1.0, 1.0, 2000),
+            (1.0, 1.01, 2010),
+            (1.01, 1.0, 2010),  # Exactly 1% above Ask
+            (1.011, 1.0, None),  # One tick more
+            (0.101, 0.1, 201),
+            (0.102, 0.1, None),
+            (0, 1.0, None),
+            (1.0, 0, None),
+            (None, 1.0, None),
+            (1.0, None, None),
+        ]
+        for bid, ask, ticks in cases:
+            with self.subTest(bid=bid, ask=ask):
+                self.assertEqual(paths.pair_ticks(bid, ask), ticks)
+                self.assertEqual(paths.mids_of({"best_bid": [bid], "best_ask": [ask]}), [ticks])
+                front = {"periods": {"24h": {"items": {"steel": {"total_money": 1, "vwap": 1, "poc_price": 1}}}}}
+                market_exports.enrich_trades(front, {"steel": {"best_bid": bid, "best_ask": ask}})
+                move = front["periods"]["24h"]["items"]["steel"]["mid_vs_vwap_pct"]
+                self.assertEqual(move, None if ticks is None else round(ticks / 20 - 100, 2))
+
+    def test_crossed_quotes_in_event_outcomes(self):
+        # A fade needs a price on both ends. One skewed pair no longer erases it.
+        log = series([0, 1, 1, 0, 0])
+        steel = log["items"]["steel"]
+        steel["best_bid"][3] = round(steel["best_ask"][3] * 1.01, 3)
+        reference = paths.mids_of(steel)
+        self.assertNotIn(None, reference)
+        history = {"labels": log["labels"], "items": {"steel": {}}}
+        forecast_results.build(log, history, {"items": {}})
+        perf = export(log)[1][0]
+        self.assertEqual((perf[4], perf[5]), (log["labels"][3], "neutral"))
+
+    def test_usual_matches_a_plain_count(self):
+        random = Random(7)
+        ts, prices = [10000], [2000]
+        for i in range(1300):
+            ts.append(ts[-1] + (4000 if i in (200, 450) else random.choice((590, 600, 610))))
+            prices.append(prices[-1] + random.choice((-7, -3, 0, 0, 3, 7)))
+        mids = [None if i in (90, 91, 500) else p for i, p in enumerate(prices)]
+        faults = sorted({i for i, m in enumerate(mids) if m is None} |
+                        {i for i in range(1, len(ts)) if ts[i] - ts[i - 1] > 1800}) + [len(ts)]
+        starts = [ts[40], ts[300]]
+        # A longer window must not leak into the short one, so each has its own faults.
+        cells = paths.usual(ts, mids, {"6h": faults, "24h": sorted(faults + [610])}, ts[40], starts)
+        for (h, seconds), (start, cell) in product(paths.HOURS.items(), zip(starts, range(2))):
+            broken = set(faults) | ({610} if h == "24h" else set())
+            n, rows, due = 0, [[0, 0] for _ in paths.LIMITS], ts[40]
+            for i, t in enumerate(ts):
+                if t < due:
+                    continue
+                due = t + 3600
+                window = [j for j in range(i + 1, len(ts)) if ts[j] <= t + seconds]
+                if (t < start or t + seconds > ts[-1] or mids[i] is None or
+                        t + seconds - ts[window[-1]] > 1800 or set(window) & broken):
+                    continue
+                n += 1
+                for row, b in zip(rows, paths.LIMITS):
+                    for j in window:
+                        if abs(mids[j] - mids[i]) * 1000 >= b * mids[i]:
+                            row[mids[j] < mids[i]] += 1
+                            break
+            self.assertGreater(n, 3)
+            self.assertEqual(cells[h][cell], {"n": n, "t": rows})
+
+    def test_usual_without_a_complete_window(self):
+        ww = export(series([0, 1, 1, 0]))[0]
+        self.assertEqual(ww["usual"], {"n": 0})
+
+    def test_latest_mid_skips_a_broken_last_quote(self):
+        log = series([0, 1, 1])
+        self.assertEqual(paths.build(log, {"labels": log["labels"], "items": {}})[0]["latest_mid"], {"steel": 1.0})
+        log["items"]["steel"]["best_ask"][-1] = 0.9
+        self.assertEqual(paths.build(log, {"labels": log["labels"], "items": {}})[0]["latest_mid"], {})
+
+    def test_usual_validation(self):
+        pairs = [[1, 2]] * 12
+        for cell, ok in (({"n": 3, "t": pairs}, True), ({"n": 0}, True), ({"n": 2, "t": pairs}, False),
+                         ({"n": 3, "t": pairs[:11]}, False), ({"n": 3}, False), ({"n": 0, "t": []}, False),
+                         ({"n": 3, "t": [[1.5, 0]] * 12}, False), ({"n": 3, "t": [[-1, 0]] * 12}, False),
+                         ({"n": -1}, False), ([], False), (None, False)):
+            with self.subTest(cell=cell):
+                self.assertEqual(valid_usual(cell), ok)
 
     def test_archives(self):
         self.assertIsNone(archived_items({}, {}, 1))
