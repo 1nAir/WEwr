@@ -425,7 +425,7 @@ try {
   store.prefs = { favorites: ['case', 'steel'], mineOnly: true, pp: 2400, sort: { trades: ['vwap', false], profitability: ['gone', false] } };
   const row = (total_money, vwap) => ({ total_money, vwap });
   const trades = Object.assign(Object.create(TradesView.prototype), {
-    activeWindow: '24h', volumeUnit: 'PP', sortKey: 'trades', sortFields: ['total_pp', 'total_money', 'vwap'],
+    activeWindow: '24h', volumeUnit: 'PP', wide: { matches: false }, sortKey: 'trades', sortFields: ['total_pp', 'total_money', 'vwap'],
     data: { periods: { '24h': { items: { iron: row(3, 1), steel: row(2, 2), case: row(1, 3) } } } },
   });
   trades.restoreSort('total_money');
@@ -447,6 +447,33 @@ try {
   assert.deepEqual([trades.selected, trades.current], ['case', null], 'Mine hides the chosen item, other screens keep it');
   trades.unwatched = 'case';
   assert.equal(trades.current, 'case', 'Just removed from My Market: still open for a second thought');
+
+  // A wide screen opens the first row by itself, without making it a choice
+  Object.assign(store.prefs, { mineOnly: false, detailsClosed: false });
+  store.state.item = null;
+  Object.assign(trades, { unwatched: null, sortField: 'total_money', sortDesc: true });
+  trades.pickFirst();
+  assert.equal(trades.current, null, 'A phone opens nothing by itself');
+  trades.wide = { matches: true };
+  assert.deepEqual([trades.current, trades.selected], ['iron', null]);
+  trades.data.periods['24h'].items.iron.total_money = 0;
+  trades.pickFirst();
+  assert.equal(trades.current, 'iron', 'New data keeps the open details');
+  store.prefs.mineOnly = true;
+  trades.pickFirst();
+  assert.equal(trades.current, 'steel', 'The first row of Mine');
+  store.prefs.favorites = ['case'];
+  trades.unwatched = 'steel';
+  trades.pickFirst();
+  assert.equal(trades.current, 'steel', 'The star on it can be pressed again');
+  trades.unwatched = null;
+  trades.pickFirst();
+  assert.equal(trades.current, 'case', 'The next visit starts from the list');
+  store.state.item = 'case';
+  Object.assign(store.prefs, { mineOnly: false, detailsClosed: true });
+  assert.equal(trades.current, 'case', 'A picked item opens anyway');
+  store.state.item = null;
+  assert.equal(trades.current, null, 'Closed details stay closed');
 
   const { CompaniesView } = await import('../public/js/views/companiesView.js');
   const countries = Object.assign(Object.create(CompaniesView.prototype), { subtab: 'countries', country: 'ua', data: { by_countries: { ua: {} } } });
@@ -476,6 +503,32 @@ try {
   assert(validSlice('leaderboard_days.json', board.days));
   assert(!validSlice('leaderboard_days.json', { days: {}, participants: {} }));
   Object.assign(store, { meta, prefs, state });
+}
+
+{
+  const { exactText, formatBtcShort, formatCompact } = await import('../public/js/utils/format.js');
+  const axis = v => exactText(`${formatBtcShort(v)} ₿`, v);
+  assert.deepEqual([1750000, 1500000, 1250000, 1000000, 750000, 112500, 2250, 0, -1250000].map(axis),
+    ['1.75M ₿', '1.5M ₿', '1.25M ₿', '1.0M ₿', '750K ₿', '112.5K ₿', '2.25K ₿', '0 ₿', '-1.25M ₿']);
+  assert.equal(exactText(formatCompact(1250), 1250), '1,250');
+  assert.equal(exactText('103%', 102.5), '102.5%');
+  assert.equal(exactText('0.103 ₿', 0.1025), '0.1025 ₿');
+  assert.equal(exactText('2.000 ₿', 2), '2.000 ₿');
+}
+
+{
+  // Hills: grey everywhere, dim for a regular signal, bright for a strong one, and no hole between two levels
+  const { signalHills, zonesOf } = await import('../public/js/utils/signals.js');
+  const times = [0, 600, 1200, 1800, 2400, 3000], tiers = [0, 1, 2, 2, 0, -1];
+  const draw = (scores, levels) => signalHills(times, scores, zonesOf(times, levels), { x: t => t / 10, middle: 10, half: 10, reach: 1800 });
+  const svg = draw([0.1, 0.8, 1.5, 3, 0.2, -1], tiers);
+  const rects = [...svg.matchAll(/<rect x="([\d.]+)" width="([\d.]+)" .*?fill="(.*?)"/g)].map(m => [Number(m[1]), Number(m[2]), m[3]]);
+  assert.deepEqual(rects, [[0, 300, '#64748b'], [60, 60, '#1f7f63'], [120, 120, '#34d399'], [300, 0.6, '#9b4152']]);
+  assert.match(svg, /180\.0 0\.0/, 'The highest score reaches the top');
+  assert.doesNotMatch(svg, /NaN/);
+  assert.doesNotMatch(draw([null, 0.8, null, null, null, null], [null, 1, null, null, null, null]), /NaN/);
+  const id = s => /clipPath id="(.*?)"/.exec(s)[1];
+  assert.notEqual(id(svg), id(draw([1, 1, 1, 1, 1, 1], tiers)), 'Charts on one page must not share a clip');
 }
 
 console.log('Series, freshness and slice replacement passed');

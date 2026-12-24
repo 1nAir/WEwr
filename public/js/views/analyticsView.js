@@ -2,7 +2,7 @@ import { ForecastHistoryChart } from '../components/forecastHistoryChart.js';
 import { store } from '../store.js';
 import { PERIODS, levelText, readPref } from '../utils/signals.js';
 import { shortAge, tierArrow, tierWord } from '../utils/series.js';
-import { WIDE, keepPlace, refreshHistory } from '../utils/dom.js';
+import { WIDE, keepPlace, refreshHistory, syncParams } from '../utils/dom.js';
 import {
   formatPrice,
   formatBtcShort,
@@ -122,7 +122,11 @@ export class AnalyticsView {
     this.pendingJump = null;
     this.chartState.item = store.state.item = code;
     this.showSelected();
-    if (!this.historyChart) return;
+    if (!this.historyChart) {
+      // The chart keeps the address in step, but its history is still loading.
+      if (new URLSearchParams(location.hash.split('?')[1]).has('item')) syncParams({ item: code, ts: null });
+      return;
+    }
     if (this.historyChart.period !== this.chartState.period) this.historyChart.setPeriod(this.chartState.period);
     this.historyChart.selectItem(code);
   }

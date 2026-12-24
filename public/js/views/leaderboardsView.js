@@ -329,7 +329,7 @@ export class LeaderboardsView {
 
     const pills = top3
       .map((x) => {
-        const pct = Math.max(1, Math.round((x.weight / totalW) * 100));
+        const share = (x.weight / totalW) * 100, pct = share < 1 ? '&lt;1' : Math.round(share);
         return `
           <span class="lb-top-item-pill" title="${escapeHtml(x.meta.name)}: ${pct}%">
             <img src="assets/${escapeHtml(x.code)}.webp" alt="" class="lb-top-item-icon" loading="lazy" />

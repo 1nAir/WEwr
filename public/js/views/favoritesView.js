@@ -3,7 +3,7 @@ import { keepPlace } from '../utils/dom.js';
 import { signalPlot } from '../components/signalPlot.js';
 import { freshness } from '../utils/freshness.js';
 import { change, linePath, lineGap, midText, priceDomain, shortAge, tierArrow, tierWord } from '../utils/series.js';
-import { readPref, stamp, zonesOf } from '../utils/signals.js';
+import { readPref, signalHills, stamp, zonesOf } from '../utils/signals.js';
 import { escapeHtml, timeAgo, formatPrice, formatPPPrice, formatInt, formatSpreadPct } from '../utils/format.js';
 
 const RANGES = [[24, '24H', '24h'], [72, '3D', '3d'], [168, '7D', '7d']];
@@ -145,21 +145,21 @@ export class FavoritesView {
   slice(code) {
     const { labels, items, gaps } = this.series, row = items[code];
     const from = labels.at(-1) - this.hours * 3600, start = labels.findIndex(t => t >= from);
-    return { start, from, end: labels.at(-1), times: labels.slice(start), mid: row.mid.slice(start), t24: row.t24.slice(start),
+    return { start, from, end: labels.at(-1), times: labels.slice(start), mid: row.mid.slice(start), t24: row.t24.slice(start), s24: row.s24.slice(start),
       gaps: new Set(gaps.map(i => i - start)) };
   }
 
   spark(code) {
     if (!this.series?.items[code]) return '<div class="spark"></div>';
-    const { times, mid, t24, gaps, from, end } = this.slice(code), domain = priceDomain(mid);
+    const { times, mid, t24, s24, gaps, from, end } = this.slice(code), domain = priceDomain(mid);
     if (!domain) return '<div class="spark"><small>No price data in this range</small></div>';
     const x = t => 200 * (t - from) / (end - from || 1), y = v => 2 + 36 * (domain[1] - v) / (domain[1] - domain[0]);
-    const line = linePath(times, mid, x, y, lineGap(times), gaps);
+    const reach = lineGap(times), line = linePath(times, mid, x, y, reach, gaps);
     const last = line.segments.at(-1).at(-1);
     const dot = `left:${x(times[last]) / 2}%;top:${y(mid[last])}px`;
     return `<div class="spark"><svg viewBox="0 0 200 40" preserveAspectRatio="none" aria-hidden="true"><path d="${line.d}"/></svg><i style="${dot}"></i>
-      <div class="spark-signal">${zonesOf(times, t24, gaps).map(([a, b, tier]) =>
-        `<i class="${tier > 0 ? 'up' : 'down'} ${Math.abs(tier) === 2 ? 'strong' : ''}" style="left:${(x(a) / 2).toFixed(2)}%;width:${(x(b) / 2 - x(a) / 2).toFixed(2)}%"></i>`).join('')}</div></div>`;
+      <svg class="spark-signal" viewBox="0 0 200 18" preserveAspectRatio="none" aria-hidden="true">${
+        signalHills(times, s24, zonesOf(times, t24, gaps), { x, middle: 9, half: 9, reach, gaps })}</svg></div>`;
   }
 
   plot(card) {
