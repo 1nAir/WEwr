@@ -1,6 +1,6 @@
 import { bindFullscreen } from './chartActions.js';
 import { store } from '../store.js';
-import { buildLinearTimeTicks, escapeHtml, renderItemName } from '../utils/format.js';
+import { buildLinearTimeTicks, escapeHtml, exactText, renderItemName } from '../utils/format.js';
 import { change, niceTicks, priceDomain } from '../utils/series.js';
 import { PERIODS, stamp } from '../utils/signals.js';
 import {
@@ -145,7 +145,7 @@ export class HistoryChartWidget {
   }
 
   axisText(v) {
-    return (this.metric.yFormatter || this.yFormatter)(v);
+    return exactText(String((this.metric.yFormatter || this.yFormatter)(v)), v);
   }
 
   valueText(v) {

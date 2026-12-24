@@ -124,6 +124,12 @@ summary::-webkit-details-marker { display:none; }
 #companies-mount [data-comp-country-row] td:first-child {padding-right:1px}
 #companies-mount .market-subnav-bar {margin-bottom:8px}
 
+/* Equal sides, so the menu does not move when the age of the data gets longer */
+@media (min-width:601px) {
+  .header-inner > .brand-group, .header-inner > .header-actions { flex:1 1 0; min-width:max-content; }
+  .header-inner > .header-actions { justify-content:flex-end; }
+}
+
 /* Snapshot age and manual update of the large files */
 .status-dot[data-state=late] { background:var(--color-btc); box-shadow:0 0 8px var(--color-btc); }
 .status-dot[data-state=stale] { background:var(--color-sell); box-shadow:0 0 8px var(--color-sell); }

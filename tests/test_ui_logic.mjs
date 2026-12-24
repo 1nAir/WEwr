@@ -478,4 +478,15 @@ try {
   Object.assign(store, { meta, prefs, state });
 }
 
+{
+  const { exactText, formatBtcShort, formatCompact } = await import('../public/js/utils/format.js');
+  const axis = v => exactText(`${formatBtcShort(v)} ₿`, v);
+  assert.deepEqual([1750000, 1500000, 1250000, 1000000, 750000, 112500, 2250, 0, -1250000].map(axis),
+    ['1.75M ₿', '1.5M ₿', '1.25M ₿', '1.0M ₿', '750K ₿', '112.5K ₿', '2.25K ₿', '0 ₿', '-1.25M ₿']);
+  assert.equal(exactText(formatCompact(1250), 1250), '1,250');
+  assert.equal(exactText('103%', 102.5), '102.5%');
+  assert.equal(exactText('0.103 ₿', 0.1025), '0.1025 ₿');
+  assert.equal(exactText('2.000 ₿', 2), '2.000 ₿');
+}
+
 console.log('Series, freshness and slice replacement passed');
