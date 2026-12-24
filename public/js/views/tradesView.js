@@ -61,6 +61,7 @@ export class TradesView extends ItemTableView {
       this.render(true);
     }
     super.focusItem(code);
+    this.syncUrl(); // The link may have left the period out
   }
 
   getActivePeriodBlock() {
@@ -181,11 +182,12 @@ export class TradesView extends ItemTableView {
 
   renderCells(code, it) {
     const meta = store.getItemMeta(code), pp = this.volumeUnit === 'PP' && meta.pp > 0;
+    const count = this.mobile.matches ? formatCompact : formatInt; // Long periods have millions of pieces
     return `${this.itemCell(code)}
       <td class="text-right"><span class="metric-primary text-buy nowrap">${pp ? `${formatCompact(it.total_pp)} PP` : `${formatCompact(it.total_units)} pcs`}</span>
-        ${pp && meta.pp > 1 ? `<span class="metric-sub nowrap">${formatInt(it.total_units)}<span class="unit"> pcs</span></span>` : ''}</td>
+        ${pp && meta.pp > 1 ? `<span class="metric-sub nowrap">${count(it.total_units)}<span class="unit"> pcs</span></span>` : ''}</td>
       <td class="text-right"><span class="metric-primary text-btc">${formatCompact(it.total_money)} ₿</span>
-        ${this.comparison(it) || `<span class="metric-sub nowrap">${formatInt(it.tx_count)}<span class="unit"> trades</span></span>`}</td>
+        ${this.comparison(it) || `<span class="metric-sub nowrap">${count(it.tx_count)}<span class="unit"> trades</span></span>`}</td>
       <td class="text-right"><span class="metric-primary text-pp">${formatPrice(it.vwap)} ₿</span>
         <span class="metric-sub nowrap"><span class="unit">POC </span>${formatPrice(it.poc_price)}</span></td>`;
   }

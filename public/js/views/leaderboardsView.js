@@ -45,6 +45,8 @@ export class LeaderboardsView {
     this.openItems = new Map(); // row -> item with its prices or days in view, null when closed
     this.allPrices = new Set(); // "row item" with the full list of prices
     this.days = null; // leaderboard_days.json, false when it did not load
+    this.freshDays = false; // The next request must not take the days from the browser cache
+    this.daysFor = null; // The data whose days are loading now
     mountEl.addEventListener('click', e => this.onClick(e.target));
     mountEl.addEventListener('change', e => {
       if (!e.target.matches('[data-lb-items]')) return;
@@ -57,17 +59,23 @@ export class LeaderboardsView {
 
   async init(forceRefresh = false) {
     await store.ensureMeta(forceRefresh);
-    this.data = await store.fetchSlice('leaderboards.json', forceRefresh);
-    this.days = null;
+    const data = await store.fetchSlice('leaderboards.json', forceRefresh), again = !!this.data;
+    this.setData(data, again);
     this.render();
+    this.loadDays();
   }
 
   refresh(data) {
-    this.data = data;
-    store.cache.delete(DAYS_FILE);
-    this.days = null;
+    this.setData(data, true);
     keepPlace(this.mountEl, () => this.render());
-    if (this.expandedRows.size) this.loadDays();
+    this.loadDays();
+  }
+
+  /** New boards need new days. */
+  setData(data, freshDays) {
+    this.data = data;
+    this.days = null;
+    this.freshDays = freshDays;
   }
 
   closeRows() {
@@ -107,9 +115,11 @@ export class LeaderboardsView {
       this.scope = 'item';
       this.selectedItem = item;
     }
-    if (board() === before) return;
-    this.closeRows();
-    if (this.data) this.render();
+    if (board() !== before) {
+      this.closeRows();
+      if (this.data) this.render();
+    }
+    this.syncUrl();
   }
 
   renderPeriodBadge(windowKey) {
@@ -326,7 +336,7 @@ export class LeaderboardsView {
     if (!this.days) return head('Loading days…');
     const days = this.daysOf(entry.id, x);
     if (!days.length) return head('No daily details for this item.');
-    const top = Math.max(...days.filter(d => d.date).map(d => d.units));
+    const top = Math.max(1, ...days.filter(d => d.date).map(d => d.units));
     return `${head('by day')}<table class="ladder"><thead><tr><th>Day</th><th></th><th>pcs</th><th>avg price</th></tr></thead><tbody>${days.map(d =>
       `<tr><td>${d.label}</td><td>${d.date ? `<i style="width:${Math.max(1, (d.units / top) * 100).toFixed(1)}%"></i>` : ''}</td><td>${formatInt(d.units)}</td><td>${formatPrice(d.money / d.units)}</td></tr>`).join('')}</tbody></table>`;
   }
@@ -342,7 +352,7 @@ export class LeaderboardsView {
 
   /**
    * Days of the chosen period, newest first. All time reaches further back than the file,
-   * so the rest becomes one line and the pieces still add up to the total.
+   * so the rest becomes one line and the pieces still add up to the total. It can be the only line.
    */
   daysOf(id, x) {
     const rows = this.days?.participants?.[id]?.[this.metric === 'trade_buyers' ? 'buy' : 'sell']?.[x.code] || [];
@@ -350,21 +360,23 @@ export class LeaderboardsView {
     const days = rows.map(([index, units, money]) => ({ date: this.days.days[index], units, money }))
       .filter(d => d.date >= start && d.date <= end && d.units > 0)
       .map(d => ({ ...d, label: formatDateShort(d.date) })).reverse();
-    if (this.window === 'all' && days.length) {
+    if (this.window === 'all') {
       const units = x.units - days.reduce((sum, d) => sum + d.units, 0), money = x.money - days.reduce((sum, d) => sum + d.money, 0);
       if (units > 0 && money > 0) days.push({ label: 'Earlier', units, money });
     }
     return days;
   }
 
-  /** Loaded with the first opened row of a longer period. */
+  /** Loaded once, for an open row of a longer period. */
   async loadDays() {
-    if (this.days || !this.isByDay()) return;
-    const data = this.data;
+    if (this.days || !this.isByDay() || !this.expandedRows.size || this.daysFor === this.data) return;
+    const data = this.daysFor = this.data;
     let days = false;
-    try { days = await store.fetchSlice(DAYS_FILE); } catch { /* The text in the row says so */ }
+    try { days = await store.fetchSlice(DAYS_FILE, this.freshDays); } catch { /* The text in the row says so */ }
     if (data !== this.data) return;
+    this.daysFor = null;
     this.days = days;
+    if (days) this.freshDays = false;
     keepPlace(this.mountEl, () => this.render());
   }
 

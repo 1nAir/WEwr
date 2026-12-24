@@ -102,7 +102,10 @@ export class CompaniesView extends ItemTableView {
 
   items() { return (this.subtab === 'items' ? this.data?.by_items : this.data?.by_countries) || {}; }
   openRows() { return this.subtab === 'items' ? this.expandedItems : this.expandedCountries; }
-  get selected() { return this.subtab === 'items' ? super.selected : this.country; }
+  get selected() {
+    if (this.subtab === 'items') return super.selected;
+    return Object.hasOwn(this.items(), this.country || '') ? this.country : null;
+  }
   set selected(code) {
     if (this.subtab === 'items') super.selected = code;
     else this.country = code;

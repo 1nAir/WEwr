@@ -414,10 +414,20 @@ try {
   assert.equal(profit.perDay(profit.data.items.steel, 'min'), '');
   store.state.item = 'case';
   assert.deepEqual([trades.selected, profit.selected], ['case', null], 'A case has no profit, the choice itself stays');
+  store.prefs.favorites = ['steel'];
+  assert.deepEqual([trades.selected, trades.current], ['case', null], 'Mine hides the chosen item, other screens keep it');
+  trades.unwatched = 'case';
+  assert.equal(trades.current, 'case', 'Just removed from My Market: still open for a second thought');
+
+  const { CompaniesView } = await import('../public/js/views/companiesView.js');
+  const countries = Object.assign(Object.create(CompaniesView.prototype), { subtab: 'countries', country: 'ua', data: { by_countries: { ua: {} } } });
+  assert.equal(countries.selected, 'ua');
+  countries.data = { by_countries: {} };
+  assert.equal(countries.selected, null, 'The chosen country can leave the data');
 
   // Days of a longer period add up to the total, the part before the file is one line
   const board = Object.assign(Object.create(LeaderboardsView.prototype), {
-    metric: 'trade_buyers', window: '7d',
+    metric: 'trade_buyers', window: '7d', mobile: {},
     data: { periods_info: { '7d': { start_date: '2026-12-16', end_date: '2026-12-17' }, all: { start_date: '2026-10-28', end_date: '2026-12-18' } } },
     days: { days: ['2026-12-15', '2026-12-16', '2026-12-17', '2026-12-18'], participants: { me: { buy: { iron: [[0, 1, 1], [1, 2, 3], [2, 4, 8], [3, 5, 9]] } } } },
   });
@@ -426,6 +436,11 @@ try {
   assert.deepEqual(lines(), [['Dec 17', 4, 8], ['Dec 16', 2, 3]]);
   board.window = 'all';
   assert.deepEqual(lines(), [['Dec 18', 5, 9], ['Dec 17', 4, 8], ['Dec 16', 2, 3], ['Dec 15', 1, 1], ['Earlier', 8, 10]]);
+  const old = board.daysOf('nobody', item);
+  assert.deepEqual(old, [{ label: 'Earlier', units: 20, money: 31 }], 'Nothing in the last days: all of it is older');
+  assert.match(board.renderMore('0', { id: 'nobody' }, { ...item, meta: { name: 'Iron' } }), /Earlier/);
+  assert.deepEqual(board.daysOf('me', { code: 'iron', units: 12, money: 21 }).map(d => d.label), ['Dec 18', 'Dec 17', 'Dec 16', 'Dec 15'], 'Nothing is older');
+  board.window = '7d';
   assert.deepEqual(board.daysOf('nobody', item), []);
   assert.deepEqual(board.breakdown({ by_item: [{ item: 'iron', units: 5, money: 5, avg_price: 1, orders: [{ price: 1, quantity: 5 }] }] })[0].orders, [],
     'Longer periods never show prices, also from a file of the old version');

@@ -586,4 +586,5 @@ button.lb-item { cursor:pointer; }
   .table-top .item-pick select { width:100%; max-width:none; min-height:40px; font-size:16px; }
   .table-top .segments button { padding-inline:8px; }
 }
-@media (max-width:350px) { .unit { display:none; } .comp-share-bar-track { display:none; } .totals.two-lines { gap:8px; } .totals.two-lines small { font-size:11px; letter-spacing:-.02em; } }
+@media (max-width:480px) { .trades-table .metric-sub { letter-spacing:-.03em; } }
+@media (max-width:350px) { .unit { display:none; } .ob-table .ob-bid-ask-line, .prof-table .bid-ask-inline { letter-spacing:-.07em; } .ob-table .ob-bid-ask-line .text-muted { padding:0; } .comp-share-bar-track { display:none; } .totals.two-lines { gap:8px; } .totals.two-lines small { font-size:11px; letter-spacing:-.02em; } }

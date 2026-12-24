@@ -25,6 +25,7 @@ export class ItemTableView {
     this.sortField = '';
     this.sortDesc = true;
     this.expandedItems = new Set(); // Open rows of a narrow screen
+    this.unwatched = null; // Left Mine a moment ago, its details stay so a slip can be undone
     this.openMore = new Set(); // <details> left open by the user
     this.chartWidget = null;
     this.mobile = matchMedia('(max-width: 768px)');
@@ -41,7 +42,7 @@ export class ItemTableView {
     });
     mountEl?.addEventListener('keydown', e => {
       const direction = { ArrowDown: 1, ArrowUp: -1 }[e.key];
-      if (!direction || !this.wide.matches || !this.selected || !e.target.matches('tr.item-row')) return;
+      if (!direction || !this.wide.matches || !this.current || !e.target.matches('tr.item-row')) return;
       e.preventDefault();
       this.step(direction);
     });
@@ -57,7 +58,12 @@ export class ItemTableView {
   openRows() { return this.expandedItems; }
   get selected() { return Object.hasOwn(this.items(), store.state.item || '') ? store.state.item : null; }
   set selected(code) { store.state.item = code; }
-  isOpen(code) { return this.wide.matches ? this.selected === code : this.openRows().has(code); }
+  /** The chosen item, unless Mine hides it here. It stays chosen for the other screens. */
+  get current() {
+    const code = this.selected;
+    return code && (this.inList(code) || code === this.unwatched) ? code : null;
+  }
+  isOpen(code) { return this.wide.matches ? this.current === code : this.openRows().has(code); }
 
   restoreSort(defaultField) {
     const [field, desc] = store.prefs.sort?.[this.sortKey] || [];
@@ -126,25 +132,24 @@ export class ItemTableView {
   /** F5 and a shared link open the same item. */
   syncUrl() {
     const code = this.selected;
-    syncParams({ item: code && this.isOpen(code) ? code : null });
+    syncParams({ item: code && this.inList(code) && this.isOpen(code) ? code : null });
   }
 
   /** Back on this screen: another one may have changed the item, Mine or My Market. */
   resume() {
+    this.unwatched = null;
     if (this.selected && !this.wide.matches) this.openRows().add(this.selected);
     if (this.shown !== this.signature()) this.redraw();
   }
 
-  signature() { return JSON.stringify([this.selected, this.mineOnly(), store.prefs.favorites]); }
+  signature() { return JSON.stringify([this.current, this.mineOnly(), store.prefs.favorites]); }
 
   // ---- My Market filter ------------------------------------------------------------------------
 
   mineCount() { return store.prefs.favorites.filter(code => Object.hasOwn(this.items(), code)).length; }
   mineOnly() { return !!store.prefs.mineOnly && this.mineCount() > 0; }
-  visibleCodes() {
-    const codes = this.getSortedCodes();
-    return this.mineOnly() ? codes.filter(code => store.prefs.favorites.includes(code)) : codes;
-  }
+  inList(code) { return !this.mineOnly() || store.prefs.favorites.includes(code); }
+  visibleCodes() { return this.getSortedCodes().filter(code => this.inList(code)); }
 
   setMine(on, button) {
     if (on && !this.mineCount()) {
@@ -152,14 +157,18 @@ export class ItemTableView {
       return;
     }
     store.save({ mineOnly: on });
+    this.unwatched = null;
     renderKeepingFocus(this.mountEl, button, () => this.redraw());
+    this.syncUrl();
   }
 
-  /** The star was pressed. On a phone the open row stays until the next visit, so a slip can be undone. */
+  /** The star was pressed. The details stay until the next visit, on a phone the row too, so a slip can be undone. */
   onPreferences() {
     if (!this.data) return;
+    if (this.selected && !this.inList(this.selected)) this.unwatched = this.selected;
     if (this.wide.matches && store.prefs.mineOnly) this.redraw();
     else this.renderPills();
+    this.syncUrl();
   }
 
   renderPills() {
@@ -258,7 +267,7 @@ export class ItemTableView {
   }
 
   renderSide() {
-    const side = this.mountEl.querySelector('.side'), code = this.wide.matches ? this.selected : null;
+    const side = this.mountEl.querySelector('.side'), code = this.wide.matches ? this.current : null;
     if (!side) return;
     const scroll = side.dataset.code === code ? side.scrollTop : 0;
     side.hidden = !code;

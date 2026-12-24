@@ -276,7 +276,7 @@ export class ProfitabilityView extends ItemTableView {
         ${line(`Sell 1 × ${name}`, `+${formatPrice(price)} ₿`)}
         ${(it.ingredients || []).map(ing => line(`Buy ${ing.qty} × ${escapeHtml(ing.name)}${ing.qty > 1 ? ` <small>at ${formatPrice(ing[cost])}</small>` : ''}`,
           `−${formatPrice(ing[`cost_${scenario}_scenario`])} ₿`)).join('')}
-        ${day ? line(`Profit ${formatPrice(profit)} ₿ ÷ ${it.pp} PP`, `<span class="text-btc">${day} ₿/day</span>`) : line(`Profit for ${it.pp} PP`, signed(profit))}</div>`;
+        ${day ? line(`Profit ${signed(profit)} ÷ ${it.pp} PP`, `<span class="${profit >= 0 ? 'text-btc' : 'text-sell'}">${day} ₿/day</span>`) : line(`Profit for ${it.pp} PP`, signed(profit))}</div>`;
     };
     return `<div class="fact-cards">${recipe('Right now', 'min', it.bid, 'ask_price', 'text-pp')}${recipe('With own orders', 'max', it.ask, 'bid_price', 'text-buy')}</div>
       ${this.renderForecast24hDrawerSection(code, it.forecast_24h)}`;
