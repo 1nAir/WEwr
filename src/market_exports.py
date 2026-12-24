@@ -209,28 +209,32 @@ def pick(row, keys):
 PARTICIPANT = ("id", "name", "type", "code", "avatar_url", "profile_url", "value", "sub_value")
 
 
-def slim_participant(entry):
+def slim_participant(entry, with_orders):
     rows = []
     for row in entry.get("by_item") or []:
         out = pick(row, ("item", "units", "pp", "money", "avg_price"))
-        out["orders"] = [
-            {"p": o.get("p", o.get("price")), "q": o.get("q", o.get("quantity"))}
-            for o in row.get("orders") or []
-        ]
+        if with_orders:
+            out["orders"] = [
+                {"p": o.get("p", o.get("price")), "q": o.get("q", o.get("quantity"))}
+                for o in row.get("orders") or []
+            ]
         rows.append(out)
     return {**pick(entry, PARTICIPANT), "by_item": rows}
 
 
 def slim_boards(source, live):
-    def board(lists, name, spare):
-        return [slim_participant(e) for e in lists.get(name) or lists.get(spare) or []]
+    # Longer periods show the average price of each day instead, from leaderboard_days.json.
+    def board(lists, name, spare, with_orders=True):
+        return [
+            slim_participant(e, with_orders) for e in lists.get(name) or lists.get(spare) or []
+        ]
 
     depth = source.get("live_depth") or {}
     return dict(
         live_depth={name: board(depth, name, "") for name in live},
         trades={
             period: {
-                side: board(lists, side, side + "_money")
+                side: board(lists, side, side + "_money", period == "24h")
                 for side in ("top_buyers", "top_sellers")
             }
             for period, lists in (source.get("trades") or {}).items()

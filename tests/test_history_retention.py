@@ -213,7 +213,8 @@ class SlimExportTests(unittest.TestCase):
         trade = self.entry(orders=[{"price": 2.0, "quantity": 10}])
         other = [self.entry(orders=[]), self.entry(orders=[])]
         periods = {"24h": {"top_buyers": [trade], "top_sellers": [], "top_buyers_money": other, "top_sellers_money": [trade],
-                           "top_buyers_volume": other, "top_sellers_volume": other}}
+                           "top_buyers_volume": other, "top_sellers_volume": other},
+                   "7d": {"top_buyers": [trade], "top_sellers": []}}
         boards = {
             "timestamp": 7, "periods_info": {"24h": {"days_count": 1}}, "unmanufactured": {"x": 1},
             "by_item": {"steel": {"live_depth": {"top_sellers": [live], "top_buyers": []}, "trades": periods}},
@@ -230,6 +231,8 @@ class SlimExportTests(unittest.TestCase):
         })
         self.assertEqual(set(steel["trades"]["24h"]), {"top_buyers", "top_sellers"})
         self.assertEqual(steel["trades"]["24h"]["top_buyers"][0]["by_item"][0]["orders"], [{"p": 2.0, "q": 10}])
+        self.assertEqual(steel["trades"]["7d"]["top_buyers"][0]["by_item"], [
+            {"item": "steel", "units": 10, "pp": 100, "money": 20.0, "avg_price": 2.0}])  # Its prices are by day
         self.assertEqual(len(steel["trades"]["24h"]["top_sellers"]), 1)  # The spare list by money
         self.assertEqual(set(slim["global_pp"]["live_depth"]), {"top_sellers_pp", "top_buyers_pp"})
         self.assertEqual(len(slim["global_pp"]["trades"]["24h"]["top_buyers"]), 1)
