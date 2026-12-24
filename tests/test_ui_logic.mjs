@@ -149,14 +149,17 @@ try {
   const row = (patch = {}) => Object.values({ t: h(1), k: 'str', v: -2, mid: 10, end: h(24), reason: 'neutral', close: 10, move: -1.9, hi: 0.3, ht: h(2), lo: -2.8, lt: h(9), result: 'against_first', cross: h(3), parent: null, ...patch });
   let d = describeSignal(row(), '24h');
   assert.equal(d.outcome, 'Moved against the signal first');
-  assert.equal(d.path, 'Active 23h, ended 1.9% against the signal. At best 0.3% with it, at worst 2.8% against it.');
+  assert.equal(d.path, 'While active (23h): ended 1.9% against the signal. At best 0.3% with it, at worst 2.8% against it.');
   assert.equal(d.late, '');
-  assert.match(describeSignal(row({ cross: h(24) + 600 }), '24h').late, /^Crossed 0\.5% after the signal ended, at /);
+  assert.match(describeSignal(row({ cross: h(24) + 600 }), '24h').late, /^Crossed 0\.5% against the signal after it ended, at /);
+  assert.match(describeSignal(row({ cross: h(24) + 600, result: 'with_only' }), '24h').late, /^Crossed 0\.5% with the signal after it ended, at /);
+  assert.equal(describeSignal(row({ move: 0.4999, hi: 0.486, lo: -0.44 }), '24h').path, 'While active (23h): ended 0.49% with the signal. At best 0.48% with it, at worst 0.4% against it.', 'Below 0.5% never reads as 0.5%');
+  assert.match(describeSignal(row({ reason: 'horizon_cap' }), '24h').path, /^While active \(the full 24h\): ended /);
   assert.match(describeSignal(row({ result: 'pending', reason: 'active' }), '24h').path, /^Active 23h so far, now 1\.9% against/);
   assert.match(describeSignal(row({ result: 'pending' }), '24h').outcome, /^Still open until /);
   assert.equal(describeSignal(row({ move: null, hi: null, lo: null, result: 'missing' }), '24h').path, '');
   assert.match(describeSignal(row({ k: 'chg', result: null }), '24h').outcome, /^Signal strength changed/);
-  assert.equal(describeSignal(row({ move: 0.04, hi: 0.04, lo: 0 }), '6h').path, 'Active 23h, ended 0.04% with the signal. At best 0.04% with it, never against it.');
+  assert.equal(describeSignal(row({ move: 0.04, hi: 0.04, lo: 0 }), '6h').path, 'While active (23h): ended 0.04% with the signal. At best 0.04% with it, never against it.');
   const rows = [row({ t: h(1), k: 'reg', end: h(4) + 600 }), row({ t: h(2) + 600, end: h(4) + 600 }), row({ t: h(3), k: 'chg', end: h(4) + 600 })];
   assert.equal(rowsFor(rows, marks[3], marks).length, 2, 'A fade closes both runs');
   assert.equal(rowsFor([row({ t: h(6), k: 'reg', end: h(6) + 60, reason: 'horizon_cap' })], marks[5], marks).length, 1, 'Window ended before the fade');
@@ -358,14 +361,14 @@ try {
   view.syncUrl();
   assert.equal(location.hash, '#market/leaderboards');
 
-  // A player is found on every board, an exact name beats longer ones
+  // A player is found on every board, an exact name goes first
   const seller = (id, name, value) => ({ id, name, value });
   view.data = {
     global_pp: { live_depth: { top_sellers_pp: [seller('2', 'Ann Lee', 9), seller('1', 'Ann', 5)] } },
     by_item: { iron: { live_depth: { top_sellers: [seller('1', 'Ann', 5)] }, trades: { '24h': { top_buyers: [seller('3', 'Joann', 2)] } } } },
   };
   const found = query => Object.assign(view, { query, window: '24h' }).findPlayers().map(p => [p.entry.name, p.places.map(x => `${x.item} ${x.metric} ${x.place}`).join()]);
-  assert.deepEqual(found(' ann '), [['Ann', 'null live_sell 2,iron live_sell 1']]);
+  assert.deepEqual(found(' ann '), [['Ann', 'null live_sell 2,iron live_sell 1'], ['Ann Lee', 'null live_sell 1'], ['Joann', 'iron trade_buyers 1']]);
   assert.deepEqual(found('an').map(p => p[0]), ['Ann', 'Ann Lee', 'Joann']);
   assert.deepEqual(found('zed'), []);
   view.query = 'Ann';
@@ -529,6 +532,34 @@ try {
   assert.doesNotMatch(draw([null, 0.8, null, null, null, null], [null, 1, null, null, null, null]), /NaN/);
   const id = s => /clipPath id="(.*?)"/.exec(s)[1];
   assert.notEqual(id(svg), id(draw([1, 1, 1, 1, 1, 1], tiers)), 'Charts on one page must not share a clip');
+}
+
+{
+  // One pair of arrows for each strong signal, although its level blinks
+  const { strongStretches, phasesOf } = await import('../public/js/utils/signals.js');
+  const zones = [[0, 600, -1], [1200, 1800, -2], [2400, 2400, -1], [3000, 6000, -2], [6600, 6600, -1], [7200, 7800, -2], [90000, 90600, 2]];
+  const marks = [[0, 0, -1, 1], [1200, 1, -2, 1], [8400, 3, 0, 1], [90000, 0, 2, 1], [90000, 1, 2, 1]];
+  const strong = (list, from = 0) => strongStretches(zones, list, phasesOf(zones), from).map(s => [s.from, s.to, s.tier]);
+  assert.deepEqual(strong(marks), [[3000, 6000, -2], [90000, 90600, 2]]);
+  assert.deepEqual(strong([]), [[3000, 6000, -2], [90000, 90600, 2]], 'The watchlist has no marks');
+  assert.deepEqual(strong(marks, 5000), [[5000, 6000, -2], [90000, 90600, 2]], 'Cut by the left edge');
+  assert.deepEqual(strong(marks, 7000), [[7200, 7800, -2], [90000, 90600, 2]]);
+}
+
+{
+  // A logarithmic axis for items that differ a thousand times
+  const { logDomain, logTicks } = await import('../public/js/utils/multiLine.js');
+  assert.equal(logDomain([null, 0, 5, 9]), null, 'Close values read better on a plain axis');
+  assert.equal(logDomain([0, null]), null);
+  const wide = logDomain([0, ...Array(200).fill(1000), 1, 3e6]);
+  assert(wide[0] > 500 && wide[0] < 1000, 'One odd low hour does not stretch the axis');
+  assert(wide[1] > 3e6);
+  assert.deepEqual(logTicks(900, 3.5e6), [1000, 10000, 100000, 1000000]);
+  assert.deepEqual(logTicks(30000, 1e6), [50000, 100000, 200000, 500000, 1000000]);
+  for (const [low, high] of [[0.02, 0.3], [40, 260], [5000, 34000], [1, 1e9]]) {
+    const ticks = logTicks(low, high);
+    assert(ticks.length >= 2 && ticks.length <= 10 && ticks.every((t, i) => t >= low && t <= high && (!i || t > ticks[i - 1])), `${low}-${high}: ${ticks}`);
+  }
 }
 
 console.log('Series, freshness and slice replacement passed');

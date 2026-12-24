@@ -46,4 +46,25 @@ export function spreadLabels(centers, gap, top, bottom) {
   return out;
 }
 
+/** Range of a logarithmic axis. The rarest 1% of low values rests on its bottom. Null when a plain axis reads better. */
+export function logDomain(values) {
+  const known = values.filter(v => ok(v) && v > 0).sort((a, b) => a - b);
+  if (!known.length) return null;
+  const low = known[Math.floor(known.length * 0.01)], high = known.at(-1);
+  return high / low < 5 ? null : [low / 1.15, high * 1.15];
+}
+
+/** Round values for a logarithmic axis, about five of them. */
+export function logTicks(low, high) {
+  const sets = [[1], [1, 3], [1, 2, 5], [1, 1.5, 2, 3, 5, 7]].map(steps => {
+    const ticks = [];
+    for (let power = Math.floor(Math.log10(low)); 10 ** power <= high; power++) {
+      ticks.push(...steps.map(step => Number((step * 10 ** power).toPrecision(2))).filter(v => v >= low && v <= high));
+    }
+    return ticks;
+  });
+  const off = ticks => Math.abs(ticks.length - 5);
+  return sets.reduce((best, ticks) => off(ticks) < off(best) ? ticks : best);
+}
+
 export const fade = (hex, alpha) => hex + Math.round(alpha * 255).toString(16).padStart(2, '0');

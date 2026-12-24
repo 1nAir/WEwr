@@ -110,7 +110,7 @@ export class InsightsView {
     const panel = (id, label, body) => `<details data-panel="${id}" ${open.includes(id) ? 'open' : ''}><summary>${label}</summary>${body}</details>`;
     return `<section class="review-panel way">
       <h2>Do signals work?</h2>
-      <p>${title} · ${shortDay(block.coverage_start_ts)} – ${shortDay(block.coverage_end_ts)} · ${n} ${n === 1 ? 'signal' : 'signals'}${n && n < 30 ? ' <span class="sample">Small sample</span>' : ''}</p>
+      <p>${title}${side === 'both' ? '' : ` · ${SIDES[side]} only`} · ${shortDay(block.coverage_start_ts)} – ${shortDay(block.coverage_end_ts)} · ${n} ${n === 1 ? 'signal' : 'signals'}${n && n < 30 ? ' <span class="sample">Small sample</span>' : ''}</p>
       <div class="way-top">${segments('horizon', [['6h', '6h'], ['24h', '24h']], horizon, 'Signal model')}
         ${segments('strength', [['regular', 'Regular'], ['strong', 'Strong']], strength, 'Signal strength')}</div>
       ${n ? `${bar('Price moved with the signal first', w, usual?.w, 'with')}${bar('Price moved against it first', a, usual?.a, 'against')}${bar(`Stayed within ${limit}`, n - w - a, usual?.rest, '')}
@@ -146,15 +146,16 @@ export class InsightsView {
     const { scope, kind, horizon, item, open } = this.state;
     const list = this.selection(), one = item !== 'all_items', mine = !one && scope === 'favorites', important = kind === 'important';
     const line = (e, first, model, text) => `<a class="event-row" href="#analytics/signals?item=${encodeURIComponent(e.item)}&horizon=${model}&ts=${e.ts}">
-      ${first ? `<time title="${date(e.ts)}">${day(e.ts) ? `<small>${day(e.ts)}</small>` : ''}${clock(e.ts)}</time><img src="assets/${encodeURIComponent(e.item)}.webp" alt="" width="20" height="20" loading="lazy"><strong>${name(e.item)}</strong>`
+      ${first ? `<time title="${date(e.ts)}">${clock(e.ts)}</time><img src="assets/${encodeURIComponent(e.item)}.webp" alt="" width="20" height="20" loading="lazy"><strong>${name(e.item)}</strong>`
     : '<i></i><i></i><i></i>'}<span>${text}</span></a>`;
     const tone = n => n > 0 ? 'text-buy' : n < 0 ? 'text-sell' : '';
     const change = c => (important ? (c.to_tier ? `<b class="${tone(c.to_tier)}">${tierWord(c.to_tier)}</b>` : '<b>Strong<span class="desktop-only"> signal</span> ended</b>')
       : `<b><span class="${tone(c.from_tier)}">${tierWord(c.from_tier)}</span> → <span class="${tone(c.to_tier)}">${tierWord(c.to_tier)}</span></b>`) + ` <small>${c.horizon}</small>`;
-    const entry = e => {
+    const entry = (e, i, all) => {
+      const heading = day(e.ts) && day(e.ts) !== day(all[i - 1]?.ts ?? Date.now() / 1000) ? `<h3 class="event-day">${day(e.ts)}</h3>` : '';
       const lines = e.changes.map(c => [c.horizon, change(c)]);
       if (e.hot_vol) lines.push([e.changes[0]?.horizon || (horizon === 'all' ? '24h' : horizon), `<b class="text-btc">Volume ${Number(e.hot_vol.vol_spike_x).toFixed(1)}×</b>`]);
-      return `<div class="event-entry">${lines.map(([model, text], i) => line(e, !i, model, text)).join('')}</div>`;
+      return `${heading}<div class="event-entry">${lines.map(([model, text], i) => line(e, !i, model, text)).join('')}</div>`;
     };
     const empty = () => {
       if (mine && !store.prefs.favorites.length) return '<div class="events-empty"><a class="action" href="#favorites">Choose items</a></div>';
@@ -169,10 +170,10 @@ export class InsightsView {
     };
     const changed = [horizon !== 'all' && horizon, one && name(item)].filter(Boolean);
     return `<section class="events">
-      <div class="signal-filters" role="group" aria-label="Filter events">${pill('scope', 'favorites', '★ Mine')}${pill('scope', 'all', 'All items')}<i></i>${pill('kind', 'important', 'Important')}${pill('kind', 'every', 'Every change')}</div>
+      <div class="signal-filters" role="group" aria-label="Filter events">${pill('scope', 'all', 'All items')}${pill('scope', 'favorites', '★ Mine')}<i></i>${pill('kind', 'important', 'Important')}${pill('kind', 'every', 'Every change')}</div>
       <details data-panel="filters" ${open.includes('filters') ? 'open' : ''}><summary>Filters${changed.length ? ` <span>${changed.join(' · ')}</span>` : ''}</summary><div class="filter-grid">
         ${pick('Signal', 'horizon', option('all', '6h and 24h') + option('6h', '6h') + option('24h', '24h'))}
-        ${pick('Item', 'item', option('all_items', 'All items') + Object.keys(store.meta.items).map(c => option(c, name(c))).join(''))}</div></details>
+        ${pick('Item', 'item', option('all_items', 'All items') + Object.keys(store.meta.items).sort((a, b) => name(a).localeCompare(name(b))).map(c => option(c, name(c))).join(''))}</div></details>
       ${list.length ? `<div class="table-card">${list.slice(0, this.limit).map(entry).join('')}</div>` : empty()}
       ${list.length > this.limit ? '<button type="button" class="action" data-more>Show more (+150)</button>' : ''}</section>`;
   }

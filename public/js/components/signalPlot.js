@@ -1,6 +1,6 @@
 import { buildLinearTimeTicks } from '../utils/format.js';
 import { lineGap, linePath, niceTicks, priceDomain, tierArrow, tierWord, midText } from '../utils/series.js';
-import { phaseAt, phaseOf, phasesOf, signalHills, startAt, stamp, zonesOf } from '../utils/signals.js';
+import { phaseAt, phaseOf, phasesOf, signalHills, startAt, stamp, strongStretches, zonesOf } from '../utils/signals.js';
 
 const ok = Number.isFinite;
 const hue = sign => sign > 0 ? '#34d399' : '#fb7185';
@@ -8,7 +8,7 @@ const px = n => n.toFixed(1);
 const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' });
 const hour = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' });
 const LANE = 54, DATES = 18, TOP = 6, SPACE = 8;
-const ARROWS = 14; // A strong stretch needs this width for its arrows, px
+const ARROWS = 16; // Room for one pair of arrows, px
 
 function lower(a, t) {
   let l = 0, r = a.length;
@@ -58,6 +58,12 @@ export function signalPlot(root, data, code, horizon, hours, { selected = null, 
     const dates = buildLinearTimeTicks(from, end, narrow ? 4 : 7).map(t => t.value)
       .filter(t => x(t) > left + 14 && x(t) < right - 8);
     const strong = zones.filter(z => Math.abs(z[2]) === 2 && z[1] >= from);
+    // One pair of arrows for each strong signal, the longest ones first when they do not all fit
+    const arrows = [];
+    for (const z of strongStretches(zones, marks, phases, from).sort((a, b) => (b.to - b.from) - (a.to - a.from))) {
+      const at = Math.max(left + 8, x((z.from + z.to) / 2));
+      if (arrows.every(other => Math.abs(other.at - at) >= ARROWS)) arrows.push({ at, tier: z.tier });
+    }
     const label = end - from <= 26 * 3600 ? hour : day;
     geo = { x, y, left, right, bottom, middle, width: w, height };
     root.innerHTML = `<svg class="signal-plot" viewBox="0 0 ${w} ${height}" width="${w}" height="${height}" role="slider" tabindex="0"
@@ -68,8 +74,8 @@ export function signalPlot(root, data, code, horizon, hours, { selected = null, 
       ${ticks.map(t => `<path d="M${left} ${px(y(t))}H${right}" stroke="#fff" opacity=".07"/><text x="${w}" y="${px(y(t) + 4)}" text-anchor="end">${t.toFixed(digits)}</text>`).join('')}
       <path d="M${left} ${middle}H${right}" stroke="#fff" opacity=".22"/>
       ${signalHills(times, scores, zones, { x, middle, half: LANE / 2 - 1, reach, gaps })}
-      ${strong.map(z => [z, x(z[1]) - x(Math.max(from, z[0]))]).filter(([, width]) => width > ARROWS).map(([z, width]) =>
-        `<text class="${z[2] > 0 ? 'up' : 'down'}" x="${px(x(z[1]) - width / 2)}" y="${z[2] > 0 ? middle + 14 : middle - 6}" text-anchor="middle">${tierArrow(z[2])}</text>`).join('')}
+      ${arrows.map(({ at, tier }) =>
+        `<text class="${tier > 0 ? 'up' : 'down'}" x="${px(at)}" y="${tier > 0 ? middle + 14 : middle - 6}" text-anchor="middle">${tierArrow(tier)}</text>`).join('')}
       <text x="${w}" y="${middle + 4}" text-anchor="end">signal</text>
       <path d="${price.d}" fill="none" stroke="#e6eefc" stroke-width="1.7" stroke-linejoin="round"/>
       ${price.dots.map(([a, b]) => `<circle cx="${px(a)}" cy="${px(b)}" r="2" fill="#e6eefc"/>`).join('')}

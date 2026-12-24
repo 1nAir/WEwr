@@ -4,7 +4,7 @@ import { buildLinearTimeTicks, escapeHtml, exactText, renderItemName } from '../
 import { change, niceTicks, priceDomain } from '../utils/series.js';
 import { PERIODS, stamp } from '../utils/signals.js';
 import {
-  dashesOf, defaultCodes, fade, lastOf, spreadLabels, rankRows, changeOf,
+  dashesOf, defaultCodes, fade, lastOf, logDomain, logTicks, spreadLabels, rankRows, changeOf,
 } from '../utils/multiLine.js';
 
 const LABEL_LIMIT = 8;   // More lines than this need the full ranking instead of end labels
@@ -73,6 +73,11 @@ export class HistoryChartWidget {
     this.chartInstance?.destroy();
     this.chartInstance = null;
     liveChartWidgets.delete(this);
+  }
+
+  /** After the chart moved to another place on the page. */
+  fit() {
+    this.chartInstance?.resize();
   }
 
   setData(historyData) {
@@ -179,7 +184,7 @@ export class HistoryChartWidget {
     const metrics = rail
       ? `<div class="segments" role="group" aria-label="Metric">${this.metrics.map(m =>
         `<button type="button" data-metric="${m.key}">${escapeHtml(m.short || m.label)}</button>`).join('')}</div>`
-      : `<select class="multi-metric" aria-label="Metric">${this.metrics.map(m =>
+      : `<select class="multi-metric" name="history_metric" aria-label="Metric">${this.metrics.map(m =>
         `<option value="${m.key}">${escapeHtml(m.label)}</option>`).join('')}</select>`;
     const items = rail
       ? `<div class="segments" role="group" aria-label="Highlight">
@@ -216,6 +221,7 @@ export class HistoryChartWidget {
       this.updateChart();
     }));
     this.mountEl.querySelectorAll('[data-light]').forEach(btn => on(btn, 'click', () => {
+      if (btn.dataset.light === 'mine' && !this.mine().length) return this.chooseItems();
       this.state.selected = new Set(btn.dataset.light === 'mine' ? this.mine() : []);
       this.state.asked = true;
       this.paint();
@@ -271,6 +277,7 @@ export class HistoryChartWidget {
     on(panel, 'click', e => {
       const preset = e.target.closest('[data-shown]')?.dataset.shown;
       if (!preset) return;
+      if (preset === 'mine' && !this.mine().length) return this.chooseItems();
       this.state.shown = preset;
       this.updateChart();
       this.fillPanel(panel);
@@ -310,9 +317,10 @@ export class HistoryChartWidget {
     this.markMine(panel.querySelector('[data-shown=mine]'), mine);
   }
 
+  chooseItems() { location.hash = '#favorites'; }
+
   markMine(button, mine) {
-    button.disabled = !mine.length;
-    button.title = mine.length ? '' : 'Choose favorites in My Market';
+    button.title = mine.length ? '' : 'Choose items in My Market';
   }
 
   icon(code, meta) {
@@ -339,12 +347,14 @@ export class HistoryChartWidget {
     const [from, note] = labels.length ? this.start(labels) : [0, ''];
     const noZero = ['hourly_vwap', 'min_pp', 'max_pp'].includes(this.activeMetric);
     this.times = labels.slice(from).map(Number);
-    this.note = note || this.unit;
     this.lines = rankRows(this.shownCodes().map(code => {
       const values = this.series(code).slice(from).map(v => v == null || (v === 0 && noZero) ? null : Number(v));
       return { code, meta: store.getItemMeta(code), values, last: lastOf(values), change: changeOf(values) };
     }));
 
+    // Items differ a thousand times, so equal steps would press the small ones to the bottom
+    this.logRange = this.metric.log ? logDomain(this.lines.flatMap(line => line.values)) : null;
+    this.note = [note || this.unit, this.logRange && 'log scale'].filter(Boolean).join(' · ');
     const ranked = this.layout === 'rail' || this.lines.length > LABEL_LIMIT;
     const plot = this.mountEl.querySelector('.multi-plot');
     plot.classList.toggle('is-ranked', ranked);
@@ -396,13 +406,16 @@ export class HistoryChartWidget {
     if (rail.contains(focused) && focused !== document.activeElement) focused.focus({ preventScroll: true });
   }
 
+  /** A logarithmic axis has no zero, its bottom stands for it. */
+  endOf(scale, value) { return scale.getPixelForValue(this.logRange ? Math.max(value, scale.min) : value); }
+
   /** Puts every button next to its place in the plot. Runs after each layout of the chart. */
   placeRows(chart) {
     const { top, bottom } = chart.chartArea, count = this.lines.length;
     const height = this.ranked ? (bottom - top) / count : ROW;
     const centers = this.ranked
       ? this.lines.map((_, i) => top + height * (i + 0.5))
-      : spreadLabels(this.lines.map(l => l.last == null ? bottom : chart.scales.y.getPixelForValue(l.last)), ROW, top, bottom);
+      : spreadLabels(this.lines.map(l => l.last == null ? bottom : this.endOf(chart.scales.y, l.last)), ROW, top, bottom);
     this.lines.forEach((line, i) => {
       line.y = centers[i];
       const { style } = this.rows.get(line.code);
@@ -482,6 +495,7 @@ export class HistoryChartWidget {
 
   domain() {
     const { yMin, yMax } = this.metric;
+    if (this.logRange) return this.logRange;
     if (yMin !== undefined) return [yMin, yMax];
     const range = priceDomain(this.lines.flatMap(line => { const { lo, hi } = change(line.values); return [lo, hi]; }));
     if (!range) return [0, 1];
@@ -494,7 +508,7 @@ export class HistoryChartWidget {
     const short = times.at(-1) - times[0] <= 26 * 3600;
     const datasets = this.lines.map(line => line.dataset = {
       label: line.meta.name,
-      data: line.values.map((y, i) => ({ x: times[i], y })),
+      data: line.values.map((y, i) => ({ x: times[i], y: this.logRange && y != null ? Math.max(y, min) : y })),
       pointRadius: 0,
       pointHoverRadius: 0,
       tension: 0,
@@ -504,7 +518,7 @@ export class HistoryChartWidget {
       type: 'linear', min: times[0], max: times.at(-1),
       afterBuildTicks: axis => {
         const width = axis.width || axis.maxWidth, at = ts => (ts - axis.min) / (axis.max - axis.min) * width;
-        axis.ticks = buildLinearTimeTicks(axis.min, axis.max, width < 420 ? 4 : 7).filter(t => at(t.value) > 18 && at(t.value) < width - 18);
+        axis.ticks = buildLinearTimeTicks(axis.min, axis.max, width < 280 ? 4 : width < 420 ? 5 : 7).filter(t => at(t.value) > 18 && at(t.value) < width - 18);
       },
       afterFit: axis => { axis.height = 24; },
       border: { display: false },
@@ -519,8 +533,12 @@ export class HistoryChartWidget {
       },
     };
     const y = {
-      min, max,
+      type: this.logRange ? 'logarithmic' : 'linear', min, max,
       afterBuildTicks: axis => {
+        if (this.logRange) {
+          axis.ticks = logTicks(axis.min, axis.max).map(value => ({ value }));
+          return;
+        }
         const sets = [4, 5, 6, 7].map(count => niceTicks(axis.min, axis.max, count).ticks);
         const off = ticks => Math.abs(ticks.length - 4.5);
         axis.ticks = sets.reduce((best, ticks) => off(ticks) <= off(best) ? ticks : best).map(value => ({ value }));
@@ -562,7 +580,7 @@ export class HistoryChartWidget {
 
   drawLinks({ ctx, chartArea: area, scales }) {
     for (const { last, y, link } of this.lines) {
-      if (last != null && y != null) this.stroke(ctx, link, [], [[area.right, scales.y.getPixelForValue(last)], [area.right + LINK, y]]);
+      if (last != null && y != null) this.stroke(ctx, link, [], [[area.right, this.endOf(scales.y, last)], [area.right + LINK, y]]);
     }
     if (this.cursor == null) return;
     const x = scales.x.getPixelForValue(this.cursor);

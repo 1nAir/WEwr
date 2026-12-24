@@ -33,15 +33,13 @@
 }
 
 .brand-avatar-link {
-  position: relative;
   display: inline-flex;
   flex-shrink: 0;
-  border-radius: var(--radius-sm);
-  transition: transform var(--transition-fast), box-shadow var(--transition-fast);
+  padding: 5px;
+  margin: -5px;
 }
 
-.brand-avatar-link:hover {
-  transform: translateY(-1px);
+.brand-avatar-link:hover .brand-avatar {
   box-shadow: 0 0 0 2px var(--accent-primary);
 }
 
@@ -242,12 +240,6 @@
   color: var(--text-primary);
   border: 1px solid var(--border-strong);
   box-shadow: 0 1px 6px rgba(0, 0, 0, 0.3);
-}
-
-.brand-avatar-link::after {
-  content: "";
-  position: absolute;
-  inset: -5px;
 }
 
 /* Footer */

@@ -24,6 +24,8 @@ const PRICE_LIMIT = 30;
 
 const FOUND_LIMIT = 5; // Players in one search answer
 
+const ALL_ICON = `<svg class="all-icon" viewBox="0 0 22 22" width="22" height="22" fill="currentColor" aria-hidden="true"><path d="M4 4h6v6H4zM12 4h6v6h-6zM4 12h6v6H4zM12 12h6v6h-6z"/></svg>`;
+
 const pieces = value => `${formatInt(value)} ${Math.round(Number(value)) === 1 ? 'pc' : 'pcs'}`;
 
 /**
@@ -213,7 +215,7 @@ export class LeaderboardsView {
         <div class="segments lb-boards" role="group" aria-label="Leaderboard">${Object.entries(BOARDS).map(([key, [long, short]]) =>
           `<button type="button" data-lb-metric="${key}" aria-pressed="${!searching && key === this.metric}" aria-label="${long}">${mobile ? short : long}</button>`).join('')}</div>
         <label class="item-pick ${all ? 'no-icon' : ''}">${all ? '' : `<img src="assets/${escapeHtml(this.selectedItem)}.webp" width="22" height="22" alt="">`}
-          <select data-lb-items aria-label="Item"><option value="all">All items</option>${codes.map(code =>
+          <select data-lb-items name="leaderboard_item" aria-label="Item"><option value="all">All items</option>${codes.map(code =>
             `<option value="${escapeHtml(code)}" ${!all && code === this.selectedItem ? 'selected' : ''}>${escapeHtml(name(code))}</option>`).join('')}</select></label>
         <div class="search-box lb-search"><svg class="search-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
             <circle cx="8.5" cy="8.5" r="5.5" /><path d="M13 13l4 4" stroke-linecap="round" /></svg>
@@ -270,14 +272,13 @@ export class LeaderboardsView {
         });
       }
     }
-    const list = [...players.values()].sort((a, b) => a.rank - b.rank || b.places.length - a.places.length);
-    return list.some(p => !p.rank) ? list.filter(p => !p.rank) : list;
+    return [...players.values()].sort((a, b) => a.rank - b.rank || b.places.length - a.places.length);
   }
 
   renderFound() {
     const players = this.findPlayers(), period = WINDOWS[this.window];
     if (!players.length) return '<p class="lb-none">Nobody with this name in the top 25 of any board.</p>';
-    const icon = code => code ? `<img src="assets/${escapeHtml(code)}.webp" width="22" height="22" alt="">` : '<i></i>';
+    const icon = code => code ? `<img src="assets/${escapeHtml(code)}.webp" width="22" height="22" alt="">` : ALL_ICON;
     return players.slice(0, FOUND_LIMIT).map(({ entry, places }) => `<section class="lb-found">
         <h3>${renderEntityInline(entry, true)}<small>${places.length} ${places.length === 1 ? 'place' : 'places'}</small></h3>
         ${places.sort((a, b) => a.place - b.place).map(p => `<button type="button" data-lb-go="${escapeHtml(entry.id)}" data-go-item="${escapeHtml(p.item || 'all')}" data-go-metric="${p.metric}">
@@ -396,7 +397,7 @@ export class LeaderboardsView {
         const on = open === x.code && x.more, tag = x.more ? 'button' : 'div';
         return `<${tag} class="lb-item" ${x.more ? `type="button" ${id} data-lb-item="${escapeHtml(x.code)}" aria-expanded="${on}"` : ''}>${image(x.code, 26)}
           <b>${renderItemName(x.meta)}</b><strong>${formatMoney(x.money)} ₿</strong>
-          <small>${x.pp ? `${formatInt(x.pp)} PP` : pieces(x.units)}${x.pp && x.pp !== x.units ? ` · ${pieces(x.units)}` : ''}</small><small>avg ${formatPrice(x.average)}</small>
+          <small>${x.pp ? `${formatInt(x.pp)} PP` : pieces(x.units)}${x.pp && x.pp !== x.units ? ` · ${pieces(x.units)}` : ''}</small><small>avg ${formatPrice(x.average)}${rows.length > 1 ? ` · ${x.share}` : ''}</small>
           <i>${x.more ? (on ? '▾' : '▸') : ''}</i></${tag}>${on ? `<div class="lb-more">${this.renderMore(key, entry, x)}</div>` : ''}`;
       }).join('')}</div>`;
     }

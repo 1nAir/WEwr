@@ -32,7 +32,7 @@ export const GUIDE_TITLES = {
   orderbook: 'Order Book Guide',
   trades: 'Trades Guide',
   leaderboards: 'Leaderboards Guide',
-  favorites: 'My Market',
+  favorites: 'My Market Guide',
   signals: 'Signals Guide',
   results: 'Results Guide',
   events: 'Events Guide',
@@ -44,23 +44,27 @@ export const GUIDE_CONTENT = {
     <div style="display:flex;flex-direction:column;gap:8px;font-size:max(11px,0.83rem)">
       <div><strong class="text-pp">Min ₿/PP · Right now</strong> — Net profit for 1 PP when you buy raw materials from the 3 best sell orders (Ask) and sell the product to the 3 best buy orders (Bid).</div>
       <div><strong class="text-buy">Max ₿/PP · With own orders</strong> — Net profit for 1 PP when your own orders get filled: raw materials at the Bid, the product at the Ask.</div>
-      <div><strong class="text-btc">₿/day</strong> — Enter the PP you spend on production in a day. The site multiplies it by Min and Max and remembers it on this device. Taxes and wages are not included.</div>
-      <div><strong class="text-btc">24h Price Forecast (↑↑ / ↑ / • / ↓ / ↓↓)</strong> — Directional price pressure forecast combining Buy Pressure against its last 72 hours, 24h order flow, 7-day mean reversion, 3-day company production change (ΔPP/hr), and relative margin. Open any row for the factors, or <strong>Analytics → Signals</strong> for the 6h signal, walls and volume.</div>
+      <div><strong class="text-btc">My PP per day</strong> — Enter the PP you spend on production in a day. The site multiplies it by Min and Max, shows the result in ₿/day and remembers the number on this device. Taxes and wages are not included.</div>
+      <div><strong class="text-btc">24h (↑↑ / ↑ / • / ↓ / ↓↓)</strong> — Where the price leans for the day ahead. One arrow is a regular signal, two are strong, a dot is neutral. It looks at buy pressure, order flow, the distance from the 7-day average, production and profit. Open a row for the reasons, or <strong>Analytics → Signals</strong> for the 6h signal, walls and volume.</div>
+      <div><strong>🔥</strong> — A volume spike: in the last hour the item traded at least 3× more than in a usual hour.</div>
+      <div><strong>History</strong> — A tab next to Details on a wide screen, a chart below the table on others. A click on a row highlights the item on the chart. Esc closes the details.</div>
     </div>
   `,
   orderbook: `
     <div style="display:flex;flex-direction:column;gap:8px;font-size:max(11px,0.83rem)">
-      <div><strong class="text-buy">Buy Pressure (%)</strong> — Distance-weighted Order Book Imbalance (<code>H = 1%</code> half-life from Best Bid / Best Ask). Orders near the spread carry the highest weight (<code>0% → 100%</code>, <code>1% → 50%</code>, <code>2% → 25%</code>), measuring near-term buying vs selling pressure.</div>
+      <div><strong class="text-buy">Buy Pressure (%)</strong> — Share of bids in the order book near the best price. Above 50% buyers put in more money, below 50% sellers do. An order loses half its weight for each 1% away from the best price.</div>
       <div><strong class="text-buy">Buy orders</strong> — Money in active buy orders. Press a price to see what you get if you sell down to it.</div>
       <div><strong class="text-sell">Sell orders</strong> — Goods in active sell orders. Press a price to see what you pay if you buy up to it.</div>
+      <div><strong>Order Book History</strong> — Buy and Sell use a log scale: each step is the same ratio, so small items stay visible next to the large ones.</div>
       <div class="text-muted" style="font-size:max(11px,0.78rem)">Orders far from the market (from 2× the Ask, under half of the Bid) are one line at the bottom.</div>
     </div>
   `,
-  trades: `<p>24h rolls with the scan. 7D and 30D use complete UTC days. Changes compare equal windows only when both are available. PP excludes cases. Switch to pcs to compare all items.</p>
+  trades: `<p>24h rolls with the scan. 7D and 30D use complete UTC days. Changes compare equal windows only when both are available. PP excludes cases. Press <strong>PP ⇄</strong> to count pieces and compare all items.</p>
     <div style="display:flex;flex-direction:column;gap:8px;font-size:max(11px,0.83rem)">
       <div><strong>VWAP (₿)</strong> — Average price weighted by volume (<code>turnover ÷ pieces</code>).</div>
       <div><strong class="text-btc">POC</strong> — The price with the largest traded volume.</div>
-      <div><strong>Where it traded</strong> — Share of the volume by price. The amber bar is the busiest range. The rarest 1% on each side is in “over” and “under”.</div>
+      <div><strong>Where it traded</strong> — Share of the volume by price. The amber bar is the busiest range. The rarest 1% on each side is in one line, such as <code>2.00+</code> or <code>under 1.75</code>.</div>
+      <div><strong>Trades History</strong> — Turnover, volume, average price and trades over time. Turnover and volume use a log scale: each step is the same ratio, so small items stay visible next to the large ones.</div>
     </div>
   `,
   leaderboards: `
@@ -95,9 +99,10 @@ export const GUIDE_CONTENT = {
   companies: `
     <div style="display:flex;flex-direction:column;gap:8px;font-size:max(11px,0.83rem)">
       <div><strong>Scope</strong> — Includes all active (non-disabled) companies owned by players of <strong>Level 15+</strong>.</div>
-      <div><strong class="text-pp">Output (PP/hr)</strong> — Hourly production in Production Points (<code>Automated Engine + Employees</code>).</div>
-      <div><strong class="text-btc">Wages (₿/hr)</strong> — Hourly payroll paid to Employees and Managers.</div>
-      <div><strong class="text-buy">Tax (₿/hr)</strong> — Hourly tax collected from payrolls (<code>Emp Wages × Inc Tax % + Mgr Wages × Mgr Tax %</code>).</div>
+      <div><strong class="text-btc">Wages (₿/hr)</strong> — Paid to employees and managers in an hour.</div>
+      <div><strong>By Items · Traded %</strong> — Traded in 24h against the output of 24h. Above 100% stock from earlier days was sold too. The mark in the middle of the bar is 100%.</div>
+      <div><strong class="text-pp">By Items · Output (PP/hr)</strong> — Production in an hour, by the automated engine and by employees.</div>
+      <div><strong class="text-buy">By Countries · Tax (₿/hr)</strong> — Employee wages × income tax + manager wages × manager tax. The percents under a name are these two taxes. Open a country to see the same by region.</div>
     </div>
   `,
 };

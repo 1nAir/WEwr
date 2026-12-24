@@ -4,8 +4,9 @@ import { WIDE, keepPlace, observeOnce, refreshHistory, renderKeepingFocus, syncP
 import { HistoryChartWidget } from './historyChart.js';
 
 /**
- * A table of items with details and a history chart below. Profitability, Order Book, Trades and Companies share it.
+ * A table of items with details and a history chart. Profitability, Order Book, Trades and Companies share it.
  * On a wide screen a row picks the item and its details stay on the right, on others they open under the row.
+ * The chart is a tab next to the details. Without the details, and on a narrow screen, it stays below the table.
  * Until a row is picked, the wide screen shows the first one, unless the user has closed the details.
  * The chosen item, `store.state.item`, is the same on all of these screens.
  *
@@ -31,6 +32,7 @@ export class ItemTableView {
     this.unwatched = null; // Left Mine a moment ago, its details stay so a slip can be undone
     this.openMore = new Set(); // <details> left open by the user
     this.chartWidget = null;
+    this.historyMount = null; // The element of the chart, it moves between the tab and the place below the table
     this.mobile = matchMedia('(max-width: 768px)');
     this.wide = matchMedia(WIDE);
     // The chart stays, also in full screen: only the table differs.
@@ -49,6 +51,12 @@ export class ItemTableView {
       e.preventDefault();
       this.step(direction);
     });
+    // Runs before the layers above the page handle Esc, so it sees what is open.
+    document.addEventListener('keydown', e => {
+      if (e.key !== 'Escape' || !this.mountEl?.offsetParent || e.target.matches?.('input,select,textarea')) return;
+      if (document.querySelector('.chart-expanded, #modal-guide:not([hidden])') || this.mountEl.querySelector('.multi-panel:not([hidden])')) return;
+      this.onEscape();
+    }, true);
     // `toggle` does not bubble
     mountEl?.addEventListener('toggle', e => {
       const key = e.target.dataset?.more;
@@ -72,6 +80,7 @@ export class ItemTableView {
     const codes = this.visibleCodes();
     if (codes.length && !codes.includes(this.first) && !(this.first && this.first === this.unwatched)) this.first = codes[0];
   }
+  get showsHistory() { return !!this.historyMount && store.prefs.sideTab === 'history'; }
   isOpen(code) { return this.wide.matches ? this.current === code : this.openRows().has(code); }
 
   restoreSort(defaultField) {
@@ -134,6 +143,9 @@ export class ItemTableView {
     this.syncUrl();
   }
 
+  /** Esc closes the details on a wide screen. */
+  onEscape() { if (this.wide.matches && this.current) this.close(); }
+
   /** A link to an item opens it, even when the list was narrowed to Mine. */
   focusItem(code) {
     if (!code || !Object.hasOwn(this.items(), code)) return;
@@ -157,7 +169,7 @@ export class ItemTableView {
     if (this.shown !== this.signature()) this.redraw();
   }
 
-  signature() { return JSON.stringify([this.current, this.mineOnly(), store.prefs.favorites]); }
+  signature() { return JSON.stringify([this.current, this.mineOnly(), store.prefs.favorites, store.prefs.sideTab]); }
 
   // ---- My Market filter ------------------------------------------------------------------------
 
@@ -203,25 +215,27 @@ export class ItemTableView {
 
   render(keepChart = false) {
     this.stopHistory?.();
-    const chart = keepChart && this.chartWidget && this.mountEl.querySelector(`#${this.historyId}`);
-    if (!chart) {
+    const keep = keepChart && this.chartWidget;
+    if (!keep) {
       this.cancelObserver?.();
       this.chartWidget?.destroy();
       this.chartWidget = null;
     }
     if (!this.mountEl || !this.data) return;
     if (this.selected && !this.wide.matches) this.openRows().add(this.selected);
-    const history = this.chartOptions();
+    if (!keep) {
+      this.historyMount = this.chartOptions() && document.createElement('div');
+      if (this.historyMount) Object.assign(this.historyMount, { id: this.historyId, innerHTML: '<div class="skeleton-loader">Loading history…</div>' });
+    }
     this.mountEl.innerHTML = `${this.renderTop()}
       <div class="split" style="--list:${this.listWidth}px">
         <div class="split-list">${this.renderToolbar()}<div class="table-card" data-role="table"></div></div>
-        <aside class="side" aria-label="Details" hidden></aside>
+        <aside class="side" aria-label="Details" hidden><div class="side-head"></div><div class="side-body"></div></aside>
       </div>
-      ${history ? `<div id="${this.historyId}"><div class="skeleton-loader">Scroll to load ${escapeHtml(history.title)}</div></div>` : ''}`;
+      <div data-role="history"></div>`;
     this.bindControls?.();
     this.renderTable();
-    if (chart) this.mountEl.querySelector(`#${this.historyId}`).replaceWith(chart);
-    else if (history) this.setupLazyChart();
+    if (this.historyMount && !keep) this.setupLazyChart();
   }
 
   /** Everything except the chart and the controls above the table. */
@@ -293,11 +307,37 @@ export class ItemTableView {
     const scroll = side.dataset.code === code ? side.scrollTop : 0;
     side.hidden = !code;
     side.closest('.split').classList.toggle('has-side', !!code);
+    this.mountEl.classList.toggle('has-details', !!code);
     side.dataset.code = code || '';
-    side.innerHTML = code ? `<div class="side-head">${this.sideTitle(code, this.items()[code])}
-      <div class="side-links">${this.links(code)}</div><button type="button" class="side-close" data-close-side aria-label="Close details">✕</button></div>
-      ${this.renderDetails(code, this.items()[code])}` : '';
+    const history = !!code && this.showsHistory, item = this.items()[code], body = side.querySelector('.side-body');
+    const tab = (key, label) => `<button type="button" data-side-tab="${key}" aria-pressed="${history === (key === 'history')}">${label}</button>`;
+    side.querySelector('.side-head').innerHTML = code ? `${this.sideTitle(code, item)}<span class="side-row">
+      ${this.historyMount ? `<span class="segments" role="group" aria-label="View">${tab('details', 'Details')}${tab('history', 'History')}</span>` : ''}
+      <span class="side-links">${this.links(code)}</span></span><button type="button" class="side-close" data-close-side title="Close (Esc)" aria-label="Close details">✕</button>` : '';
+    body.innerHTML = code && !history ? this.renderDetails(code, item) : '';
+    body.hidden = history;
+    side.classList.toggle('has-chart', history);
+    this.placeHistory(side, history, !!code);
     side.scrollTop = scroll;
+  }
+
+  /** The chart is in its tab while the details are open, else below the table. */
+  placeHistory(side, inside, open) {
+    const below = this.mountEl.querySelector('[data-role="history"]'), home = inside ? side : below;
+    below.hidden = inside || open;
+    if (inside) {
+      // The tab ends at the bottom of the window before the page is scrolled.
+      side.style.setProperty('--side-top', `${Math.round(side.parentElement.getBoundingClientRect().top + window.scrollY)}px`);
+    }
+    if (!this.historyMount || (this.historyMount.parentElement === home && home.offsetParent)) return;
+    home.append(this.historyMount);
+    this.chartWidget?.fit();
+  }
+
+  showTab(key, button = null) {
+    store.save({ sideTab: key });
+    renderKeepingFocus(this.mountEl, button, () => this.renderSide());
+    this.shown = this.signature();
   }
 
   /** `screens` are the other places to look at the same item. */
@@ -313,9 +353,10 @@ export class ItemTableView {
 
   /** Returns true when the click was used. */
   onClick(target) {
-    const sort = target.closest('th[data-sort]'), mine = target.closest('[data-mine]'), row = target.closest(`tr[data-${this.rowAttr}]`);
+    const sort = target.closest('th[data-sort]'), mine = target.closest('[data-mine]'), tab = target.closest('[data-side-tab]'), row = target.closest(`tr[data-${this.rowAttr}]`);
     if (sort) this.sortBy(sort.dataset.sort, sort);
     else if (mine) this.setMine(mine.dataset.mine === '1', mine);
+    else if (tab) this.showTab(tab.dataset.sideTab, tab);
     else if (target.closest('[data-close-side]')) this.close();
     else if (row) this.toggle(row.getAttribute(`data-${this.rowAttr}`), row);
     else return false;
@@ -332,12 +373,12 @@ export class ItemTableView {
 
   refreshChart() {
     this.stopHistory?.();
-    this.stopHistory = refreshHistory(store, this.historyFile, this.mountEl.querySelector(`#${this.historyId}`),
+    this.stopHistory = refreshHistory(store, this.historyFile, this.historyMount,
       history => this.chartWidget?.refreshData(history));
   }
 
   setupLazyChart() {
-    const mount = this.mountEl.querySelector(`#${this.historyId}`);
+    const mount = this.historyMount;
     let pending;
     const load = async () => {
       try {

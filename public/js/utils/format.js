@@ -158,7 +158,7 @@ export function buildLinearTimeTicks(xMin, xMax, maxTicks = 7) {
   const steps =
     span <= 26 * 3600
       ? [1800, 3600, 2 * 3600, 3 * 3600, 4 * 3600, 6 * 3600, 12 * 3600]
-      : [86400, 2 * 86400, 3 * 86400, 5 * 86400, 7 * 86400, 14 * 86400, 30 * 86400];
+      : [86400, 2 * 86400, 3 * 86400, 5 * 86400, 7 * 86400, 10 * 86400, 14 * 86400, 30 * 86400];
   const step =
     steps.find((s) => span / s <= targetMax) ||
     Math.ceil(span / targetMax / 86400) * 86400;

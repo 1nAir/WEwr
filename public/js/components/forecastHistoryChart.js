@@ -139,7 +139,7 @@ export class ForecastHistoryChart {
     this.mountEl.innerHTML = `<div class="chart-panel sig-chart">
       <div class="sig-top">
         <label class="item-pick"><img src="assets/${encodeURIComponent(this.item)}.webp" alt="" width="20" height="20">
-          <select data-fhc="item" aria-label="Item">${codes.map(code =>
+          <select data-fhc="item" name="signal_item" aria-label="Item">${codes.map(code =>
             `<option value="${escapeHtml(code)}" ${code === this.item ? 'selected' : ''}>${escapeHtml(store.getItemMeta(code).name)}</option>`).join('')}</select></label>
         <div class="segments" role="group" aria-label="Signal model">${['6h', '24h'].map(h => pill('horizon', h, h, h === this.horizon)).join('')}</div>
         <button type="button" class="action sig-full" data-fhc="full"></button>
