@@ -6,7 +6,7 @@ import { HistoryChartWidget } from './historyChart.js';
 /**
  * A table of items with details and a history chart. Profitability, Order Book, Trades and Companies share it.
  * On a wide screen a row picks the item and its details stay on the right, on others they open under the row.
- * The chart is a tab next to the details. Without the details, and on a narrow screen, it stays below the table.
+ * The chart is below the table. On a wide screen the History tab of the details brings it up next to the table.
  * Until a row is picked, the wide screen shows the first one, unless the user has closed the details.
  * The chosen item, `store.state.item`, is the same on all of these screens.
  *
@@ -307,7 +307,6 @@ export class ItemTableView {
     const scroll = side.dataset.code === code ? side.scrollTop : 0;
     side.hidden = !code;
     side.closest('.split').classList.toggle('has-side', !!code);
-    this.mountEl.classList.toggle('has-details', !!code);
     side.dataset.code = code || '';
     const history = !!code && this.showsHistory, item = this.items()[code], body = side.querySelector('.side-body');
     const tab = (key, label) => `<button type="button" data-side-tab="${key}" aria-pressed="${history === (key === 'history')}">${label}</button>`;
@@ -317,14 +316,15 @@ export class ItemTableView {
     body.innerHTML = code && !history ? this.renderDetails(code, item) : '';
     body.hidden = history;
     side.classList.toggle('has-chart', history);
-    this.placeHistory(side, history, !!code);
+    this.placeHistory(side, history);
     side.scrollTop = scroll;
   }
 
-  /** The chart is in its tab while the details are open, else below the table. */
-  placeHistory(side, inside, open) {
+  /** One chart: in the card while its History tab is open, else below the table. */
+  placeHistory(side, inside) {
     const below = this.mountEl.querySelector('[data-role="history"]'), home = inside ? side : below;
-    below.hidden = inside || open;
+    below.hidden = inside;
+    this.mountEl.classList.toggle('history-in-tab', inside);
     if (inside) {
       // The tab ends at the bottom of the window before the page is scrolled.
       side.style.setProperty('--side-top', `${Math.round(side.parentElement.getBoundingClientRect().top + window.scrollY)}px`);
