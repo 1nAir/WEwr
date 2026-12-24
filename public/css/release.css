@@ -507,7 +507,7 @@ summary::-webkit-details-marker { display:none; }
 @media (min-width:1200px) {
   .split.has-side { display:grid; grid-template-columns:var(--list) minmax(0,1fr); gap:12px; align-items:start; }
   .split-list { min-width:0; }
-  .split .expand-caret, .has-side .full-only, .has-side .forecast-word, .has-side .hot-vol-pill b { display:none; }
+  .split .expand-caret, .has-side .full-only, .has-side .forecast-word, .has-side .split-list .hot-vol-pill b { display:none; }
   .has-side .prof-forecast-line { flex-wrap:nowrap; }
   .has-side .terminal-table > thead > tr > th, .has-side .terminal-table > tbody > .item-row > td { padding-inline:10px; }
   .has-side .liquidity-bar-track { width:54px; }
@@ -579,10 +579,9 @@ summary::-webkit-details-marker { display:none; }
 .fact-table.prices td { padding-block:4px; }
 .fact-table.prices td:first-child { width:auto; font:600 13px var(--font-mono); color:var(--text-primary); }
 .fact-table.prices .top td { color:var(--color-btc-bright); }
-/* The day of the chosen item. It takes the free height under the details. */
+/* The recent history of the chosen item. ownHistory.js gives it the free height under the details as --own. */
 .own-history { min-width:0; padding:4px 12px 8px; border:1px solid var(--border-subtle); border-radius:var(--radius-sm); }
 .own-history:empty { visibility:hidden; height:calc(var(--own) + 68px); }
-.own-history { --own:clamp(76px,calc(100dvh - 630px),190px); }
 .own-head { display:flex; align-items:center; gap:10px; font-size:12px; }
 .own-head b { font-weight:600; white-space:nowrap; }
 .own-values { color:var(--text-secondary); font-variant-numeric:tabular-nums; white-space:nowrap; }
@@ -591,14 +590,13 @@ summary::-webkit-details-marker { display:none; }
 .own-plot svg { display:block; width:100%; height:100%; overflow:visible; }
 .own-plot path { fill:none; stroke-width:1.6; vector-effect:non-scaling-stroke; }
 .own-plot .grid { stroke:rgba(255,255,255,.07); stroke-width:1; }
-.own-plot .min { stroke:var(--color-pp-bright,#38bdf8); }
-.own-plot .max { stroke:var(--color-buy-bright); }
+.own-plot .text-pp { stroke:var(--color-pp-bright,#38bdf8); }
+.own-plot .text-buy { stroke:var(--color-buy-bright); }
 .own-plot i { position:absolute; top:0; bottom:0; width:1px; background:var(--text-secondary); pointer-events:none; }
 .own-plot small, .own-axis small { position:absolute; font-size:11px; color:var(--text-secondary); font-variant-numeric:tabular-nums; }
 .own-plot small { right:0; transform:translateY(-50%); }
 .own-axis { position:relative; height:18px; margin-right:44px; }
 .own-axis small { top:4px; transform:translateX(-50%); }
-@media (max-height:699px) { .own-history { display:none; } }
 .caption { display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:36px; font-size:13px; font-weight:600; }
 .caption .quiet { padding-right:0; }
 .caption small { font-weight:400; font-size:12px; color:var(--text-secondary); }

@@ -367,7 +367,7 @@ export class LeaderboardsView {
   /** Items of a participant with everything the two layouts need. */
   breakdown(entry) {
     const rows = entry.by_item || [], total = rows.reduce((sum, b) => sum + (Number(b.money) || 0), 0);
-    return rows.map(b => {
+    const items = rows.map(b => {
       const meta = store.getItemMeta(b.item), units = Number(b.units) || 0;
       const orders = this.isByDay() ? [] : (b.orders || []).map(o => ({ price: Number(o.price ?? o.p), units: Number(o.quantity ?? o.q) })).filter(o => o.units > 0);
       const share = total > 0 ? (b.money / total) * 100 : 0;
@@ -379,6 +379,8 @@ export class LeaderboardsView {
         more: this.isByDay() || orders.length > 1,
       };
     });
+    // The file sorts sellers by PP, so cases and scraps went last there whatever their share
+    return this.metric === 'live_sell' ? items : items.sort((a, b) => b.money - a.money);
   }
 
   /** The item with its prices in view. A computer always shows one, a phone waits for a tap. */
