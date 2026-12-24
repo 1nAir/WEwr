@@ -2623,8 +2623,6 @@ class Storage:
                 "market_vs_prod_pct":market_vs_prod_pct,
                 "delta_pp_pct":change.get("delta_pp_72h_pct"),
                 "delta_companies":change.get("delta_companies_72h"),
-                "sparkline_7d":views.spark(comp_labels, {k:ih.get(k,[]) for k in
-                    ("pp_hr","companies","wages_hr","traded_pct")}),
             }
 
         comp_countries_out: dict[str, Any] = {}
@@ -2636,8 +2634,6 @@ class Storage:
                 **c_src, **change,
                 "delta_pp_pct":change.get("delta_pp_72h_pct"),
                 "delta_companies":change.get("delta_companies_72h"),
-                "sparkline_7d":views.spark(comp_labels, {k:ch.get(k,[]) for k in
-                    ("pp_hr","companies","wages_hr","tax_total_hr")}),
             }
         summary = views.overview(meta_payload, analytics_payload, prof_snap, ob_snap,
                                  frontend_trades, comp_items_out)
