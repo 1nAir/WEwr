@@ -406,6 +406,8 @@ try {
   assert(wide.slice(1, -1).every(b => Math.abs(b.share - wide[1].share) < 1e-9), 'Equal ranges hold equal volume');
   assert.deepEqual([[8.38, 8.39, 0.01], [1.996, 1.998, 0.002], [33, 34, 1], [30, 40, 10], [8.3, 8.4, 0.1]].map(([from, to, step]) => binLabel({ from, to, step })),
     ['8.380–8.389', '1.996–1.997', '33.0–33.9', '30–39', '8.30–8.39']);
+  const tail = priceBins([...profile(1.981, 0.001, Array(10).fill(1000)), ...profile(1.991, 0.001, Array(4).fill(1))]);
+  assert.deepEqual(tail.slice(0, 2).map(binLabel), ['1.991+', '1.990'], 'The rest above starts after the last price');
   const { formatDateRange } = await import('../public/js/utils/format.js');
   assert.deepEqual([formatDateRange('2026-11-24', '2026-12-23'), formatDateRange('2026-12-17', '2026-12-23')], ['24 Nov – 23 Dec', '17–23 Dec']);
   const cents = priceBins(profile(1.981, 0.001, Array(14).fill(10)));

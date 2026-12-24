@@ -40,7 +40,7 @@ export class OrderBookView extends ItemTableView {
     this.sellSimSelection = new Map(); // code -> tierIndex
     document.addEventListener('keydown', e => {
       if (e.key !== 'Escape' || !this.mountEl?.offsetParent) return;
-      if (document.querySelector('.chart-expanded, #modal-guide:not([hidden])')) return; // Esc closes that instead
+      if (document.querySelector('.chart-expanded, #modal-guide:not([hidden])') || this.mountEl.querySelector('.multi-panel:not([hidden])')) return; // Esc closes that instead
       this.clearSimulation();
     }, true);
   }

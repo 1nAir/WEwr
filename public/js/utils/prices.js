@@ -19,7 +19,7 @@ export function priceBins(profile) {
   const index = price => Math.floor(price / step + 1e-6), first = index(low), last = index(high);
   const single = step < 0.00101;
   const bins = Array.from({ length: last - first + 1 }, (_, i) => ({ from: (first + i) * step, to: (first + i + (single ? 0 : 1)) * step, step, share: 0 }));
-  const below = { to: first * step, step, share: 0 }, above = { from: (last + (single ? 0 : 1)) * step, step, share: 0 };
+  const below = { to: first * step, step, share: 0 }, above = { from: (last + 1) * step, step, share: 0 };
   for (const r of rows) {
     const i = index(r.price) - first;
     (i < 0 ? below : bins[i] || above).share += (r.units / total) * 100;

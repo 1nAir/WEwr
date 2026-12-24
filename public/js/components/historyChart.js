@@ -95,6 +95,7 @@ export class HistoryChartWidget {
     if ((state.followed || null) === code) return;
     state.selected.delete(state.followed);
     state.followed = code;
+    state.dropped = false; // Its box was cleared by hand, so it stays away until another item is chosen
     if (code) state.selected.add(code);
     if (this.historyData) this.updateChart();
   }
@@ -128,6 +129,11 @@ export class HistoryChartWidget {
     return defaultCodes(codes, code => lastOf(this.series(code)), rank);
   }
 
+  /** The chosen item joins every list of lines. */
+  joins(code) {
+    return code === this.state.followed && !this.state.dropped;
+  }
+
   shownCodes() {
     const codes = this.codes(), { shown } = this.state;
     if (this.layout === 'rail' || shown === 'all') return codes;
@@ -135,7 +141,7 @@ export class HistoryChartWidget {
     const picked = shown instanceof Set ? [...shown]
       : shown === 'mine' && mine.length ? mine
         : shown === 'auto' && mine.length ? mine.slice(0, 5) : this.top(codes);
-    return codes.filter(code => picked.includes(code) || code === this.state.followed);
+    return codes.filter(code => picked.includes(code) || this.joins(code));
   }
 
   axisText(v) {
@@ -262,7 +268,7 @@ export class HistoryChartWidget {
     on(panel, 'change', e => {
       const codes = new Set(this.state.shown instanceof Set ? this.state.shown : this.shownCodes());
       if (e.target.checked) codes.add(e.target.value); else codes.delete(e.target.value);
-      if (!codes.has(this.state.followed)) this.state.followed = null;
+      this.state.dropped = !codes.has(this.state.followed);
       this.state.shown = codes;
       this.updateChart();
       this.markPresets(panel);
@@ -285,7 +291,7 @@ export class HistoryChartWidget {
   markPresets(panel) {
     const codes = this.codes(), shown = this.shownCodes(), mine = this.mine(codes);
     const same = list => {
-      const want = codes.filter(code => list.includes(code) || code === this.state.followed);
+      const want = codes.filter(code => list.includes(code) || this.joins(code));
       return want.length === shown.length && want.every(code => shown.includes(code));
     };
     const pressed = { mine: mine.length && same(mine), top: same(this.top(codes)), all: same(codes) };

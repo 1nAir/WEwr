@@ -1,7 +1,7 @@
 import { signalPlot } from './signalPlot.js';
 import { bindFullscreen } from './chartActions.js';
 import { store } from '../store.js';
-import { WIDE } from '../utils/dom.js';
+import { WIDE, syncParams } from '../utils/dom.js';
 import { escapeHtml } from '../utils/format.js';
 import { midText, tierArrow, tierWord } from '../utils/series.js';
 import {
@@ -72,12 +72,9 @@ export class ForecastHistoryChart {
 
   /** A reload must open what is on screen now, not the link it started from. */
   syncUrl() {
-    const [path, query] = location.hash.split('?');
-    const params = new URLSearchParams(query);
-    params.delete('ts');
-    for (const name of ['item', 'horizon', 'period']) if (params.has(name)) params.set(name, this[name]);
-    const next = path + (params.size ? '?' + params : '');
-    if (next !== location.hash) history.replaceState(null, '', next);
+    const params = new URLSearchParams(location.hash.split('?')[1]);
+    const named = ['item', 'horizon', 'period'].filter(name => params.has(name));
+    syncParams({ ts: null, ...Object.fromEntries(named.map(name => [name, this[name]])) });
   }
 
   forget() {
