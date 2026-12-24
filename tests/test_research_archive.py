@@ -6,7 +6,7 @@ from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
-from src.data_pipeline import rotate, validate
+from src.data_pipeline import rotate, sync_site, validate
 from src.research_archive import (
     aggregate,
     append_day,
@@ -16,6 +16,43 @@ from src.research_archive import (
     read,
     book_side,
 )
+
+
+class SiteTests(unittest.TestCase):
+    def test_data_branch_gets_the_whole_site(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            files = {
+                "main/vercel.json": "new",
+                "main/public/index.html": "new",
+                "main/public/js/app.js": "new",
+                "main/public/data/meta.json": "new",
+                "data/vercel.json": "old",
+                "data/public/index.html": "old",
+                "data/public/gone.html": "old",
+                "data/public/js/gone.js": "old",
+                "data/public/data/meta.json": "old",
+                "data/public/data/other_job.json": "old",
+            }
+            for name, text in files.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(text)
+            sync_site(root / "main/public", root / "data/public")
+            left = {
+                f.relative_to(root / "data").as_posix(): f.read_text()
+                for f in (root / "data").rglob("*")
+                if f.is_file()
+            }
+            self.assertEqual(
+                left,
+                {
+                    "vercel.json": "new",
+                    "public/index.html": "new",
+                    "public/js/app.js": "new",
+                    "public/data/meta.json": "new",
+                    "public/data/other_job.json": "old",
+                },
+            )
 
 
 class ResearchTests(unittest.TestCase):
