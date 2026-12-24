@@ -10,7 +10,7 @@ import {
   formatDateShort,
 } from '../utils/format.js';
 import { keepPlace, renderKeepingFocus, syncParams } from '../utils/dom.js';
-import { renderEntityInline } from '../components/entityBadge.js';
+import { renderEntityInline, renderProfileLink } from '../components/entityBadge.js';
 
 const BOARDS = {
   live_sell: ['Selling now', 'Selling'],
@@ -349,16 +349,16 @@ export class LeaderboardsView {
   }
 
   renderLeaderboardRows(board) {
-    const items = this.scope === 'all' && !this.mobile.matches, columns = items ? 4 : 3;
+    const mobile = this.mobile.matches, items = this.scope === 'all' && !mobile, columns = items ? 4 : 3;
     if (!board.list.length) return `<tr><td colspan="${columns}" class="text-center text-muted" style="padding:28px">Nobody here for this choice.</td></tr>`;
     return board.list.slice(0, 25).map((entry, i) => {
       const key = String(entry.id || i), open = this.expandedRows.has(key), sub = board.sub(entry);
       return `<tr tabindex="0" aria-expanded="${open}" class="item-row ${open ? 'expanded' : ''}" data-lb-row="${escapeHtml(key)}">
           <td class="text-center"><span class="rank-badge ${i < 3 ? `rank-${i + 1}` : ''}">#${i + 1}</span></td>
-          <td><div class="lb-participant-cell"><span class="expand-caret">▶</span>${renderEntityInline(entry, true)}</div></td>
+          <td><div class="lb-participant-cell"><span class="expand-caret">▶</span>${renderEntityInline(entry, true, !mobile)}</div></td>
           ${items ? `<td>${this.renderTopItemsPreview(entry)}</td>` : ''}
           <td class="text-right"><span class="metric-primary text-buy">${board.main(entry)}</span>${sub ? `<span class="metric-sub">${sub}</span>` : ''}</td>
-        </tr>${open ? `<tr class="drawer-row"><td colspan="${columns}"><div class="drawer-container">${this.renderBreakdown(key, entry)}</div></td></tr>` : ''}`;
+        </tr>${open ? `<tr class="drawer-row"><td colspan="${columns}"><div class="drawer-container">${mobile ? renderProfileLink(entry) : ''}${this.renderBreakdown(key, entry)}</div></td></tr>` : ''}`;
     }).join('');
   }
 

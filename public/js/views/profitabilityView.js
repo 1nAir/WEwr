@@ -1,6 +1,8 @@
 import { store } from '../store.js';
 import { formatInt, formatPrice, formatPPPrice, escapeHtml } from '../utils/format.js';
+import { refreshHistory } from '../utils/dom.js';
 import { ItemTableView } from '../components/itemTable.js';
+import { ownHistory } from '../components/ownHistory.js';
 
 /**
  * Profitability: net profit for 1 PP, and per day once the player enters their PP.
@@ -283,7 +285,42 @@ export class ProfitabilityView extends ItemTableView {
     };
     return `<div class="fact-cards">${recipe('Right now', 'min', it.bid, 'ask_price', 'text-pp')}${recipe('With own orders', 'max', it.ask, 'bid_price', 'text-buy')}</div>
       <p class="fact-note">Bid and Ask here are the average of the 3 best orders.</p>
-      ${this.renderForecast24hDrawerSection(code, it.forecast_24h)}`;
+      ${this.renderForecast24hDrawerSection(code, it.forecast_24h)}
+      ${this.wide.matches ? '<div class="own-history"></div>' : ''}`;
+  }
+
+  // ---- History of the chosen item --------------------------------------------------------------
+
+  renderSide() {
+    super.renderSide();
+    this.fillOwnHistory();
+  }
+
+  get ownBox() { return this.mountEl.querySelector('.side:not([hidden]) .own-history'); }
+
+  /** Both charts read the same file. Without it the details stay as they are. */
+  fillOwnHistory() {
+    const box = this.ownBox, history = store.cache.get(this.historyFile);
+    if (!box) return;
+    if (history) ownHistory(box, history, this.current);
+    else store.fetchSlice(this.historyFile).then(data => {
+      if (this.ownBox) ownHistory(this.ownBox, data, this.current);
+    }, () => { box.hidden = true; });
+  }
+
+  refreshChart() {
+    this.stopHistory?.();
+    this.stopHistory = refreshHistory(store, this.historyFile, this.historyMount, history => {
+      this.chartWidget?.refreshData(history);
+      this.fillOwnHistory();
+    }, { now: !!this.ownBox });
+  }
+
+  onClick(target) {
+    if (!target.closest('[data-own-all]')) return super.onClick(target);
+    this.showTab('history');
+    this.mountEl.querySelector('[data-side-tab=history]').focus({ preventScroll: true });
+    return true;
   }
 
   chartOptions() {

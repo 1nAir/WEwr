@@ -47,7 +47,7 @@ export const GUIDE_CONTENT = {
       <div><strong class="text-btc">My PP per day</strong> — Enter the PP you spend on production in a day. The site multiplies it by Min and Max, shows the result in ₿/day and remembers the number on this device. Taxes and wages are not included.</div>
       <div><strong class="text-btc">24h (↑↑ / ↑ / • / ↓ / ↓↓)</strong> — Where the price leans for the day ahead. One arrow is a regular signal, two are strong, a dot is neutral. It looks at buy pressure, order flow, the distance from the 7-day average, production and profit. Open a row for the reasons, or <strong>Analytics → Signals</strong> for the 6h signal, walls and volume.</div>
       <div><strong>🔥</strong> — A volume spike: in the last hour the item traded at least 3× more than in a usual hour.</div>
-      <div><strong>History</strong> — The chart is below the table. On a wide screen the History tab next to Details brings it up beside the table. A click on a row highlights the item on the chart. Esc closes the details.</div>
+      <div><strong>History</strong> — The chart is below the table. On a wide screen the History tab next to Details brings it up beside the table. A click on a row highlights the item on the chart. The period is shared by the history charts of all tables. On a wide screen the last 24 hours of the chosen item are also under its details. Esc closes the details.</div>
     </div>
   `,
   orderbook: `
@@ -71,7 +71,7 @@ export const GUIDE_CONTENT = {
     <div style="display:flex;flex-direction:column;gap:8px;font-size:max(11px,0.83rem)">
       <div><strong class="text-pp">Selling now / Buying now</strong> — 25 participants with the largest active orders.</div>
       <div><strong class="text-btc">Top buyers / Top sellers</strong> — 25 participants with the largest completed trades in the chosen period.</div>
-      <div>Open a participant to see their items. Active orders and the last 24 hours show every price, the amber bar is the largest. Longer periods show pieces and the average price by day.</div>
+      <div>Open a participant to see their items. On a phone the link to the game profile is inside the opened row. Active orders and the last 24 hours show every price, the amber bar is the largest. Longer periods show pieces and the average price by day.</div>
       <div><strong>Find a player</strong> — every top 25 with this name, across all items. Press a place to open that board.</div>
     </div>
   `,

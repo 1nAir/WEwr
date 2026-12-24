@@ -56,7 +56,8 @@ export class HistoryChartWidget {
     state.selected ||= new Set(); // Highlighted lines
     state.shown ||= 'auto';       // 'auto', 'mine', 'all' or a Set picked by hand
     const pref = store.prefs.chartPrefs[title];
-    this.activePeriod = PERIODS.some(p => p.key === pref?.period) ? pref.period : '24h';
+    // One period for the history of every screen. `pref.period` is from the time when each had its own.
+    this.activePeriod = [store.prefs.historyPeriod, pref?.period].find(key => PERIODS.some(p => p.key === key)) || '24h';
     this.activeMetric = [pref?.metric, defaultMetric].find(key => metrics.some(m => m.key === key)) || metrics[0].key;
     this.historyData = null;
     this.chartInstance = null;
@@ -172,7 +173,15 @@ export class HistoryChartWidget {
   }
 
   savePreference() {
-    store.save({ chartPrefs: { ...store.prefs.chartPrefs, [this.title]: { metric: this.activeMetric, period: this.activePeriod } } });
+    store.save({ chartPrefs: { ...store.prefs.chartPrefs, [this.title]: { metric: this.activeMetric } } });
+  }
+
+  /** The period may have been changed on another screen. */
+  syncPeriod() {
+    const period = store.prefs.historyPeriod;
+    if (period === this.activePeriod || !PERIODS.some(p => p.key === period)) return;
+    this.activePeriod = period;
+    if (this.historyData) this.updateChart();
   }
 
   renderShell() {
@@ -217,7 +226,7 @@ export class HistoryChartWidget {
     on($('.multi-metric'), 'change', e => setMetric(e.target.value));
     this.mountEl.querySelectorAll('[data-period]').forEach(btn => on(btn, 'click', () => {
       this.activePeriod = btn.dataset.period;
-      this.savePreference();
+      store.save({ historyPeriod: this.activePeriod });
       this.updateChart();
     }));
     this.mountEl.querySelectorAll('[data-light]').forEach(btn => on(btn, 'click', () => {

@@ -313,7 +313,7 @@ export class WealthrateApp {
     document.querySelectorAll('[data-watch]').forEach(el => {
       const on = store.prefs.favorites.includes(decodeURIComponent(el.dataset.watch));
       el.setAttribute('aria-pressed', String(on));
-      el.textContent = on ? '★ Watching' : '☆ Watch';
+      el.textContent = `${on ? '★' : '☆'} Watch`;
     });
     if (section === 'favorites') this.views.favorites.updateFreshness();
   }
