@@ -462,6 +462,13 @@ try {
   store.prefs.mineOnly = true;
   trades.pickFirst();
   assert.equal(trades.current, 'steel', 'The first row of Mine');
+  store.prefs.favorites = ['case'];
+  trades.unwatched = 'steel';
+  trades.pickFirst();
+  assert.equal(trades.current, 'steel', 'The star on it can be pressed again');
+  trades.unwatched = null;
+  trades.pickFirst();
+  assert.equal(trades.current, 'case', 'The next visit starts from the list');
   store.state.item = 'case';
   Object.assign(store.prefs, { mineOnly: false, detailsClosed: true });
   assert.equal(trades.current, 'case', 'A picked item opens anyway');

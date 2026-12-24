@@ -93,7 +93,10 @@ export class HistoryChartWidget {
   follow(code = null, chosen = true) {
     const { state } = this;
     if ((state.followed || null) === code && state.chosen === chosen) return;
-    if (state.followed !== code) state.selected.delete(state.followed);
+    if (state.followed !== code) {
+      state.selected.delete(state.followed);
+      state.asked = false; // Its highlight was not asked for in the chart
+    }
     state.followed = code;
     state.chosen = chosen;
     state.dropped = false; // Its box was cleared by hand, so it stays away until another item is chosen
@@ -214,6 +217,7 @@ export class HistoryChartWidget {
     }));
     this.mountEl.querySelectorAll('[data-light]').forEach(btn => on(btn, 'click', () => {
       this.state.selected = new Set(btn.dataset.light === 'mine' ? this.mine() : []);
+      this.state.asked = true;
       this.paint();
     }));
     if ($('[data-items]')) this.bindPanel(on);
@@ -243,6 +247,7 @@ export class HistoryChartWidget {
       const picked = this.selection();
       if (!picked.delete(code)) picked.add(code);
       this.state.selected = picked;
+      this.state.asked = code === this.state.followed;
       this.paint();
     });
   }
@@ -411,7 +416,8 @@ export class HistoryChartWidget {
     const picked = this.selection(), order = Object.values(store.meta?.production_lines || {});
     const dashes = dashesOf(picked, order);
     const strong = code => picked.has(code) || code === this.hovered;
-    const soft = picked.size === 1 && picked.has(this.state.followed); // Nobody asked to hide the others
+    const soft = picked.size === 1 && picked.has(this.state.followed) && !this.state.asked; // Nobody asked to hide the others
+    const auto = soft && !this.state.chosen; // The screen opened its first row by itself
     const quiet = code => !strong(code) && (picked.size > 0 || this.hovered);
     const crowd = this.tangled && this.lines.length > LABEL_LIMIT;
     const others = !soft ? (picked.size ? 0.14 : 0.3) : crowd ? 0.2 : this.state.chosen ? 0.45 : 1;
@@ -433,10 +439,10 @@ export class HistoryChartWidget {
     }
     if (this.layout === 'rail') {
       const mine = this.mine();
-      const isMine = picked.size > 0 && picked.size === mine.length && mine.every(code => picked.has(code));
+      const isMine = !auto && picked.size > 0 && picked.size === mine.length && mine.every(code => picked.has(code));
       const button = this.mountEl.querySelector('[data-light=mine]');
       button.setAttribute('aria-pressed', String(isMine));
-      this.mountEl.querySelector('[data-light=all]').setAttribute('aria-pressed', String(!picked.size));
+      this.mountEl.querySelector('[data-light=all]').setAttribute('aria-pressed', String(!picked.size || auto));
       this.markMine(button, mine);
     }
     this.chartInstance?.update('none');

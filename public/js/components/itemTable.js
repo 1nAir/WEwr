@@ -27,6 +27,7 @@ export class ItemTableView {
     this.sortDesc = true;
     this.expandedItems = new Set(); // Open rows of a narrow screen
     this.first = null; // The row a wide screen opens by itself. It is not a choice, so the address does not name it
+    this.drawn = null; // The item whose details are on screen
     this.unwatched = null; // Left Mine a moment ago, its details stay so a slip can be undone
     this.openMore = new Set(); // <details> left open by the user
     this.chartWidget = null;
@@ -62,14 +63,14 @@ export class ItemTableView {
   set selected(code) { store.state.item = code; }
   /** The chosen item, unless Mine hides it here. It stays chosen for the other screens. */
   get current() {
-    const code = this.selected;
-    if (code && (this.inList(code) || code === this.unwatched)) return code;
-    return this.wide.matches && !store.prefs.detailsClosed && Object.hasOwn(this.items(), this.first || '') && this.inList(this.first) ? this.first : null;
+    if (this.selected && this.stays(this.selected)) return this.selected;
+    return this.wide.matches && !store.prefs.detailsClosed && Object.hasOwn(this.items(), this.first || '') && this.stays(this.first) ? this.first : null;
   }
+  stays(code) { return this.inList(code) || code === this.unwatched; }
   /** Fresh data must not swap the details being read, so the first row stays while it is in the list. */
   pickFirst() {
     const codes = this.visibleCodes();
-    if (codes.length && !codes.includes(this.first)) this.first = codes[0];
+    if (codes.length && !codes.includes(this.first) && !(this.first && this.first === this.unwatched)) this.first = codes[0];
   }
   isOpen(code) { return this.wide.matches ? this.current === code : this.openRows().has(code); }
 
@@ -179,7 +180,7 @@ export class ItemTableView {
   /** The star was pressed. The details stay until the next visit, on a phone the row too, so a slip can be undone. */
   onPreferences() {
     if (!this.data) return;
-    if (this.selected && !this.inList(this.selected)) this.unwatched = this.selected;
+    if (this.drawn && !this.inList(this.drawn)) this.unwatched = this.drawn;
     if (this.wide.matches && store.prefs.mineOnly) this.redraw();
     else this.renderPills();
     this.syncUrl();
@@ -263,6 +264,7 @@ export class ItemTableView {
     this.renderPills();
     this.renderSide();
     this.shown = this.signature();
+    this.drawn = this.current;
     this.followChart();
   }
 
