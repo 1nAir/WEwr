@@ -46,7 +46,7 @@ export const GUIDE_CONTENT = {
       <div><strong class="text-buy">Max ₿/PP · With own orders</strong> — Net profit for 1 PP when your own orders get filled: raw materials at the Bid, the product at the Ask.</div>
       <div><strong class="text-btc">My PP per day</strong> — Enter the PP you spend on production in a day. The site multiplies it by Min and Max, shows the result in ₿/day and remembers the number on this device. Taxes and wages are not included.</div>
       <div><strong class="text-btc">24h (↑↑ / ↑ / • / ↓ / ↓↓)</strong> — Where the price leans for the day ahead. One arrow is a regular signal, two are strong, a dot is neutral. It looks at buy pressure, order flow, the distance from the 7-day average, production and profit. Open a row for the reasons, or <strong>Analytics → Signals</strong> for the 6h signal, walls and volume.</div>
-      <div><strong>🔥</strong> — A volume spike: in the last hour the item traded at least 3× more than in a usual hour.</div>
+      <div><strong>🔥</strong> — A volume spike: in the last hour the item traded at least 3× more than in a usual hour, and at least 5,000 ₿.</div>
       <div><strong>History</strong> — The chart is below the table. On a wide screen the History tab next to Details brings it up beside the table. A click on a row highlights the item on the chart. The period is shared by the history charts of all tables. On a wide screen the last 24 hours of the chosen item are also under its details. Esc closes the details.</div>
     </div>
   `,
@@ -64,7 +64,7 @@ export const GUIDE_CONTENT = {
       <div><strong>VWAP (₿)</strong> — Average price weighted by volume (<code>turnover ÷ pieces</code>).</div>
       <div><strong class="text-btc">POC</strong> — The price with the largest traded volume.</div>
       <div><strong>Where it traded</strong> — Share of the volume by price. The amber bar is the busiest range. The rarest 1% on each side is in one line, such as <code>2.00+</code> or <code>under 1.75</code>.</div>
-      <div><strong>Trades History</strong> — Turnover, volume, average price and trades over time. Turnover and volume use a log scale: each step is the same ratio, so small items stay visible next to the large ones.</div>
+      <div><strong>Trades History</strong> — Turnover, volume, average price and trades over time. Turnover, volume and trades use a log scale: each step is the same ratio, so small items stay visible next to the large ones.</div>
     </div>
   `,
   leaderboards: `
@@ -103,6 +103,7 @@ export const GUIDE_CONTENT = {
       <div><strong>By Items · Traded %</strong> — Traded in 24h against the output of 24h. Above 100% stock from earlier days was sold too. The mark in the middle of the bar is 100%.</div>
       <div><strong class="text-pp">By Items · Output (PP/hr)</strong> — Production in an hour, by the automated engine and by employees.</div>
       <div><strong class="text-buy">By Countries · Tax (₿/hr)</strong> — Employee wages × income tax + manager wages × manager tax. The percents under a name are these two taxes. Open a country to see the same by region.</div>
+      <div><strong>Companies History</strong> — Traded %, output, companies and wages over time. All except Traded % use a log scale: each step is the same ratio, so small items stay visible next to the large ones.</div>
     </div>
   `,
 };

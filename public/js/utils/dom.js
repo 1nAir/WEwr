@@ -99,25 +99,35 @@ export function keepPlace(root, render) {
 
 /**
  * Keeps a history file in step with its screen: at once when the chart is near or `now` is set,
- * otherwise on the way to it. Returns a function that cancels the wait.
+ * otherwise on the way to it. `minTs` is the time of the data on the screen: a file that already has it
+ * is not loaded again. Returns a function that cancels the wait.
  */
 export function refreshHistory(store, file, mount, apply, { minTs = 0, now = false } = {}) {
   const known = store.cache.get(file);
   if (!known || !mount) return () => {};
   const shown = sliceTime(file, known);
+  // The files of one snapshot are written within half a minute
+  if (minTs && shown >= minTs - 120) {
+    apply(known);
+    return () => {};
+  }
   let stopped = false, cancel = () => {}, timer, tries = 0;
   const live = () => !stopped && mount.isConnected;
+  const wait = () => {
+    if (store.cache.get(file) === known) store.cache.delete(file);
+    cancel = observeOnce(mount, load) || cancel;
+  };
   const load = async () => {
-    const data = await store.replaceSlice(file, minTs);
+    if (!live()) return;
+    if (!mount.getClientRects().length) return wait(); // Another screen is open
+    const cached = store.cache.get(file);
+    const data = cached && sliceTime(file, cached) > shown ? cached : await store.replaceSlice(file, minTs);
     if (!live()) return;
     if (data && sliceTime(file, data) > shown) {
       if (await userIsBusy.settled(live)) apply(data);
     } else if (++tries < 3) timer = setTimeout(load, 150000); // The CDN still has the old file
   };
   if (now || nearViewport(mount)) load();
-  else {
-    store.cache.delete(file);
-    cancel = observeOnce(mount, load) || cancel;
-  }
+  else wait();
   return () => { stopped = true; clearTimeout(timer); cancel(); };
 }

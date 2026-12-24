@@ -235,7 +235,7 @@ export class HistoryChartWidget {
       this.state.asked = true;
       this.paint();
     }));
-    if ($('[data-items]')) this.bindPanel(on);
+    if ($('[data-items]')) this.bindPanel(on, signal);
 
     let favorites = store.prefs.favorites.join();
     on(window, 'preferences', () => {
@@ -267,7 +267,7 @@ export class HistoryChartWidget {
     });
   }
 
-  bindPanel(on) {
+  bindPanel(on, signal) {
     const button = this.mountEl.querySelector('[data-items]'), panel = this.mountEl.querySelector('.multi-panel');
     const toggle = open => {
       panel.hidden = !open;
@@ -276,12 +276,13 @@ export class HistoryChartWidget {
     };
     this.closePanel = () => { if (!panel.hidden) toggle(false); };
     on(button, 'click', () => toggle(panel.hidden));
-    on(button.parentElement, 'keydown', e => {
-      if (e.key !== 'Escape' || panel.hidden) return;
+    // On the document: after a click past the list the focus is not in it any more
+    document.addEventListener('keydown', e => {
+      if (e.key !== 'Escape' || panel.hidden || !panel.offsetParent) return;
       e.stopPropagation(); // Full screen stays open
       toggle(false);
       button.focus();
-    });
+    }, { capture: true, signal });
     on(document, 'pointerdown', e => { if (!button.parentElement.contains(e.target)) this.closePanel(); });
     on(panel, 'click', e => {
       const preset = e.target.closest('[data-shown]')?.dataset.shown;

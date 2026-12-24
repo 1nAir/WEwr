@@ -371,6 +371,12 @@ export class CompaniesView extends ItemTableView {
     return true;
   }
 
+  ownChart() {
+    if (this.subtab !== 'items') return null;
+    return { title: 'Output PP/hr, last 7 days', span: 7 * 86400, lines: [{ key: 'pp_hr', tone: 'text-pp' }], format: formatMetric,
+      tick: (v, digits) => v >= 10000 ? `${Number((v / 1000).toFixed(2))}K` : v.toLocaleString('en-US', { maximumFractionDigits: digits }) };
+  }
+
   chartOptions() {
     if (this.subtab !== 'items') return null;
     return {

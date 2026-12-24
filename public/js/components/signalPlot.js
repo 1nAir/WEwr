@@ -8,7 +8,7 @@ const px = n => n.toFixed(1);
 const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' });
 const hour = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' });
 const LANE = 54, DATES = 18, TOP = 6, SPACE = 8;
-const ARROWS = 16; // Room for one pair of arrows, px
+const ARROWS = 24; // Room for one pair of arrows, px
 
 function lower(a, t) {
   let l = 0, r = a.length;
@@ -61,7 +61,7 @@ export function signalPlot(root, data, code, horizon, hours, { selected = null, 
     // One pair of arrows for each strong signal, the longest ones first when they do not all fit
     const arrows = [];
     for (const z of strongStretches(zones, marks, phases, from).sort((a, b) => (b.to - b.from) - (a.to - a.from))) {
-      const at = Math.max(left + 8, x((z.from + z.to) / 2));
+      const at = Math.min(right - 10, Math.max(left + 10, x((z.from + z.to) / 2)));
       if (arrows.every(other => Math.abs(other.at - at) >= ARROWS)) arrows.push({ at, tier: z.tier });
     }
     const label = end - from <= 26 * 3600 ? hour : day;

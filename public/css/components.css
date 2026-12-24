@@ -668,7 +668,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.entity-name-link:hover {
+a.entity-name-link:hover {
   color: var(--accent-primary-hover);
   text-decoration: underline;
 }
@@ -1089,7 +1089,6 @@
 }
 
 .forecast-horizon {
-  opacity: 0.9;
   font-weight: 500;
 }
 

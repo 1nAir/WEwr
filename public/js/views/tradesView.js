@@ -256,6 +256,10 @@ export class TradesView extends ItemTableView {
     if (mount.isConnected) (mount.querySelector('.chart-panel') || mount).scrollIntoView({ block: 'start' });
   }
 
+  ownChart() {
+    return { title: 'Average price, last 7 days', span: 7 * 86400, lines: [{ key: 'hourly_vwap', tone: 'text-pp' }], format: v => `${formatPrice(v)} ₿` };
+  }
+
   chartOptions() {
     const compact = v => formatCompact(v);
     return {

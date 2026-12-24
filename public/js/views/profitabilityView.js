@@ -1,8 +1,6 @@
 import { store } from '../store.js';
 import { formatInt, formatPrice, formatPPPrice, escapeHtml } from '../utils/format.js';
-import { refreshHistory } from '../utils/dom.js';
 import { ItemTableView } from '../components/itemTable.js';
-import { ownHistory } from '../components/ownHistory.js';
 
 /**
  * Profitability: net profit for 1 PP, and per day once the player enters their PP.
@@ -61,6 +59,14 @@ export class ProfitabilityView extends ItemTableView {
     input.addEventListener('keydown', e => { if (e.key === 'Enter') input.blur(); });
   }
 
+  /** The PP may have been changed in another tab of the browser. */
+  signature() { return super.signature() + store.prefs.pp; }
+  resume() {
+    super.resume();
+    const input = this.mountEl.querySelector('.pp-day input');
+    if (input && input !== document.activeElement) input.value = store.prefs.pp ? formatInt(store.prefs.pp) : '';
+  }
+
   // ---- Table -----------------------------------------------------------------------------------
 
   columns() {
@@ -75,12 +81,12 @@ export class ProfitabilityView extends ItemTableView {
     }
     const day = !!store.prefs.pp;
     return [
-      { label: 'Item', width: day ? 29 : 30, align: 'left' },
-      { label: day ? '24h' : `24h${long(' forecast')}`, field: 'forecast_24h', width: day ? 13 : 16, align: 'left', title: 'Sort by the 24h price forecast' },
-      { label: `Bid / Ask${long(' (₿)')}`, width: day ? 23 : 26, title: 'Average of the 3 best orders' },
+      { label: 'Item', width: day ? 28 : 30, align: 'left' },
+      { label: day ? '24h' : `24h${long(' forecast')}`, field: 'forecast_24h', width: day ? 12 : 16, align: 'left', title: 'Sort by the 24h price forecast' },
+      { label: `Bid / Ask${long(' (₿)')}`, width: day ? 21 : 26, title: 'Average of the 3 best orders' },
       { label: `Min${long(' ₿/PP')}`, field: 'min_pp', width: day ? 12 : 14, title: 'Profit for 1 PP when you trade right now' },
       { label: `Max${long(' ₿/PP')}`, field: 'max_pp', width: day ? 12 : 14, title: 'Profit for 1 PP with your own orders' },
-      ...(day ? [{ label: '₿/day', width: 11, title: `Min for ${formatInt(store.prefs.pp)} PP, before taxes and wages` }] : []),
+      ...(day ? [{ label: 'Min ₿/day', width: 15, title: `Min for ${formatInt(store.prefs.pp)} PP, before taxes and wages` }] : []),
     ];
   }
 
@@ -241,7 +247,7 @@ export class ProfitabilityView extends ItemTableView {
             <span class="forecast-arrows">${t.arrows}</span>
             <span>${label}</span>
             <span class="mono" style="opacity:0.85">(${this.formatSigned(f24.score, 2)})</span>
-          </span>
+          </span>${this.renderHotVolume(f24)}
         </div>
         ${bars}
       </div>
@@ -285,42 +291,14 @@ export class ProfitabilityView extends ItemTableView {
     };
     return `<div class="fact-cards">${recipe('Right now', 'min', it.bid, 'ask_price', 'text-pp')}${recipe('With own orders', 'max', it.ask, 'bid_price', 'text-buy')}</div>
       <p class="fact-note">Bid and Ask here are the average of the 3 best orders.</p>
-      ${this.renderForecast24hDrawerSection(code, it.forecast_24h)}
-      ${this.wide.matches ? '<div class="own-history"></div>' : ''}`;
+      ${this.renderForecast24hDrawerSection(code, it.forecast_24h)}`;
   }
 
-  // ---- History of the chosen item --------------------------------------------------------------
+  // ---- History ---------------------------------------------------------------------------------
 
-  renderSide() {
-    super.renderSide();
-    this.fillOwnHistory();
-  }
-
-  get ownBox() { return this.mountEl.querySelector('.side:not([hidden]) .own-history'); }
-
-  /** Both charts read the same file. Without it the details stay as they are. */
-  fillOwnHistory() {
-    const box = this.ownBox, history = store.cache.get(this.historyFile);
-    if (!box) return;
-    if (history) ownHistory(box, history, this.current);
-    else store.fetchSlice(this.historyFile).then(data => {
-      if (this.ownBox) ownHistory(this.ownBox, data, this.current);
-    }, () => { box.hidden = true; });
-  }
-
-  refreshChart() {
-    this.stopHistory?.();
-    this.stopHistory = refreshHistory(store, this.historyFile, this.historyMount, history => {
-      this.chartWidget?.refreshData(history);
-      this.fillOwnHistory();
-    }, { now: !!this.ownBox });
-  }
-
-  onClick(target) {
-    if (!target.closest('[data-own-all]')) return super.onClick(target);
-    this.showTab('history');
-    this.mountEl.querySelector('[data-side-tab=history]').focus({ preventScroll: true });
-    return true;
+  ownChart() {
+    return { title: 'Profit per PP, last 24h', format: formatPPPrice,
+      lines: [{ key: 'min_pp', label: 'Min', tone: 'text-pp' }, { key: 'max_pp', label: 'Max', tone: 'text-buy' }] };
   }
 
   chartOptions() {

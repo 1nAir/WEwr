@@ -1,41 +1,66 @@
-import { buildLinearTimeTicks, formatPPPrice } from '../utils/format.js';
+import { buildLinearTimeTicks } from '../utils/format.js';
 import { lineGap, linePath, niceTicks, priceDomain } from '../utils/series.js';
 
+const DAY = 86400, W = 1000, H = 100; // The drawing stretches to its box, the texts are outside of it
+const FRAME = 68, LOW = 76, HIGH = 190; // Everything around the plot, and the limits of its height, px
 const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' });
-const W = 1000, H = 100; // The drawing stretches to its box, the texts are outside of it
+const date = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' });
+const moment = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
-/** Points of one item for the last `span` seconds. Null when there is nothing to draw. */
-export function ownPoints(history, code, keys, span = 86400) {
+/** Points of one item for the last `span` seconds. A zero is a missing value here. Null when there is nothing to draw. */
+export function ownPoints(history, code, keys, span = DAY) {
   const labels = history?.labels || [], item = history?.items?.[code];
   const start = labels.findIndex(t => t >= labels.at(-1) - span);
   if (!item || start < 0) return null;
-  const times = labels.slice(start), rows = keys.map(key => times.map((_, i) => item[key]?.[start + i] ?? null));
+  const times = labels.slice(start), rows = keys.map(key => times.map((_, i) => item[key]?.[start + i] || null));
   return times.length > 1 && rows.some(row => row.filter(Number.isFinite).length > 1) ? { times, rows } : null;
 }
 
-/** Min and Max of one item for the last day, under its details. All items are on the big chart. */
-export function ownHistory(box, history, code) {
-  const points = ownPoints(history, code, ['min_pp', 'max_pp']);
+/**
+ * Gives the chart the free height between the details and the bottom of the window.
+ * The box stays hidden when there is too little of it, and then nothing is loaded.
+ */
+export function fitOwnHistory(box) {
+  const side = box.closest('.side');
+  if (!side.getClientRects().length) return false;
+  box.hidden = true;
+  const top = side.parentElement.getBoundingClientRect().top + window.scrollY;
+  const used = side.scrollHeight + side.offsetHeight - side.clientHeight;
+  const room = Math.floor(window.innerHeight - 10 - top - used - 12 - FRAME); // 12 is the gap above the box
+  box.hidden = room < LOW;
+  box.style.setProperty('--own', `${Math.min(HIGH, room)}px`);
+  return !box.hidden;
+}
+
+/**
+ * The recent history of one item, under its details. All items are on the big chart.
+ * `lines` are { key, tone, label }, one or two of them. `format` writes a value, `tick(value, digits)` an axis label.
+ */
+export function ownHistory(box, history, code, { title, lines, span = DAY, format, tick = (v, digits) => v.toFixed(Math.max(3, digits)) }) {
+  const points = ownPoints(history, code, lines.map(l => l.key), span);
   box.hidden = !points;
   if (!points) return;
-  const { times, rows: [min, max] } = points, [from, to] = [times[0], times.at(-1)];
-  const [lo, hi] = priceDomain([...min, ...max]), pad = (hi - lo) * 0.06, low = lo - pad, high = hi + pad;
+  const { times, rows } = points, [from, to] = [times[0], times.at(-1)], long = span > DAY;
+  const [lo, hi] = priceDomain(rows.flat()), pad = (hi - lo) * 0.06, low = lo - pad, high = hi + pad;
   const x = t => (t - from) / (to - from) * W, y = v => (high - v) / (high - low) * H;
-  const path = (values, tone) => `<path class="${tone}" d="${linePath(times, values, x, y, lineGap(times)).d}"/>`;
-  const { ticks, digits } = niceTicks(lo, hi, 3);
-  const hours = buildLinearTimeTicks(from, to, 6).filter(t => x(t.value) > 40 && x(t.value) < W - 40);
-  box.innerHTML = `<div class="own-head"><b>Profit per PP, last 24h</b><span class="own-values"></span>
+  const { ticks, digits } = niceTicks(lo, hi, 4);
+  const marks = buildLinearTimeTicks(from, to, 6).filter(t => x(t.value) > 40 && x(t.value) < W - 40);
+  box.innerHTML = `<div class="own-head"><b>${title}</b><span class="own-values"></span>
       <button type="button" class="quiet" data-own-all>All items →</button></div>
-    <div class="own-plot" role="img" aria-label="Profit per PP of this item in the last 24 hours"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">
-      <path class="grid" d="${ticks.map(v => `M0 ${y(v).toFixed(1)}H${W}`).join('')}"/>${path(max, 'max')}${path(min, 'min')}</svg><i hidden></i>
-      ${ticks.map(v => `<small style="top:${y(v).toFixed(1)}%">${v.toFixed(Math.max(3, digits))}</small>`).join('')}</div>
-    <div class="own-axis">${hours.map(t => `<small style="left:${(x(t.value) / W * 100).toFixed(1)}%">${clock.format(t.value * 1000)}</small>`).join('')}</div>`;
+    <div class="own-plot" role="img" aria-label="${title}"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">
+      <path class="grid" d="${ticks.map(v => `M0 ${y(v).toFixed(1)}H${W}`).join('')}"/>${
+      rows.map((row, i) => `<path class="${lines[i].tone}" d="${linePath(times, row, x, y, lineGap(times)).d}"/>`).reverse().join('')}</svg><i hidden></i>
+      ${ticks.map(v => `<small style="top:${y(v).toFixed(1)}%">${tick(v, digits)}</small>`).join('')}</div>
+    <div class="own-axis">${marks.map(t => `<small style="left:${(x(t.value) / W * 100).toFixed(1)}%">${(long ? date : clock).format(t.value * 1000)}</small>`).join('')}</div>`;
   const plot = box.querySelector('.own-plot'), svg = plot.querySelector('svg'), line = plot.querySelector('i'), values = box.querySelector('.own-values');
-  const text = v => Number.isFinite(v) ? formatPPPrice(v) : '—';
   const show = i => {
     line.hidden = i == null;
     if (i != null) line.style.left = `${x(times[i]) / W * svg.clientWidth}px`;
-    values.innerHTML = `${i == null ? '' : `<time>${clock.format(times[i] * 1000)}</time> `}<span class="text-pp">Min${i == null ? '' : ` ${text(min[i])}`}</span> · <span class="text-buy">Max${i == null ? '' : ` ${text(max[i])}`}</span>`;
+    const texts = lines.map((l, n) => {
+      const value = i == null ? '' : Number.isFinite(rows[n][i]) ? format(rows[n][i]) : '—';
+      return `<span class="${l.tone}">${[l.label, value].filter(Boolean).join(' ')}</span>`;
+    });
+    values.innerHTML = (i == null ? '' : `<time>${(long ? moment : clock).format(times[i] * 1000)}</time> `) + texts.join(lines.length > 1 ? ' · ' : '');
   };
   const track = e => {
     const at = from + (e.clientX - svg.getBoundingClientRect().left) / svg.clientWidth * (to - from);

@@ -49,7 +49,8 @@ export class FavoritesView {
   /** Only for the profit per day. The file has the exact profit, the summary a rounded one. */
   async loadProfit(fresh = false) {
     this.profit = null;
-    if (!store.prefs.pp) return;
+    this.pp = store.prefs.pp;
+    if (!this.pp) return;
     if (fresh) await store.replaceSlice('profitability.json');
     try { this.profit = (await store.fetchSlice('profitability.json')).items; } catch { /* The card goes without this line */ }
   }
@@ -57,7 +58,18 @@ export class FavoritesView {
   perDay(code) {
     const it = this.profit?.[code];
     const [min, max] = ['min', 'max'].map(side => it?.[`${side}_net_profit`] / it?.pp * store.prefs.pp);
-    return Number.isFinite(min) && Number.isFinite(max) ? `Min ${formatInt(min)} ₿ · Max ${formatInt(max)} ₿` : '';
+    return Number.isFinite(min) && Number.isFinite(max) ? `<span class="nowrap">Min ${formatInt(min)} ₿ ·</span> <span class="nowrap">Max ${formatInt(max)} ₿</span>` : '';
+  }
+
+  /** Another tab of the browser changed the items or the PP. */
+  async resume() {
+    if (!this.data) return;
+    const picked = store.prefs.favorites.filter(c => this.codes.includes(c)), pp = store.prefs.pp;
+    if (picked.join() === [...this.selected].join() && pp === this.pp) return;
+    this.selected = new Set(picked);
+    if (!picked.length) this.editing = true;
+    await this.loadProfit();
+    keepPlace(this.root, () => this.render());
   }
 
   /** Cards on screen show every signal change, so the dot on the star has done its work. */

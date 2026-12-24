@@ -1,7 +1,7 @@
 import { GUIDE_CONTENT, GUIDE_TITLES } from './config.js';
 import { FavoritesView } from './views/favoritesView.js';
 import { InsightsView } from './views/insightsView.js';
-import { store } from './store.js';
+import { PREFS, store } from './store.js';
 import { timeAgo } from './utils/format.js';
 import { SECTIONS, checkAfter, freshness, nextCheck, sliceTime } from './utils/freshness.js';
 import { stamp as momentText } from './utils/signals.js';
@@ -76,6 +76,13 @@ export class WealthrateApp {
       this.checkFresh();
     });
     window.addEventListener('preferences', () => this.updateTimestampDisplay());
+    // Another tab of the browser saved a choice
+    window.addEventListener('storage', e => {
+      if (e.key !== PREFS || !e.newValue) return;
+      store.pull();
+      window.dispatchEvent(new Event('preferences'));
+      if (this.loadedViews.has(this.routeKey)) this.views[this.routeKey].resume?.();
+    });
     setInterval(() => this.updateTimestampDisplay(), 60000);
     const wake = () => {
       this.updateTimestampDisplay();

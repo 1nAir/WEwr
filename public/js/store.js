@@ -10,6 +10,24 @@ const IS_LOCAL =
 const REMOTE_DATA_BASE =
   'https://raw.githubusercontent.com/1nAir/WEwr/data/public/data';
 
+export const PREFS = 'wealthrate_prefs_v1';
+
+/** Saved choices of the user, with a default for everything missing or broken. */
+function cleanPrefs(saved) {
+  const { favorites, chartPrefs, last_seen_events_ts: seen, sort, mineOnly, detailsClosed, sideTab, historyPeriod, pp } = saved || {};
+  return {
+    favorites: Array.isArray(favorites) ? [...new Set(favorites)] : [],
+    chartPrefs: chartPrefs && typeof chartPrefs === 'object' ? chartPrefs : {},
+    last_seen_events_ts: Number.isFinite(seen) ? seen : null,
+    sort: sort && typeof sort === 'object' ? Object.fromEntries(Object.entries(sort).filter(([, value]) => Array.isArray(value))) : {},
+    mineOnly: mineOnly === true,
+    detailsClosed: detailsClosed === true,
+    sideTab: sideTab === 'history' ? 'history' : 'details',
+    historyPeriod: typeof historyPeriod === 'string' ? historyPeriod : null,
+    pp: Number.isSafeInteger(pp) && pp > 0 ? pp : null,
+  };
+}
+
 /**
  * Centralized Data Loader & Application State Store.
  * - On localhost: reads static JSON slices from local `data/*.json`.
@@ -19,21 +37,9 @@ const REMOTE_DATA_BASE =
 class DataStore {
   constructor() {
     this.cache = new Map();
-    this.prefs = { favorites: [], chartPrefs: {}, last_seen_events_ts: null, sort: {}, mineOnly: false, detailsClosed: false, sideTab: 'details', historyPeriod: null, pp: null };
-    try {
-      const saved = JSON.parse(localStorage.getItem('wealthrate_prefs_v1'));
-      if (Array.isArray(saved?.favorites)) this.prefs.favorites = [...new Set(saved.favorites)];
-      if (saved?.chartPrefs && typeof saved.chartPrefs === 'object') this.prefs.chartPrefs = saved.chartPrefs;
-      if (Number.isFinite(saved?.last_seen_events_ts)) this.prefs.last_seen_events_ts = saved.last_seen_events_ts;
-      if (saved?.sort && typeof saved.sort === 'object') {
-        this.prefs.sort = Object.fromEntries(Object.entries(saved.sort).filter(([, value]) => Array.isArray(value)));
-      }
-      this.prefs.mineOnly = saved?.mineOnly === true;
-      this.prefs.detailsClosed = saved?.detailsClosed === true;
-      if (saved?.sideTab === 'history') this.prefs.sideTab = 'history';
-      if (typeof saved?.historyPeriod === 'string') this.prefs.historyPeriod = saved.historyPeriod;
-      if (Number.isSafeInteger(saved?.pp) && saved.pp > 0) this.prefs.pp = saved.pp;
-    } catch { this.sessionOnly=true; }
+    this.prefs = cleanPrefs(null);
+    try { this.prefs = cleanPrefs(JSON.parse(localStorage.getItem(PREFS))); }
+    catch { this.sessionOnly = true; }
     this.inflight = new Map();
     this.meta = null;
     this.state = {
@@ -165,9 +171,19 @@ class DataStore {
     throw Object.assign(new Error('Snapshot changed'), { code: 'SNAPSHOT_CHANGED' });
   }
 
+  /** Takes over what another tab of the browser has saved. Sorting and open tabs stay as they are here. */
+  pull() {
+    if (this.sessionOnly) return;
+    try {
+      const saved = JSON.parse(localStorage.getItem(PREFS));
+      if (saved) for (const key of ['favorites', 'pp', 'last_seen_events_ts']) this.prefs[key] = cleanPrefs(saved)[key];
+    } catch { /* The next save repairs it */ }
+  }
+
   save(patch) {
+    this.pull();
     Object.assign(this.prefs, patch);
-    try { localStorage.setItem('wealthrate_prefs_v1', JSON.stringify(this.prefs)); } catch { this.sessionOnly=true; }
+    try { localStorage.setItem(PREFS, JSON.stringify(this.prefs)); } catch { this.sessionOnly=true; }
     window.dispatchEvent(new Event('preferences'));
   }
 
