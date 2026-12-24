@@ -19,7 +19,7 @@ const REMOTE_DATA_BASE =
 class DataStore {
   constructor() {
     this.cache = new Map();
-    this.prefs = { favorites: [], chartPrefs: {}, last_seen_events_ts: null, sort: {}, mineOnly: false, pp: null };
+    this.prefs = { favorites: [], chartPrefs: {}, last_seen_events_ts: null, sort: {}, mineOnly: false, detailsClosed: false, pp: null };
     try {
       const saved = JSON.parse(localStorage.getItem('wealthrate_prefs_v1'));
       if (Array.isArray(saved?.favorites)) this.prefs.favorites = [...new Set(saved.favorites)];
@@ -29,6 +29,7 @@ class DataStore {
         this.prefs.sort = Object.fromEntries(Object.entries(saved.sort).filter(([, value]) => Array.isArray(value)));
       }
       this.prefs.mineOnly = saved?.mineOnly === true;
+      this.prefs.detailsClosed = saved?.detailsClosed === true;
       if (Number.isSafeInteger(saved?.pp) && saved.pp > 0) this.prefs.pp = saved.pp;
     } catch { this.sessionOnly=true; }
     this.inflight = new Map();

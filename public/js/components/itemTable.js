@@ -6,6 +6,7 @@ import { HistoryChartWidget } from './historyChart.js';
 /**
  * A table of items with details and a history chart below. Profitability, Order Book, Trades and Companies share it.
  * On a wide screen a row picks the item and its details stay on the right, on others they open under the row.
+ * Until a row is picked, the wide screen shows the first one, unless the user has closed the details.
  * The chosen item, `store.state.item`, is the same on all of these screens.
  *
  * A subclass sets the fields below and writes items(), getSortedCodes(), columns(), renderCells() and renderDetails().
@@ -25,6 +26,7 @@ export class ItemTableView {
     this.sortField = '';
     this.sortDesc = true;
     this.expandedItems = new Set(); // Open rows of a narrow screen
+    this.first = null; // The row a wide screen opens by itself. It is not a choice, so the address does not name it
     this.unwatched = null; // Left Mine a moment ago, its details stay so a slip can be undone
     this.openMore = new Set(); // <details> left open by the user
     this.chartWidget = null;
@@ -61,7 +63,13 @@ export class ItemTableView {
   /** The chosen item, unless Mine hides it here. It stays chosen for the other screens. */
   get current() {
     const code = this.selected;
-    return code && (this.inList(code) || code === this.unwatched) ? code : null;
+    if (code && (this.inList(code) || code === this.unwatched)) return code;
+    return this.wide.matches && !store.prefs.detailsClosed && Object.hasOwn(this.items(), this.first || '') && this.inList(this.first) ? this.first : null;
+  }
+  /** Fresh data must not swap the details being read, so the first row stays while it is in the list. */
+  pickFirst() {
+    const codes = this.visibleCodes();
+    if (codes.length && !codes.includes(this.first)) this.first = codes[0];
   }
   isOpen(code) { return this.wide.matches ? this.current === code : this.openRows().has(code); }
 
@@ -86,7 +94,7 @@ export class ItemTableView {
 
   toggle(code, row) {
     const open = this.isOpen(code), rows = this.openRows();
-    if (this.wide.matches) this.selected = open ? null : code;
+    if (this.wide.matches) this.choose(this.selected === code && open ? null : code);
     else if (open) {
       rows.delete(code);
       if (this.selected === code) this.selected = null;
@@ -98,12 +106,18 @@ export class ItemTableView {
     this.syncUrl();
   }
 
+  /** Closed details stay closed on every screen until a row is picked again. */
+  choose(code) {
+    this.selected = code;
+    if (store.prefs.detailsClosed !== !code) store.save({ detailsClosed: !code });
+  }
+
   /** Arrow keys walk through the table. */
   step(direction) {
-    const codes = this.visibleCodes(), at = codes.indexOf(this.selected);
+    const codes = this.visibleCodes(), at = codes.indexOf(this.current);
     const next = codes[at < 0 ? (direction > 0 ? 0 : codes.length - 1) : at + direction];
     if (!next) return;
-    this.selected = next;
+    this.choose(next);
     this.renderTableRows();
     this.syncUrl();
     const row = this.row(next);
@@ -112,8 +126,8 @@ export class ItemTableView {
   }
 
   close() {
-    const code = this.selected;
-    this.selected = null;
+    const code = this.current;
+    this.choose(null);
     if (code) this.anchored(code, () => this.renderTableRows());
     if (code) this.row(code)?.focus({ preventScroll: true });
     this.syncUrl();
@@ -230,6 +244,7 @@ export class ItemTableView {
   sortBy(field, header) {
     this.sortDesc = this.sortField !== field || !this.sortDesc;
     this.sortField = field;
+    this.first = null;
     store.saveSort(this.sortKey, field, this.sortDesc);
     renderKeepingFocus(this.mountEl, header, () => this.renderTable());
   }
@@ -237,6 +252,7 @@ export class ItemTableView {
   renderTableRows() {
     const tbody = this.mountEl.querySelector('[data-role="table"] tbody');
     if (!tbody) return;
+    this.pickFirst();
     const items = this.items(), wide = this.wide.matches, columns = this.columns().length;
     tbody.innerHTML = this.visibleCodes().map(code => {
       const open = this.isOpen(code);
@@ -247,8 +263,10 @@ export class ItemTableView {
     this.renderPills();
     this.renderSide();
     this.shown = this.signature();
-    this.chartWidget?.follow(this.current);
+    this.followChart();
   }
+
+  followChart() { this.chartWidget?.follow(this.current, this.current === this.selected); }
 
   emptyText() { return 'No items available.'; }
 
@@ -326,7 +344,7 @@ export class ItemTableView {
         const history = await store.fetchSlice(this.historyFile);
         if (!mount.isConnected) return true;
         this.chartWidget = new HistoryChartWidget({ mountEl: mount, state: this.chartState ||= {}, ...this.chartOptions() });
-        this.chartWidget.follow(this.current);
+        this.followChart();
         this.chartWidget.setData(history);
         if (history.labels?.at(-1) - this.data.timestamp > 120) window.dispatchEvent(new Event('newer-data'));
         return true;

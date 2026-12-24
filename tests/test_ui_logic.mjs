@@ -425,7 +425,7 @@ try {
   store.prefs = { favorites: ['case', 'steel'], mineOnly: true, pp: 2400, sort: { trades: ['vwap', false], profitability: ['gone', false] } };
   const row = (total_money, vwap) => ({ total_money, vwap });
   const trades = Object.assign(Object.create(TradesView.prototype), {
-    activeWindow: '24h', volumeUnit: 'PP', sortKey: 'trades', sortFields: ['total_pp', 'total_money', 'vwap'],
+    activeWindow: '24h', volumeUnit: 'PP', wide: { matches: false }, sortKey: 'trades', sortFields: ['total_pp', 'total_money', 'vwap'],
     data: { periods: { '24h': { items: { iron: row(3, 1), steel: row(2, 2), case: row(1, 3) } } } },
   });
   trades.restoreSort('total_money');
@@ -447,6 +447,26 @@ try {
   assert.deepEqual([trades.selected, trades.current], ['case', null], 'Mine hides the chosen item, other screens keep it');
   trades.unwatched = 'case';
   assert.equal(trades.current, 'case', 'Just removed from My Market: still open for a second thought');
+
+  // A wide screen opens the first row by itself, without making it a choice
+  Object.assign(store.prefs, { mineOnly: false, detailsClosed: false });
+  store.state.item = null;
+  Object.assign(trades, { unwatched: null, sortField: 'total_money', sortDesc: true });
+  trades.pickFirst();
+  assert.equal(trades.current, null, 'A phone opens nothing by itself');
+  trades.wide = { matches: true };
+  assert.deepEqual([trades.current, trades.selected], ['iron', null]);
+  trades.data.periods['24h'].items.iron.total_money = 0;
+  trades.pickFirst();
+  assert.equal(trades.current, 'iron', 'New data keeps the open details');
+  store.prefs.mineOnly = true;
+  trades.pickFirst();
+  assert.equal(trades.current, 'steel', 'The first row of Mine');
+  store.state.item = 'case';
+  Object.assign(store.prefs, { mineOnly: false, detailsClosed: true });
+  assert.equal(trades.current, 'case', 'A picked item opens anyway');
+  store.state.item = null;
+  assert.equal(trades.current, null, 'Closed details stay closed');
 
   const { CompaniesView } = await import('../public/js/views/companiesView.js');
   const countries = Object.assign(Object.create(CompaniesView.prototype), { subtab: 'countries', country: 'ua', data: { by_countries: { ua: {} } } });

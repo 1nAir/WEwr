@@ -54,7 +54,7 @@ export class HistoryChartWidget {
   }) {
     Object.assign(this, { mountEl, title, layout, unit, metrics, includeCases, yFormatter, state });
     state.selected ||= new Set(); // Highlighted lines
-    state.shown ||= 'auto';       // 'auto', 'top', 'mine', 'all' or a Set picked by hand
+    state.shown ||= 'auto';       // 'auto', 'mine', 'all' or a Set picked by hand
     const pref = store.prefs.chartPrefs[title];
     this.activePeriod = PERIODS.some(p => p.key === pref?.period) ? pref.period : '24h';
     this.activeMetric = [pref?.metric, defaultMetric].find(key => metrics.some(m => m.key === key)) || metrics[0].key;
@@ -89,12 +89,13 @@ export class HistoryChartWidget {
     this.updateChart();
   }
 
-  /** The item chosen on the screen is always drawn and stands out. Another choice takes its place. */
-  follow(code = null) {
+  /** The item open on the screen stands out. One `chosen` by the user is also drawn when the list leaves it out. */
+  follow(code = null, chosen = true) {
     const { state } = this;
-    if ((state.followed || null) === code) return;
-    state.selected.delete(state.followed);
+    if ((state.followed || null) === code && state.chosen === chosen) return;
+    if (state.followed !== code) state.selected.delete(state.followed);
     state.followed = code;
+    state.chosen = chosen;
     state.dropped = false; // Its box was cleared by hand, so it stays away until another item is chosen
     if (code) state.selected.add(code);
     if (this.historyData) this.updateChart();
@@ -131,7 +132,12 @@ export class HistoryChartWidget {
 
   /** The chosen item joins every list of lines. */
   joins(code) {
-    return code === this.state.followed && !this.state.dropped;
+    return code === this.state.followed && this.state.chosen && !this.state.dropped;
+  }
+
+  /** Lines that cross all the time can be read together only when one of them stands out. */
+  get tangled() {
+    return !!this.metric.tangled;
   }
 
   shownCodes() {
@@ -139,8 +145,8 @@ export class HistoryChartWidget {
     if (this.layout === 'rail' || shown === 'all') return codes;
     const mine = this.mine(codes);
     const picked = shown instanceof Set ? [...shown]
-      : shown === 'mine' && mine.length ? mine
-        : shown === 'auto' && mine.length ? mine.slice(0, 5) : this.top(codes);
+      : mine.length ? mine
+        : this.tangled && !codes.includes(this.state.followed) ? this.top(codes) : codes;
     return codes.filter(code => picked.includes(code) || this.joins(code));
   }
 
@@ -277,7 +283,7 @@ export class HistoryChartWidget {
 
   fillPanel(panel) {
     const shown = this.shownCodes();
-    const presets = [['mine', '★ Mine'], ['top', 'Top 5'], ['all', 'All']];
+    const presets = [['mine', '★ Mine'], ['all', 'All']];
     panel.innerHTML = `<div class="segments">${presets.map(([key, label]) =>
       `<button type="button" data-shown="${key}">${label}</button>`).join('')}</div>
       <div class="multi-list">${this.codes().map(code => {
@@ -294,7 +300,7 @@ export class HistoryChartWidget {
       const want = codes.filter(code => list.includes(code) || this.joins(code));
       return want.length === shown.length && want.every(code => shown.includes(code));
     };
-    const pressed = { mine: mine.length && same(mine), top: same(this.top(codes)), all: same(codes) };
+    const pressed = { mine: mine.length && same(mine), all: same(codes) };
     panel.querySelectorAll('[data-shown]').forEach(btn => btn.setAttribute('aria-pressed', String(!!pressed[btn.dataset.shown])));
     this.markMine(panel.querySelector('[data-shown=mine]'), mine);
   }
@@ -407,6 +413,8 @@ export class HistoryChartWidget {
     const strong = code => picked.has(code) || code === this.hovered;
     const soft = picked.size === 1 && picked.has(this.state.followed); // Nobody asked to hide the others
     const quiet = code => !strong(code) && (picked.size > 0 || this.hovered);
+    const crowd = this.tangled && this.lines.length > LABEL_LIMIT;
+    const others = !soft ? (picked.size ? 0.14 : 0.3) : crowd ? 0.2 : this.state.chosen ? 0.45 : 1;
     for (const line of this.lines) {
       const row = this.rows.get(line.code), { color } = line.meta;
       line.link = fade(color, strong(line.code) ? 0.9 : 0.2);
@@ -416,7 +424,7 @@ export class HistoryChartWidget {
       row.classList.toggle('is-dashed', line.dash.length > 0);
       if (line.dataset) {
         Object.assign(line.dataset, {
-          borderColor: quiet(line.code) ? fade(color, soft ? 0.45 : picked.size ? 0.14 : 0.3) : color,
+          borderColor: quiet(line.code) ? fade(color, others) : color,
           borderWidth: line.code === this.hovered ? 3 : picked.has(line.code) ? 2.2 : 1.6,
           borderDash: line.dash,
           order: line.code === this.hovered ? 0 : picked.has(line.code) ? 1 : 2,

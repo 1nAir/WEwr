@@ -548,7 +548,7 @@ export class OrderBookView extends ItemTableView {
 
   /** Esc clears the calculation of the chosen item. */
   clearSimulation() {
-    const code = this.selected;
+    const code = this.current;
     if (![this.buySimSelection, this.sellSimSelection].map(picks => picks.delete(code)).some(Boolean)) return;
     const row = document.activeElement?.closest?.('.ladder-row');
     renderKeepingFocus(this.mountEl, row, () => this.renderTableRows());
@@ -582,6 +582,7 @@ export class OrderBookView extends ItemTableView {
           key: 'buy_pressure_pct',
           label: 'Buy Pressure (%)',
           presetSort: 'extreme50',
+          tangled: true,
           getSeries: series => series.buy_pressure_pct || series.liquidity_pct || [],
           yMin: 0,
           yMax: 100,
@@ -589,10 +590,10 @@ export class OrderBookView extends ItemTableView {
           yFormatter: v => `${Math.round(Number(v))}%`,
           itemFormatter: v => `${Number(v).toFixed(1)}%`,
         },
-        { key: 'buy_money_btc', label: 'Buy Demand (₿)', presetSort: 'top', yFormatter: v => `${formatCompact(v)} ₿`, itemFormatter: v => formatCompact(v) },
+        { key: 'buy_money_btc', label: 'Buy Demand (₿)', presetSort: 'top', yFormatter: v => `${formatBtcShort(v)} ₿`, itemFormatter: v => formatBtcShort(v) },
         { key: 'total_pp', label: 'Sell (PP)', presetSort: 'top' },
         { key: 'total_units', label: 'Sell (pcs)', presetSort: 'top' },
-        { key: 'spread_pct', label: 'Spread (%)', yFormatter: percent, itemFormatter: percent },
+        { key: 'spread_pct', label: 'Spread (%)', tangled: true, yFormatter: percent, itemFormatter: percent },
       ],
       defaultMetric: 'buy_pressure_pct',
       includeCases: true,
