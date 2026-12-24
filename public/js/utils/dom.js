@@ -30,6 +30,12 @@ export function observeOnce(element, callback, rootMargin = '220px') {
 /** Two columns on the Signals screen. The same width is in release.css. */
 export const WIDE = '(min-width: 1200px)';
 
+/** Returns the focus to a control that was built again. On a phone or a tablet not to a list: iOS opens it on focus. */
+export function refocus(control) {
+  if (control?.matches('select') && matchMedia('(pointer: coarse)').matches) return;
+  control?.focus({ preventScroll: true });
+}
+
 // Match the same control after a synchronous table rebuild, including side or mode.
 export function renderKeepingFocus(root, control, render) {
   const focused = document.activeElement === control;
@@ -39,7 +45,7 @@ export function renderKeepingFocus(root, control, render) {
     .filter(name => name.startsWith('data-'))
     .map(name => `[${name}="${CSS.escape(control.getAttribute(name))}"]`)
     .join('');
-  if (selector) root.querySelector(selector)?.focus({ preventScroll: true });
+  if (selector) refocus(root.querySelector(selector));
 }
 
 
@@ -93,7 +99,7 @@ export function keepPlace(root, render) {
     selector = names.map(n => `[${n}="${CSS.escape(active.getAttribute(n))}"]`).join('');
   }
   render();
-  if (active && !active.isConnected && selector) root.querySelector(active.tagName + selector)?.focus({ preventScroll: true });
+  if (active && !active.isConnected && selector) refocus(root.querySelector(active.tagName + selector));
   if (window.scrollY !== y) window.scrollTo({ top: y, behavior: 'instant' });
 }
 

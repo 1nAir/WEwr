@@ -1,7 +1,7 @@
 import { signalPlot } from './signalPlot.js';
 import { bindFullscreen } from './chartActions.js';
 import { store } from '../store.js';
-import { WIDE, syncParams } from '../utils/dom.js';
+import { WIDE, refocus, syncParams } from '../utils/dom.js';
 import { escapeHtml } from '../utils/format.js';
 import { midText, tierArrow, tierWord } from '../utils/series.js';
 import {
@@ -168,7 +168,7 @@ export class ForecastHistoryChart {
     find('[data-fhc=prev]').onclick = () => this.step(-1);
     find('[data-fhc=next]').onclick = () => this.step(1);
     bindFullscreen(this, find('.sig-full'));
-    if (focused) find(`[data-fhc="${focused}"]`)?.focus({ preventScroll: true });
+    if (focused) refocus(find(`[data-fhc="${focused}"]`));
   }
 
   updateChart() {
