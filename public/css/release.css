@@ -108,7 +108,7 @@ summary::-webkit-details-marker { display:none; }
 .lb-participant-cell .entity-name-link {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lb-participant-cell img,.lb-participant-cell .expand-caret {flex-shrink:0}
 .ob-bid-ask-line .text-muted {padding:0 2px}
-#companies-mount .countries-toolbar,#companies-mount .kpi-grid {margin-bottom:8px}
+#companies-mount .countries-toolbar,#companies-mount .kpi-ribbon {margin-bottom:8px}
 #companies-mount .country-full {overflow-wrap:normal;word-break:normal;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 #companies-mount [data-comp-country-row] .item-title-group {min-width:0}
 #companies-mount .signal-times {padding-bottom:8px}
@@ -428,7 +428,10 @@ summary::-webkit-details-marker { display:none; }
     border:1px solid var(--border-subtle); border-radius:var(--radius-md); background:var(--bg-surface);
   }
   .signals-side:has(.chart-expanded) { z-index:1200; }
-  .signals-side #analytics-history-chart-mount { min-height:456px; }
+  /* On a laptop screen the plot gives way, so the reasons stay in view without scrolling. */
+  .signals { --plot:clamp(240px,calc(100dvh - 434px),330px); }
+  .signals-side #analytics-history-chart-mount { min-height:calc(var(--plot) + 126px); }
+  .signals-side #analytics-history-chart-mount:not(.chart-expanded) .history-plot { height:var(--plot); }
   .signals-side #analytics-history-chart-mount:not(.chart-expanded) .sig-chart { border:0; background:none; }
   .signals-side .signal-details { border-top:1px solid var(--border-subtle); }
   .signals-side [data-history] { display:none; }
@@ -446,3 +449,4 @@ summary::-webkit-details-marker { display:none; }
 .brand-subtitle, .primary-nav .nav-tab, .terminal-footer, .terminal-footer .mono, .signals-table .sort-arrow { font-size:max(11px,.76rem); }
 #view-analytics .subnav-pill, #view-market .subnav-pill { font-size:max(11px,.8rem); }
 .signal-why summary { padding:9px 0; }
+.table-card + [id$="-history-mount"] { margin-top:8px; }

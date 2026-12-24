@@ -37,7 +37,7 @@ export class AnalyticsView {
     this.chartState = {
       item: null,
       ...readPref(store.prefs.chartPrefs, 'signals', {
-        period: ['7d', PERIODS.map(p => p.key)], horizon: ['24h', ['6h', '24h']],
+        period: ['3d', PERIODS.map(p => p.key)], horizon: ['24h', ['6h', '24h']],
       }),
     };
   }
