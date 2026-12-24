@@ -37,8 +37,8 @@ export class InsightsView {
     this.limit = 150;
     this.root.onchange = e => {
       const patch = { [e.target.name]: e.target.value };
-      // A chosen item is wanted whether or not it is a favorite.
-      if (this.isEvents && e.target.name === 'item' && e.target.value !== 'all_items') patch.scope = 'all';
+      // "All items" in the list means the same as the button.
+      if (this.isEvents && patch.item === 'all_items') patch.scope = 'all';
       this.set(patch);
     };
     this.root.addEventListener('toggle', e => {
@@ -51,7 +51,8 @@ export class InsightsView {
       const button = e.target.closest('button');
       if (!button) return;
       const { set, value } = button.dataset;
-      if (set) this.set({ [set]: value });
+      // Mine, All items and one chosen item replace each other.
+      if (set) this.set({ [set]: value, ...(set === 'scope' && { item: 'all_items' }) });
       else if (button.hasAttribute('data-broaden')) this.set({ period: 'all', item: 'all_items', side: 'both' });
       else if (button.hasAttribute('data-more')) {
         const old = this.limit;
@@ -71,7 +72,9 @@ export class InsightsView {
   async init() {
     this.data = await store.fetchSlice(insightFiles[this.key] + '.json');
     if (this.isEvents) {
-      if (store.eventsDefaultScope || !this.state.scope) this.state.scope = store.prefs.favorites.length ? 'favorites' : 'all';
+      if (store.eventsDefaultScope || !this.state.scope) {
+        Object.assign(this.state, { scope: store.prefs.favorites.length ? 'favorites' : 'all', item: 'all_items' });
+      }
       store.eventsDefaultScope = null;
     }
     this.render();
@@ -134,14 +137,14 @@ export class InsightsView {
   selection(kind = this.state.kind, scope = this.state.scope) {
     const { horizon, item } = this.state;
     return (kind === 'important' ? importantEvents(this.data.events) : this.data.events)
-      .filter(e => (item === 'all_items' || e.item === item) && (scope === 'all' || store.prefs.favorites.includes(e.item)))
+      .filter(e => item !== 'all_items' ? e.item === item : scope === 'all' || store.prefs.favorites.includes(e.item))
       .map(e => ({ ...e, changes: e.changes.filter(c => horizon === 'all' || c.horizon === horizon) }))
       .filter(e => e.changes.length || e.hot_vol);
   }
 
   events() {
     const { scope, kind, horizon, item, open } = this.state;
-    const list = this.selection(), mine = scope === 'favorites', important = kind === 'important';
+    const list = this.selection(), one = item !== 'all_items', mine = !one && scope === 'favorites', important = kind === 'important';
     const line = (e, first, model, text) => `<a class="event-row" href="#analytics/signals?item=${encodeURIComponent(e.item)}&horizon=${model}&ts=${e.ts}">
       ${first ? `<time title="${date(e.ts)}">${day(e.ts) ? `<small>${day(e.ts)}</small>` : ''}${clock(e.ts)}</time><img src="assets/${encodeURIComponent(e.item)}.webp" alt="" width="20" height="20" loading="lazy"><strong>${name(e.item)}</strong>`
     : '<i></i><i></i><i></i>'}<span>${text}</span></a>`;
@@ -156,12 +159,15 @@ export class InsightsView {
     const empty = () => {
       if (mine && !store.prefs.favorites.length) return '<div class="events-empty"><a class="action" href="#favorites">Choose items</a></div>';
       const button = (field, value, label) => `<button type="button" class="action" data-set="${field}" data-value="${value}">${label}</button>`;
-      return `<div class="events-empty"><p>No ${important ? 'important ' : ''}changes${mine ? ' for your items' : item !== 'all_items' ? ` for ${name(item)}` : ''} in 24h</p>
+      return `<div class="events-empty"><p>No ${important ? 'important ' : ''}changes${mine ? ' for your items' : one ? ` for ${name(item)}` : ''} in 24h</p>
         ${important && this.selection('every').length ? button('kind', 'every', 'Show every change') : ''}
-        ${mine ? button('scope', 'all', 'Show all items') : ''}</div>`;
+        ${mine || one ? button('scope', 'all', 'Show all items') : ''}</div>`;
     };
-    const pill = (field, value, label) => `<button type="button" class="filter-pill ${this.state[field] === value ? 'active' : ''}" data-set="${field}" data-value="${value}" aria-pressed="${this.state[field] === value}">${label}</button>`;
-    const changed = [horizon !== 'all' && horizon, item !== 'all_items' && name(item)].filter(Boolean);
+    const pill = (field, value, label) => {
+      const on = this.state[field] === value && !(one && field === 'scope');
+      return `<button type="button" class="filter-pill ${on ? 'active' : ''}" data-set="${field}" data-value="${value}" aria-pressed="${on}">${label}</button>`;
+    };
+    const changed = [horizon !== 'all' && horizon, one && name(item)].filter(Boolean);
     return `<section class="events">
       <div class="signal-filters" role="group" aria-label="Filter events">${pill('scope', 'favorites', '★ Mine')}${pill('scope', 'all', 'All items')}<i></i>${pill('kind', 'important', 'Important')}${pill('kind', 'every', 'Every change')}</div>
       <details data-panel="filters" ${open.includes('filters') ? 'open' : ''}><summary>Filters${changed.length ? ` <span>${changed.join(' · ')}</span>` : ''}</summary><div class="filter-grid">

@@ -303,4 +303,37 @@ try {
   assert.deepEqual(jumps, [link, link]);
 }
 
+// Events: Mine, All items and one chosen item replace each other
+{
+  const { InsightsView } = await import('../public/js/views/insightsView.js');
+  const root = { addEventListener() {} }, favorites = store.prefs.favorites;
+  globalThis.document.getElementById = () => root;
+  store.prefs.favorites = ['steel'];
+  const view = new InsightsView('events');
+  Object.assign(view, {
+    set(patch) { Object.assign(this.state, patch); },
+    data: { events: ['iron', 'steel'].map(item => ({ item, ts: 1, changes: [{ horizon: '6h', from_tier: 0, to_tier: 2 }] })) },
+  });
+  Object.assign(view.state, { scope: 'favorites', kind: 'every' });
+  const shown = () => view.selection().map(e => e.item).join();
+  const pick = value => root.onchange({ target: { name: 'item', value } });
+  const press = value => {
+    const button = { dataset: { set: 'scope', value } };
+    root.onclick({ target: { closest: s => s === 'button' ? button : null } });
+  };
+  assert.equal(shown(), 'steel');
+  pick('iron');
+  assert.equal(shown(), 'iron', 'A chosen item is shown whether or not it is a favorite');
+  press('favorites');
+  assert.equal(shown(), 'steel');
+  pick('iron');
+  press('all');
+  assert.equal(shown(), 'iron,steel');
+  press('favorites');
+  pick('iron');
+  pick('all_items');
+  assert.equal(shown(), 'iron,steel');
+  store.prefs.favorites = favorites;
+}
+
 console.log('Series, freshness and slice replacement passed');
