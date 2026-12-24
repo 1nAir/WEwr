@@ -38,6 +38,11 @@ export class OrderBookView extends ItemTableView {
     this.showFullSellLadder = new Set();
     this.buySimSelection = new Map(); // code -> tierIndex
     this.sellSimSelection = new Map(); // code -> tierIndex
+    document.addEventListener('keydown', e => {
+      if (e.key !== 'Escape' || !this.mountEl?.offsetParent) return;
+      if (document.querySelector('.chart-expanded, #modal-guide:not([hidden])')) return; // Esc closes that instead
+      this.clearSimulation();
+    }, true);
   }
 
   async init(forceRefresh = false) {
@@ -342,6 +347,7 @@ export class OrderBookView extends ItemTableView {
       ladderRowsParts.push(`
         <tr
           class="${rowClasses.join(' ')}"
+          tabindex="0"
           ${rowBgStyle}
           data-ladder-tier="${idx}"
           data-ladder-code="${escapeHtml(code)}"
@@ -406,13 +412,13 @@ export class OrderBookView extends ItemTableView {
       const groupedCost = isBuy
         ? outlierTiers.reduce((s, t) => s + Number(t.m ?? t.p * t.q), 0)
         : groupedQty * thresholdPrice;
-      const badgeLabel = `${isBuy ? '2x-' : '2x+'} (${outlierTiers.length})`;
+      const badgeLabel = `${outlierTiers.length} ${outlierTiers.length === 1 ? 'price' : 'prices'}`;
 
       ladderRowsParts.push(`
         <tr class="depth-ladder-grouped-row">
           <td style="font-weight:700;color:var(--color-btc-bright)">
             <span>${isBuy ? '&lt;' : '≥'} ${formatPrice(thresholdPrice)}</span>
-            <span class="depth-grouped-badge" title="Grouped ${outlierTiers.length} extreme price tiers">${badgeLabel}</span>
+            <span class="depth-grouped-badge" title="${isBuy ? 'Bids below half of the best bid' : 'Asks at twice the best ask and above'}">${badgeLabel}</span>
           </td>
           <td class="text-right" style="font-weight:700">${formatInt(groupedQty)}</td>
           <td class="text-right text-secondary" style="font-weight:600"><span title="${isBuy ? 'Total bids' : 'Floor of quantity × 2 × best ask. Listed value '+formatMoney(outlierTiers.reduce((n,t)=>n+t.p*t.q,0))+' ₿'}">${isBuy?formatMoney(groupedCost):'≥ '+formatInt(Math.floor(groupedCost))}</span></td>
@@ -538,6 +544,14 @@ export class OrderBookView extends ItemTableView {
         </tbody>
       </table>
     `;
+  }
+
+  /** Esc clears the calculation of the chosen item. */
+  clearSimulation() {
+    const code = this.selected;
+    if (![this.buySimSelection, this.sellSimSelection].map(picks => picks.delete(code)).some(Boolean)) return;
+    const row = document.activeElement?.closest?.('.ladder-row');
+    renderKeepingFocus(this.mountEl, row, () => this.renderTableRows());
   }
 
   onClick(target) {

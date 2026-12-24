@@ -14,6 +14,7 @@ html {
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
   overflow-x: clip;
+  scrollbar-gutter: stable; /* The header stays in place between short and long screens */
 }
 
 body {

@@ -247,6 +247,7 @@ export class ItemTableView {
     this.renderPills();
     this.renderSide();
     this.shown = this.signature();
+    this.chartWidget?.follow(this.current);
   }
 
   emptyText() { return 'No items available.'; }
@@ -306,6 +307,9 @@ export class ItemTableView {
   /** Options of HistoryChartWidget, or null for a screen without a chart. */
   chartOptions() { return null; }
 
+  /** A chance to bring the table up to date before its chart appears. */
+  async beforeChart() {}
+
   refreshChart() {
     this.stopHistory?.();
     this.stopHistory = refreshHistory(store, this.historyFile, this.mountEl.querySelector(`#${this.historyId}`),
@@ -317,10 +321,14 @@ export class ItemTableView {
     let pending;
     const load = async () => {
       try {
+        await this.beforeChart();
+        if (!mount.isConnected) return true;
         const history = await store.fetchSlice(this.historyFile);
         if (!mount.isConnected) return true;
         this.chartWidget = new HistoryChartWidget({ mountEl: mount, state: this.chartState ||= {}, ...this.chartOptions() });
+        this.chartWidget.follow(this.current);
         this.chartWidget.setData(history);
+        if (history.labels?.at(-1) - this.data.timestamp > 120) window.dispatchEvent(new Event('newer-data'));
         return true;
       } catch {
         if (!mount.isConnected) return true;

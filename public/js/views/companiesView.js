@@ -84,11 +84,21 @@ export class CompaniesView extends ItemTableView {
     if (Object.hasOwn(TABLES, initialSubtab || '')) this.useTable(initialSubtab);
     await store.ensureMeta(forceRefresh);
     this.data = await store.fetchSlice('companies.json', forceRefresh);
+    this.loadedAt = Date.now();
     this.render();
+  }
+
+  /** Traded % changes with every market update, while the time of the file stays the same for an hour. */
+  async beforeChart() {
+    if (Date.now() - this.loadedAt < 300000) return;
+    this.loadedAt = Date.now();
+    const data = await store.replaceSlice('companies.json', this.data.timestamp);
+    if (data && this.subtab === 'items') this.refresh(data);
   }
 
   refresh(data) {
     this.data = data;
+    this.loadedAt = Date.now();
     keepPlace(this.mountEl, () => this.render(true));
     if (this.subtab === 'items') this.refreshChart();
     else store.cache.delete(this.historyFile);
@@ -200,7 +210,7 @@ export class CompaniesView extends ItemTableView {
       { label: mobile ? 'PP/hr' : 'Output (PP/hr)', field: 'pp_hr', width: 25 },
       { label: mobile ? 'Wages<span class="unit">/h</span>' : 'Wages (₿/hr)', field: 'wages_hr', width: 23 },
     ] : [
-      { label: 'Country &amp; Tax', field: 'name', width: 38, align: 'left' },
+      { label: mobile ? 'Emp / Mgr tax' : 'Country &amp; Tax', field: 'name', width: 38, align: 'left' },
       { label: mobile ? 'Comp.' : 'Companies', field: 'companies', width: 18 },
       { label: mobile ? 'Wages<span class="unit">/h</span>' : 'Wages (₿/hr)', field: 'wages_hr', width: 22 },
       { label: mobile ? 'Tax/h' : 'Tax (₿/hr)', field: 'wage_tax_hr', width: 22 },
@@ -275,7 +285,7 @@ export class CompaniesView extends ItemTableView {
     return `<td><div class="product-cell"><span class="expand-caret">▶</span>${this.flag(code, c, 'comp-country-flag')}
         <div class="item-title-group"><div class="item-name-line"><span class="country-full">${escapeHtml(c.name)}</span></div>
           <div class="item-sub-line" title="Tax on employee wages and on manager wages"><span class="desktop-only">Employees ${income} · Managers ${manager}</span>
-            <span class="mobile-only nowrap">${income} / ${manager}<br>Emp / Mgr</span></div></div></div></td>
+            <span class="mobile-only nowrap">${income} / ${manager}</span></div></div></div></td>
       <td class="text-right"><span class="metric-primary">${formatInt(c.companies)}</span>${this.renderShareSubLine(c.companies_share_pct, 'var(--accent-primary)')}</td>
       <td class="text-right"><span class="metric-primary text-btc">${formatMetric(c.wages_hr)} ₿</span></td>
       <td class="text-right"><span class="metric-primary text-buy">+${formatMetric(this.getCountryWageTaxHr(c))} ₿</span></td>`;

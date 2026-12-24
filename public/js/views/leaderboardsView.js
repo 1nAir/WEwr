@@ -22,6 +22,8 @@ const WINDOWS = { '24h': '24H', '7d': '7D', '30d': '30D', all: 'All' };
 const DAYS_FILE = 'leaderboard_days.json';
 const PRICE_LIMIT = 30;
 
+const FOUND_LIMIT = 5; // Players in one search answer
+
 const pieces = value => `${formatInt(value)} ${Math.round(Number(value)) === 1 ? 'pc' : 'pcs'}`;
 
 /**
@@ -47,9 +49,14 @@ export class LeaderboardsView {
     this.days = null; // leaderboard_days.json, false when it did not load
     this.freshDays = false; // The next request must not take the days from the browser cache
     this.daysFor = null; // The data whose days are loading now
+    this.query = ''; // Name of a player to look for on every board
     mountEl.addEventListener('click', e => this.onClick(e.target));
+    mountEl.addEventListener('input', e => {
+      if (e.target.matches('[data-lb-search]')) this.search(e.target.value);
+    });
     mountEl.addEventListener('change', e => {
       if (!e.target.matches('[data-lb-items]')) return;
+      this.query = '';
       this.scope = e.target.value === 'all' ? 'all' : 'item';
       if (this.scope === 'item') this.selectedItem = e.target.value;
       this.closeRows();
@@ -86,8 +93,10 @@ export class LeaderboardsView {
 
   /** The address names the board on screen, so F5 and a shared link open the same one. */
   syncUrl() {
-    const trades = this.isTradesMetric(), plain = this.scope === 'all' && this.metric === 'live_sell';
+    const player = this.query.trim() || null;
+    const trades = this.isTradesMetric() || (player && this.window !== '24h'), plain = this.scope === 'all' && this.metric === 'live_sell';
     syncParams({
+      player,
       mode: plain ? null : this.metric,
       item: plain ? null : this.scope === 'all' ? 'all' : this.selectedItem,
       window: trades ? this.window : null,
@@ -100,9 +109,10 @@ export class LeaderboardsView {
     this.syncUrl();
   }
 
-  applyDeepLink({ item = null, mode = null, window: winKey = null } = {}) {
-    const board = () => [this.metric, this.window, this.scope, this.selectedItem].join();
+  applyDeepLink({ item = null, mode = null, window: winKey = null, player = null } = {}) {
+    const board = () => [this.metric, this.window, this.scope, this.selectedItem, this.query].join();
     const before = board();
+    this.query = player || '';
     if (mode && ['live_sell', 'live_buy', 'trade_buyers', 'trade_sellers'].includes(mode)) {
       this.metric = mode;
     }
@@ -165,13 +175,13 @@ export class LeaderboardsView {
     return this.isTradesMetric() && this.window !== '24h';
   }
 
-  /** The list on screen and the way it writes its numbers. */
-  getActiveLeaderboardList() {
-    const all = this.scope === 'all', selling = this.metric === 'live_sell', buying = ['live_buy', 'trade_buyers'].includes(this.metric);
-    const pp = all ? 1 : store.getItemMeta(this.selectedItem).pp;
-    const source = (all ? this.data?.global_pp : this.data?.by_item?.[this.selectedItem]) || {};
+  /** A board, by default the one on screen, and the way it writes its numbers. `item` is null for all items. */
+  getActiveLeaderboardList(metric = this.metric, item = this.scope === 'all' ? null : this.selectedItem) {
+    const all = !item, selling = metric === 'live_sell', buying = ['live_buy', 'trade_buyers'].includes(metric);
+    const pp = all ? 1 : store.getItemMeta(item).pp;
+    const source = (all ? this.data?.global_pp : this.data?.by_item?.[item]) || {};
     const money = value => `${formatMoney(value)} ₿`, goods = value => pp > 0 ? `${formatInt(value * pp)} PP` : pieces(value);
-    if (this.isTradesMetric()) {
+    if (!metric.startsWith('live_')) {
       const period = source.trades?.[this.window] || {}, side = buying ? 'top_buyers' : 'top_sellers';
       return {
         label: `${buying ? 'Spent' : 'Earned'} (${WINDOWS[this.window]})`,
@@ -198,25 +208,99 @@ export class LeaderboardsView {
     const items = store.meta?.items || {}, order = Object.values(store.meta?.production_lines || {}).flat();
     const place = code => (order.indexOf(code) + 1 || 999), name = code => store.getItemMeta(code).name;
     const codes = Object.keys(items).sort((a, b) => place(a) - place(b) || name(a).localeCompare(name(b)));
-    const mobile = this.mobile.matches, all = this.scope === 'all', board = this.getActiveLeaderboardList();
+    const mobile = this.mobile.matches, all = this.scope === 'all', searching = !!this.query.trim();
     this.mountEl.innerHTML = `<div class="table-top">
         <div class="segments lb-boards" role="group" aria-label="Leaderboard">${Object.entries(BOARDS).map(([key, [long, short]]) =>
-          `<button type="button" data-lb-metric="${key}" aria-pressed="${key === this.metric}" aria-label="${long}">${mobile ? short : long}</button>`).join('')}</div>
+          `<button type="button" data-lb-metric="${key}" aria-pressed="${!searching && key === this.metric}" aria-label="${long}">${mobile ? short : long}</button>`).join('')}</div>
         <label class="item-pick ${all ? 'no-icon' : ''}">${all ? '' : `<img src="assets/${escapeHtml(this.selectedItem)}.webp" width="22" height="22" alt="">`}
           <select data-lb-items aria-label="Item"><option value="all">All items</option>${codes.map(code =>
             `<option value="${escapeHtml(code)}" ${!all && code === this.selectedItem ? 'selected' : ''}>${escapeHtml(name(code))}</option>`).join('')}</select></label>
-        ${this.isTradesMetric() ? `<div class="segments" role="group" aria-label="Period">${Object.entries(WINDOWS).map(([key, label]) =>
+        <div class="search-box lb-search"><svg class="search-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <circle cx="8.5" cy="8.5" r="5.5" /><path d="M13 13l4 4" stroke-linecap="round" /></svg>
+          <input type="text" class="search-input" data-lb-search name="player" autocomplete="off" spellcheck="false" maxlength="40" aria-label="Find a player" placeholder="Find a player…" value="${escapeHtml(this.query)}">
+          <button type="button" class="search-clear-btn" data-lb-clear aria-label="Clear search" ${this.query ? '' : 'hidden'}>✕</button></div>
+        ${this.isTradesMetric() || searching ? `<div class="segments" role="group" aria-label="Period">${Object.entries(WINDOWS).map(([key, label]) =>
           `<button type="button" data-lb-window="${key}" aria-pressed="${key === this.window}">${label}</button>`).join('')}</div>${this.renderPeriodBadge(this.window)}` : ''}
-        ${all && this.metric === 'live_sell' ? '<small class="table-note">Without cases and scraps: they have no PP</small>' : ''}
+        ${all && !searching && this.metric === 'live_sell' ? '<small class="table-note">Without cases and scraps: they have no PP</small>' : ''}
       </div>
-      <div class="table-card">
-        <table class="terminal-table lb-table ${all ? 'lb-scope-all' : 'lb-scope-item'}">
+      <div class="table-card">${searching ? this.renderFound() : this.renderBoard()}</div>`;
+  }
+
+  renderBoard() {
+    const all = this.scope === 'all', board = this.getActiveLeaderboardList();
+    return `<table class="terminal-table lb-table ${all ? 'lb-scope-all' : 'lb-scope-item'}">
           <thead><tr><th style="width:46px;text-align:center">#</th><th style="text-align:left">Participant</th>
-            ${all && !mobile ? '<th style="width:32%;text-align:left">Top items</th>' : ''}
+            ${all && !this.mobile.matches ? '<th style="width:32%;text-align:left">Top items</th>' : ''}
             <th class="lb-val-col" style="text-align:right">${board.label}</th></tr></thead>
           <tbody>${this.renderLeaderboardRows(board)}</tbody>
-        </table>
-      </div>`;
+        </table>`;
+  }
+
+  // ---- One player on every board ---------------------------------------------------------------
+
+  /** The field keeps its cursor: only the other controls and the table are drawn again. */
+  search(query) {
+    const had = !!this.query.trim();
+    this.query = query;
+    const input = this.mountEl.querySelector('[data-lb-search]');
+    this.mountEl.querySelector('[data-lb-clear]').hidden = !query;
+    if (had === !!query.trim()) this.mountEl.querySelector('.table-card').innerHTML = had ? this.renderFound() : this.renderBoard();
+    else {
+      const at = input.selectionStart;
+      this.render();
+      const next = this.mountEl.querySelector('[data-lb-search]');
+      next.focus({ preventScroll: true });
+      next.setSelectionRange(at, at);
+    }
+    this.syncUrl();
+  }
+
+  /** Places of the players whose name fits, the closest names first. */
+  findPlayers() {
+    const query = this.query.trim().toLowerCase(), players = new Map();
+    for (const item of [null, ...Object.keys(this.data.by_item || {})]) {
+      for (const metric of Object.keys(BOARDS)) {
+        const board = this.getActiveLeaderboardList(metric, item);
+        board.list.slice(0, 25).forEach((entry, i) => {
+          const name = String(entry.name || '').toLowerCase();
+          if (!name.includes(query)) return;
+          const key = String(entry.id || name);
+          if (!players.has(key)) players.set(key, { entry, rank: name === query ? 0 : name.startsWith(query) ? 1 : 2, places: [] });
+          players.get(key).places.push({ item, metric, place: i + 1, value: board.main(entry) });
+        });
+      }
+    }
+    const list = [...players.values()].sort((a, b) => a.rank - b.rank || b.places.length - a.places.length);
+    return list.some(p => !p.rank) ? list.filter(p => !p.rank) : list;
+  }
+
+  renderFound() {
+    const players = this.findPlayers(), period = WINDOWS[this.window];
+    if (!players.length) return '<p class="lb-none">Nobody with this name in the top 25 of any board.</p>';
+    const icon = code => code ? `<img src="assets/${escapeHtml(code)}.webp" width="22" height="22" alt="">` : '<i></i>';
+    return players.slice(0, FOUND_LIMIT).map(({ entry, places }) => `<section class="lb-found">
+        <h3>${renderEntityInline(entry, true)}<small>${places.length} ${places.length === 1 ? 'place' : 'places'}</small></h3>
+        ${places.sort((a, b) => a.place - b.place).map(p => `<button type="button" data-lb-go="${escapeHtml(entry.id)}" data-go-item="${escapeHtml(p.item || 'all')}" data-go-metric="${p.metric}">
+          <span class="rank-badge ${p.place < 4 ? `rank-${p.place}` : ''}">#${p.place}</span>${icon(p.item)}
+          <b>${p.item ? renderItemName(store.getItemMeta(p.item)) : 'All items'}</b><span>${BOARDS[p.metric][0]}${p.metric.startsWith('live_') ? '' : ` · ${period}`}</span><strong>${p.value}</strong></button>`).join('')}</section>`).join('') +
+      (players.length > FOUND_LIMIT ? `<p class="lb-none">${players.length - FOUND_LIMIT} more. Type more letters.</p>` : '');
+  }
+
+  /** Opens the board with this player unfolded. */
+  openPlace({ lbGo: id, goItem: item, goMetric: metric }) {
+    this.query = '';
+    this.metric = metric;
+    this.scope = item === 'all' ? 'all' : 'item';
+    if (item !== 'all') this.selectedItem = item;
+    this.closeRows();
+    this.expandedRows.add(id);
+    this.days ||= null;
+    this.render();
+    this.syncUrl();
+    this.loadDays();
+    const row = this.mountEl.querySelector(`[data-lb-row="${CSS.escape(id)}"]`);
+    row?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: 'center' });
   }
 
   renderTopItemsPreview(entry) {
@@ -383,10 +467,20 @@ export class LeaderboardsView {
   // ---- Events ----------------------------------------------------------------------------------
 
   onClick(target) {
+    const place = target.closest('[data-lb-go]');
+    if (place) return target.closest('a') ? undefined : this.openPlace(place.dataset);
+    if (target.closest('[data-lb-clear]')) {
+      this.search('');
+      this.mountEl.querySelector('[data-lb-search]').value = '';
+      return this.mountEl.querySelector('[data-lb-search]').focus();
+    }
     const metric = target.closest('[data-lb-metric]'), period = target.closest('[data-lb-window]');
     const prices = target.closest('[data-lb-prices]'), item = target.closest('[data-lb-item]'), row = target.closest('[data-lb-row]');
     if (metric || period) {
-      if (metric) this.metric = metric.dataset.lbMetric;
+      if (metric) {
+        this.metric = metric.dataset.lbMetric;
+        this.query = '';
+      }
       else this.window = period.dataset.lbWindow;
       this.closeRows();
     } else if (prices) {

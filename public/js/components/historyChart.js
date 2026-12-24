@@ -2,7 +2,7 @@ import { bindFullscreen } from './chartActions.js';
 import { store } from '../store.js';
 import { buildLinearTimeTicks, escapeHtml, renderItemName } from '../utils/format.js';
 import { change, niceTicks, priceDomain } from '../utils/series.js';
-import { PERIODS } from '../utils/signals.js';
+import { PERIODS, stamp } from '../utils/signals.js';
 import {
   dashesOf, defaultCodes, fade, lastOf, spreadLabels, rankRows, changeOf,
 } from '../utils/multiLine.js';
@@ -89,6 +89,16 @@ export class HistoryChartWidget {
     this.updateChart();
   }
 
+  /** The item chosen on the screen is always drawn and stands out. Another choice takes its place. */
+  follow(code = null) {
+    const { state } = this;
+    if ((state.followed || null) === code) return;
+    state.selected.delete(state.followed);
+    state.followed = code;
+    if (code) state.selected.add(code);
+    if (this.historyData) this.updateChart();
+  }
+
   get metric() {
     return this.metrics.find(m => m.key === this.activeMetric);
   }
@@ -125,7 +135,7 @@ export class HistoryChartWidget {
     const picked = shown instanceof Set ? [...shown]
       : shown === 'mine' && mine.length ? mine
         : shown === 'auto' && mine.length ? mine.slice(0, 5) : this.top(codes);
-    return codes.filter(code => picked.includes(code));
+    return codes.filter(code => picked.includes(code) || code === this.state.followed);
   }
 
   axisText(v) {
@@ -252,6 +262,7 @@ export class HistoryChartWidget {
     on(panel, 'change', e => {
       const codes = new Set(this.state.shown instanceof Set ? this.state.shown : this.shownCodes());
       if (e.target.checked) codes.add(e.target.value); else codes.delete(e.target.value);
+      if (!codes.has(this.state.followed)) this.state.followed = null;
       this.state.shown = codes;
       this.updateChart();
       this.markPresets(panel);
@@ -273,7 +284,10 @@ export class HistoryChartWidget {
 
   markPresets(panel) {
     const codes = this.codes(), shown = this.shownCodes(), mine = this.mine(codes);
-    const same = list => list.length === shown.length && list.every(code => shown.includes(code));
+    const same = list => {
+      const want = codes.filter(code => list.includes(code) || code === this.state.followed);
+      return want.length === shown.length && want.every(code => shown.includes(code));
+    };
     const pressed = { mine: mine.length && same(mine), top: same(this.top(codes)), all: same(codes) };
     panel.querySelectorAll('[data-shown]').forEach(btn => btn.setAttribute('aria-pressed', String(!!pressed[btn.dataset.shown])));
     this.markMine(panel.querySelector('[data-shown=mine]'), mine);
@@ -300,7 +314,7 @@ export class HistoryChartWidget {
     if (this.activeMetric !== 'buy_pressure_pct') return [0, ''];
     const items = Object.values(this.historyData.items || {});
     const first = labels.findIndex((_, i) => items.some(item => Number.isFinite(item.buy_pressure_pct?.[i])));
-    return first > 0 ? [first, 'From ' + new Date(labels[first] * 1000).toLocaleDateString([], { month: 'short', day: 'numeric' })] : [0, ''];
+    return first > 0 ? [first, 'From ' + new Date(labels[first] * 1000).toLocaleDateString('en-GB', { month: 'short', day: 'numeric' })] : [0, ''];
   }
 
   updateChart() {
@@ -385,17 +399,18 @@ export class HistoryChartWidget {
     const picked = this.selection(), order = Object.values(store.meta?.production_lines || {});
     const dashes = dashesOf(picked, order);
     const strong = code => picked.has(code) || code === this.hovered;
+    const soft = picked.size === 1 && picked.has(this.state.followed); // Nobody asked to hide the others
     const quiet = code => !strong(code) && (picked.size > 0 || this.hovered);
     for (const line of this.lines) {
       const row = this.rows.get(line.code), { color } = line.meta;
       line.link = fade(color, strong(line.code) ? 0.9 : 0.2);
       line.dash = dashes.get(line.code) || [];
       row.setAttribute('aria-pressed', String(picked.has(line.code)));
-      row.classList.toggle('is-dim', picked.size > 0 && !strong(line.code));
+      row.classList.toggle('is-dim', picked.size > 0 && !soft && !strong(line.code));
       row.classList.toggle('is-dashed', line.dash.length > 0);
       if (line.dataset) {
         Object.assign(line.dataset, {
-          borderColor: quiet(line.code) ? fade(color, picked.size ? 0.14 : 0.3) : color,
+          borderColor: quiet(line.code) ? fade(color, soft ? 0.45 : picked.size ? 0.14 : 0.3) : color,
           borderWidth: line.code === this.hovered ? 3 : picked.has(line.code) ? 2.2 : 1.6,
           borderDash: line.dash,
           order: line.code === this.hovered ? 0 : picked.has(line.code) ? 1 : 2,
@@ -442,8 +457,7 @@ export class HistoryChartWidget {
     }
     const note = this.mountEl.querySelector('[data-note]');
     note.classList.toggle('is-moment', at >= 0);
-    note.textContent = at < 0 ? this.note : new Date(this.cursor * 1000)
-      .toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+    note.textContent = at < 0 ? this.note : stamp(this.cursor);
   }
 
   domain() {
@@ -479,8 +493,8 @@ export class HistoryChartWidget {
         color: '#8b98b0', maxRotation: 0, font: { family: 'Inter, sans-serif', size: 11 },
         callback: ts => {
           const d = new Date(ts * 1000);
-          return short ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
-            : d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+          return short ? d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false })
+            : d.toLocaleDateString('en-GB', { month: 'short', day: 'numeric' });
         },
       },
     };
@@ -495,7 +509,7 @@ export class HistoryChartWidget {
       grid: { color: 'rgba(255,255,255,.06)', drawTicks: false },
       ticks: {
         mirror: true, padding: 0, labelOffset: -8, z: 1, color: '#a9b4c8', autoSkip: false,
-        textStrokeColor: '#0d121d', textStrokeWidth: 3,
+        showLabelBackdrop: true, backdropColor: 'rgba(13,18,29,.88)', backdropPadding: { x: 3, y: 1 },
         font: { family: 'Inter, sans-serif', size: 11 }, callback: v => this.axisText(v),
       },
     };

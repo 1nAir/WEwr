@@ -282,6 +282,7 @@ export class ProfitabilityView extends ItemTableView {
         ${day ? line(`Profit ${signed(profit)} ÷ ${it.pp} PP`, `<span class="${profit >= 0 ? 'text-btc' : 'text-sell'}">${day} ₿/day</span>`) : line(`Profit for ${it.pp} PP`, signed(profit))}</div>`;
     };
     return `<div class="fact-cards">${recipe('Right now', 'min', it.bid, 'ask_price', 'text-pp')}${recipe('With own orders', 'max', it.ask, 'bid_price', 'text-buy')}</div>
+      <p class="fact-note">Bid and Ask here are the average of the 3 best orders.</p>
       ${this.renderForecast24hDrawerSection(code, it.forecast_24h)}`;
   }
 

@@ -125,7 +125,7 @@ export function formatDateShort(dateStr) {
   const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const m = parseInt(parts[1], 10) - 1;
   const d = parseInt(parts[2], 10);
-  return `${months[m] || parts[1]} ${d}`;
+  return `${d} ${months[m] || parts[1]}`;
 }
 
 export function formatDateRange(startStr, endStr) {
@@ -133,12 +133,8 @@ export function formatDateRange(startStr, endStr) {
   if (startStr === endStr) return formatDateShort(startStr);
   const s = formatDateShort(startStr);
   const e = formatDateShort(endStr);
-  const sParts = s.split(' ');
-  const eParts = e.split(' ');
-  if (sParts[0] === eParts[0]) {
-    return `${sParts[0]} ${sParts[1]}–${eParts[1]}`;
-  }
-  return `${s}–${e}`;
+  const [day, month] = s.split(' ');
+  return month === e.split(' ')[1] ? `${day}–${e}` : `${s} – ${e}`;
 }
 
 /**

@@ -4,6 +4,7 @@ import { InsightsView } from './views/insightsView.js';
 import { store } from './store.js';
 import { timeAgo } from './utils/format.js';
 import { SECTIONS, checkAfter, freshness, nextCheck, sliceTime } from './utils/freshness.js';
+import { stamp as momentText } from './utils/signals.js';
 import { userIsBusy } from './utils/dom.js';
 import { ProfitabilityView } from './views/profitabilityView.js';
 import { OrderBookView } from './views/orderbookView.js';
@@ -12,8 +13,13 @@ import { LeaderboardsView } from './views/leaderboardsView.js';
 import { AnalyticsView } from './views/analyticsView.js';
 import { CompaniesView } from './views/companiesView.js';
 
+const TITLES = {
+  profitability: 'Profitability', orderbook: 'Order Book', trades: 'Trades', leaderboards: 'Leaderboards', companies: 'Companies',
+  signals: 'Signals', results: 'Signal Results', events: 'Events', favorites: 'My Market',
+};
+
 /**
- * Main Application Controller & Hash Router for Wealthrate v2.1.
+ * Main Application Controller & Hash Router.
  */
 export class WealthrateApp {
   constructor() {
@@ -51,7 +57,7 @@ export class WealthrateApp {
 
   async start() {
     document.addEventListener('keydown', e => {
-      if (['Enter',' '].includes(e.key) && e.target.matches('th[tabindex],tr.item-row[tabindex],tr[data-lb-item]')) {
+      if (['Enter',' '].includes(e.key) && e.target.matches('th[tabindex],tr.item-row[tabindex],tr.ladder-row[tabindex],tr[data-lb-item]')) {
         e.preventDefault();
         e.target.click();
       }
@@ -63,6 +69,12 @@ export class WealthrateApp {
     new ResizeObserver(() => document.documentElement.style.setProperty('--header-bottom', header.offsetHeight + 'px')).observe(header);
 
     window.addEventListener('hashchange', () => this.handleRouteChange());
+    window.addEventListener('address', () => this.updateTitle());
+    // A chart that loaded later can be newer than its table.
+    window.addEventListener('newer-data', () => {
+      clearTimeout(this._freshTimer);
+      this.checkFresh();
+    });
     window.addEventListener('preferences', () => this.updateTimestampDisplay());
     setInterval(() => this.updateTimestampDisplay(), 60000);
     const wake = () => {
@@ -85,7 +97,18 @@ export class WealthrateApp {
       store.save({favorites: [...items]});
       this.views[this.routeKey].onPreferences?.();
     }, true);
+    // Links to an item copied from v2.2 have it before the hash.
+    if (!location.hash && new URLSearchParams(location.search).has('item')) {
+      history.replaceState(null, '', location.pathname + '#profitability' + location.search);
+    }
     await this.handleRouteChange();
+  }
+
+  /** Bookmarks and the browser history tell the screens and items apart. */
+  updateTitle() {
+    const code = this.parseHash().params.get('item'), items = store.meta?.items || {};
+    const item = Object.hasOwn(items, code || '') ? `${items[code].name} · ` : '';
+    document.title = `${item}${TITLES[this.routeKey]} | Wealthrate`;
   }
 
   parseHash() {
@@ -161,7 +184,7 @@ export class WealthrateApp {
         if (seq !== this._routeSeq) return;
       }
       if (key === 'leaderboards') {
-        if (params.size) view.applyDeepLink({item:target,mode:params.get('mode'),window:params.get('window')});
+        if (params.size) view.applyDeepLink({item:target,mode:params.get('mode'),window:params.get('window'),player:params.get('player')});
       } else if (key === 'trades' && params.size) view.focusItem(target,params.get('window'));
       else if (target && Object.hasOwn(store.meta.items,target) && subtab !== 'countries') {
         view.focusItem?.(target, params);
@@ -174,9 +197,12 @@ export class WealthrateApp {
         window.scrollTo({top:y, behavior:'instant'});
       }
       this.updateTimestampDisplay();
+      this.updateTitle();
+      document.querySelector('.terminal-footer').hidden = false;
       this.watchFreshness(true);
     } catch (error) {
       if (seq !== this._routeSeq) return;
+      document.querySelector('.terminal-footer').hidden = false;
       clearTimeout(this._freshTimer);
       root.hidden = true;
       status.hidden = false;
@@ -279,7 +305,7 @@ export class WealthrateApp {
     const pill = document.getElementById('header-updated-pill');
     pill.querySelector('.status-dot').dataset.state = state;
     pill.title = {fresh:'Data is fresh', late:'Data is late', stale:'Data is stale'}[state] || '';
-    document.getElementById('footer-sync-info').textContent = ts ? 'Snapshot · ' + new Date(ts*1000).toLocaleString() : '—';
+    document.getElementById('footer-sync-info').textContent = ts ? 'Snapshot · ' + momentText(ts) : '—';
     const fav = document.getElementById('my-market');
     fav.classList.toggle('active', section === 'favorites');
     fav.classList.toggle('unread', store.prefs.favorites.some(code =>

@@ -33,6 +33,7 @@
 }
 
 .brand-avatar-link {
+  position: relative;
   display: inline-flex;
   flex-shrink: 0;
   border-radius: var(--radius-sm);
@@ -243,7 +244,16 @@
   box-shadow: 0 1px 6px rgba(0, 0, 0, 0.3);
 }
 
+.brand-avatar-link::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+}
+
 /* Footer */
+.terminal-footer[hidden] {
+  display: none;
+}
 .terminal-footer {
   max-width: var(--max-width);
   width: 100%;

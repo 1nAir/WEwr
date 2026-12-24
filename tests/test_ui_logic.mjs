@@ -246,7 +246,7 @@ try {
 // My Market keeps its old cards, header time and cache while the price history is behind
 {
   globalThis.document = { addEventListener() {}, hidden: false };
-  globalThis.window = globalThis; globalThis.addEventListener ||= () => {};
+  globalThis.window = globalThis; globalThis.addEventListener ||= () => {}; globalThis.dispatchEvent ||= () => true;
   globalThis.location = { hash: '#favorites' };
   const { WealthrateApp } = await import('../public/js/app.js');
   const { FavoritesView } = await import('../public/js/views/favoritesView.js');
@@ -345,7 +345,7 @@ try {
   globalThis.history = { replaceState: (a, b, hash) => { location.hash = hash; } };
   store.meta = { items: { iron: { pp: 1 }, steel: { pp: 10 }, case: { pp: 0 } } };
   const view = Object.assign(Object.create(LeaderboardsView.prototype),
-    { metric: 'live_sell', scope: 'all', selectedItem: 'steel', window: '24h', expandedRows: new Set(['row']) });
+    { metric: 'live_sell', scope: 'all', selectedItem: 'steel', window: '24h', query: '', expandedRows: new Set(['row']) });
   view.syncUrl();
   assert.equal(location.hash, '#market/leaderboards', 'The default board needs no parameters');
   Object.assign(view, { metric: 'trade_buyers', scope: 'item', selectedItem: 'iron', window: '7d' });
@@ -357,6 +357,29 @@ try {
   assert.deepEqual([view.metric, view.scope, view.expandedRows.size], ['live_sell', 'all', 0]);
   view.syncUrl();
   assert.equal(location.hash, '#market/leaderboards');
+
+  // A player is found on every board, an exact name beats longer ones
+  const seller = (id, name, value) => ({ id, name, value });
+  view.data = {
+    global_pp: { live_depth: { top_sellers_pp: [seller('2', 'Ann Lee', 9), seller('1', 'Ann', 5)] } },
+    by_item: { iron: { live_depth: { top_sellers: [seller('1', 'Ann', 5)] }, trades: { '24h': { top_buyers: [seller('3', 'Joann', 2)] } } } },
+  };
+  const found = query => Object.assign(view, { query, window: '24h' }).findPlayers().map(p => [p.entry.name, p.places.map(x => `${x.item} ${x.metric} ${x.place}`).join()]);
+  assert.deepEqual(found(' ann '), [['Ann', 'null live_sell 2,iron live_sell 1']]);
+  assert.deepEqual(found('an').map(p => p[0]), ['Ann', 'Ann Lee', 'Joann']);
+  assert.deepEqual(found('zed'), []);
+  view.query = 'Ann';
+  view.syncUrl();
+  assert.equal(location.hash, '#market/leaderboards?player=Ann');
+  view.query = '';
+
+  // The site opens without a hash: the item still goes after it
+  const { syncParams } = await import('../public/js/utils/dom.js');
+  location.hash = '';
+  syncParams({ item: null });
+  assert.equal(location.hash, '');
+  syncParams({ item: 'iron' });
+  assert.equal(location.hash, '#profitability?item=iron');
 
   const sell = (total_pp, total_units) => ({ sell: { total_pp, total_units } });
   const book = Object.assign(Object.create(OrderBookView.prototype),
@@ -378,9 +401,13 @@ try {
   const wide = priceBins([{ price: 1, units: 1 }, ...profile(8.3, 0.01, Array(20).fill(100)), { price: 99, units: 1 }]);
   assert.equal(total(wide), 100, 'No trade is lost');
   assert(wide.length <= 13, 'About ten ranges');
-  assert.deepEqual([binLabel(wide[0]), binLabel(wide.at(-1))], ['over 8.50', 'under 8.30'], 'Odd trades do not stretch the picture');
-  assert.equal(binLabel(wide[1]), '8.48–8.50');
+  assert.deepEqual([binLabel(wide[0]), binLabel(wide.at(-1))], ['8.50+', 'under 8.30'], 'Odd trades do not stretch the picture');
+  assert.equal(binLabel(wide[1]), '8.48–8.49', 'Neighbours do not share a price');
   assert(wide.slice(1, -1).every(b => Math.abs(b.share - wide[1].share) < 1e-9), 'Equal ranges hold equal volume');
+  assert.deepEqual([[8.38, 8.39, 0.01], [1.996, 1.998, 0.002], [33, 34, 1], [30, 40, 10], [8.3, 8.4, 0.1]].map(([from, to, step]) => binLabel({ from, to, step })),
+    ['8.380–8.389', '1.996–1.997', '33.0–33.9', '30–39', '8.30–8.39']);
+  const { formatDateRange } = await import('../public/js/utils/format.js');
+  assert.deepEqual([formatDateRange('2026-11-24', '2026-12-23'), formatDateRange('2026-12-17', '2026-12-23')], ['24 Nov – 23 Dec', '17–23 Dec']);
   const cents = priceBins(profile(1.981, 0.001, Array(14).fill(10)));
   assert.equal(total(cents), 100);
 }
@@ -433,13 +460,13 @@ try {
   });
   const item = { code: 'iron', units: 20, money: 31 };
   const lines = () => board.daysOf('me', item).map(d => [d.label, d.units, d.money]);
-  assert.deepEqual(lines(), [['Dec 17', 4, 8], ['Dec 16', 2, 3]]);
+  assert.deepEqual(lines(), [['17 Dec', 4, 8], ['16 Dec', 2, 3]]);
   board.window = 'all';
-  assert.deepEqual(lines(), [['Dec 18', 5, 9], ['Dec 17', 4, 8], ['Dec 16', 2, 3], ['Dec 15', 1, 1], ['Earlier', 8, 10]]);
+  assert.deepEqual(lines(), [['18 Dec', 5, 9], ['17 Dec', 4, 8], ['16 Dec', 2, 3], ['15 Dec', 1, 1], ['Earlier', 8, 10]]);
   const old = board.daysOf('nobody', item);
   assert.deepEqual(old, [{ label: 'Earlier', units: 20, money: 31 }], 'Nothing in the last days: all of it is older');
   assert.match(board.renderMore('0', { id: 'nobody' }, { ...item, meta: { name: 'Iron' } }), /Earlier/);
-  assert.deepEqual(board.daysOf('me', { code: 'iron', units: 12, money: 21 }).map(d => d.label), ['Dec 18', 'Dec 17', 'Dec 16', 'Dec 15'], 'Nothing is older');
+  assert.deepEqual(board.daysOf('me', { code: 'iron', units: 12, money: 21 }).map(d => d.label), ['18 Dec', '17 Dec', '16 Dec', '15 Dec'], 'Nothing is older');
   board.window = '7d';
   assert.deepEqual(board.daysOf('nobody', item), []);
   assert.deepEqual(board.breakdown({ by_item: [{ item: 'iron', units: 5, money: 5, avg_price: 1, orders: [{ price: 1, quantity: 5 }] }] })[0].orders, [],

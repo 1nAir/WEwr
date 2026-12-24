@@ -47,8 +47,11 @@ export function renderKeepingFocus(root, control, render) {
 export function syncParams(values) {
   const [path, query] = location.hash.split('?'), params = new URLSearchParams(query);
   for (const [name, value] of Object.entries(values)) value == null ? params.delete(name) : params.set(name, value);
-  const next = path + (params.size ? '?' + params : '');
-  if (next !== location.hash) history.replaceState(null, '', next);
+  if (!path && !params.size) return;
+  const next = (path || '#profitability') + (params.size ? '?' + params : ''); // The site opens without a hash
+  if (next === location.hash) return;
+  history.replaceState(null, '', next);
+  window.dispatchEvent(new Event('address'));
 }
 
 /** Swapping data must not pull a chart, a list or a text field from under the user. */
