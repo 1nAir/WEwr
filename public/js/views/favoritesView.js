@@ -37,11 +37,27 @@ export class FavoritesView {
     this.request = null;
     this.series = null;
     this.data = await store.fetchSlice('summary.json');
-    this.codes = Object.keys(this.data.items);
+    const name = code => store.getItemMeta(code).name;
+    this.codes = Object.keys(this.data.items).sort((a, b) => name(a).localeCompare(name(b)));
+    await this.loadProfit();
     this.selected = new Set(store.prefs.favorites.filter(c => this.codes.includes(c)));
     this.editing = !this.selected.size; // Nothing to show yet, so start from the list
     this.render();
     this.seen();
+  }
+
+  /** Only for the profit per day. The file has the exact profit, the summary a rounded one. */
+  async loadProfit(fresh = false) {
+    this.profit = null;
+    if (!store.prefs.pp) return;
+    if (fresh) await store.replaceSlice('profitability.json');
+    try { this.profit = (await store.fetchSlice('profitability.json')).items; } catch { /* The card goes without this line */ }
+  }
+
+  perDay(code) {
+    const it = this.profit?.[code];
+    const [min, max] = ['min', 'max'].map(side => it?.[`${side}_net_profit`] / it?.pp * store.prefs.pp);
+    return Number.isFinite(min) && Number.isFinite(max) ? `Min ${formatInt(min)} ₿ · Max ${formatInt(max)} ₿` : '';
   }
 
   /** Cards on screen show every signal change, so the dot on the star has done its work. */
@@ -59,6 +75,7 @@ export class FavoritesView {
     let pair;
     try { pair = await store.paired('summary.json', 'watchlist_history.json', data); }
     catch { return false; }
+    await this.loadProfit(true);
     [this.data, this.series] = pair;
     keepPlace(this.root, () => this.render());
     this.seen();
@@ -171,7 +188,7 @@ export class FavoritesView {
     signalPlot(box, this.series, code, this.horizon, this.hours, {
       onCursor: ({ live, missing, ts, mid, index }) => {
         read.innerHTML = `<time>${live ? 'Now' : stamp(ts)}</time><span>${missing ? 'No data at this time' : `Price <b>${midText(live ? it.mid : mid)}</b>`}</span>
-          <span class="both">${missing ? '' : `6h ${live ? withAge(it.f6) : arrow(row.t6[start + index])} 24h ${live ? withAge(it.f24) : arrow(row.t24[start + index])}`}</span>`;
+          <span class="both">${missing ? '' : `6h ${live ? withAge(it.f6) : arrow(row.t6[start + index])} · 24h ${live ? withAge(it.f24) : arrow(row.t24[start + index])}`}</span>`;
         this.pressure(pressure, live ? it.bp_h1 : missing ? null : row.bp[start + index]);
       },
     });
@@ -215,7 +232,7 @@ export class FavoritesView {
     const quotes = `<span class="quotes">Bid <b class="text-buy">${formatPrice(it.bid)}</b> · Ask <b class="text-sell">${formatPrice(it.ask)}</b> · ${formatSpreadPct(it.bid, it.ask, it.spread_pct)}</span>`;
     const head = `<button type="button" class="market-head" data-show="${id}" aria-expanded="${open}">
         <img src="assets/${id}.webp" alt="" width="22" height="22"><span>${escapeHtml(meta.name)}</span>
-        <b>${midText(it.mid)}</b><small class="${color}">${move}</small></button>`;
+        <b>${midText(it.mid)}</b><small class="${color}">${move}</small><i aria-hidden="true">✕</i></button>`;
     if (!open) return `<article data-item="${id}" class="market-card">${head}
       <div class="market-mid">${this.spark(code)}<div class="market-signals"><span>6h ${withAge(it.f6)}</span><span>24h ${withAge(it.f24)}</span></div></div>
       <div class="market-foot">${quotes}<span>${stats?.lo != null ? `${midText(stats.lo)}–${midText(stats.hi)}` : ''}</span></div></article>`;
@@ -227,11 +244,12 @@ export class FavoritesView {
     const fact = (label, value, title = '') => `<div class="perf-row"${title ? ` title="${title}"` : ''}><span>${label}</span><span>${value}</span></div>`;
     return `<article data-item="${id}" class="market-card expanded">${head}
       <div class="market-foot">${quotes}${this.segments('horizon', [['6h', '6h'], ['24h', '24h']], this.horizon, 'Signal model')}</div>
-      <div class="sig-readout"><time>Now</time><span>Price <b>${midText(it.mid)}</b></span><span class="both">6h ${withAge(it.f6)} 24h ${withAge(it.f24)}</span></div>
+      <div class="sig-readout"><time>Now</time><span>Price <b>${midText(it.mid)}</b></span><span class="both">6h ${withAge(it.f6)} · 24h ${withAge(it.f24)}</span></div>
       <div class="price-view"></div>
       <div class="market-facts"><div class="perf-row" data-pressure><span>Buy pressure</span><span><i class="pressure" style="--buyers:${it.bp_h1 ?? 0}%"></i><b>${Number.isFinite(it.bp_h1) ? Math.round(it.bp_h1) + '% buyers' : '—'}</b></span></div>
         ${fact('Wall to clear', `${wall('Bid', it.walls.bid)} · ${wall('Ask', it.walls.ask)}`, size)}
         ${meta.pp > 0 ? fact('Profit per PP', `Min ${formatPPPrice(it.min_pp)} · Max ${formatPPPrice(it.max_pp)}`) : ''}
+        ${this.perDay(code) ? fact(`Profit for ${formatInt(store.prefs.pp)} PP a day`, this.perDay(code), 'Your PP per day from Profitability. Before taxes and wages') : ''}
         ${away ? fact('Price vs 24h average', `Bid ${this.vs(it.bid_vs_vwap_pct)} · Ask ${this.vs(it.ask_vs_vwap_pct)}`) : ''}</div>
       <div class="market-links">${link('market/orderbook', 'Order Book')}${link('market/trades', 'Trades')}
         ${link('analytics/signals', 'Signal history', `&horizon=${this.horizon}&period=${RANGES.find(r => r[0] === this.hours)[2]}`)}${meta.pp > 0 ? link('profitability', 'Profitability') : ''}</div></article>`;

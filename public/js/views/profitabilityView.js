@@ -7,7 +7,7 @@ import { ItemTableView } from '../components/itemTable.js';
  */
 export class ProfitabilityView extends ItemTableView {
   rowAttr = 'item-row';
-  listWidth = 560;
+  listWidth = 572;
   sortKey = 'profitability';
   sortFields = ['min_pp', 'max_pp', 'forecast_24h'];
   historyFile = 'profitability_history.json';
@@ -65,17 +65,17 @@ export class ProfitabilityView extends ItemTableView {
     const long = text => `<span class="full-only">${text}</span>`;
     if (this.mobile.matches) {
       return [
-        { label: 'Item · 24h', field: 'forecast_24h', width: 31, align: 'left' },
-        { label: 'Bid / Ask', width: 27 },
-        { label: 'Min<span class="unit"> ₿/PP</span>', field: 'min_pp', width: 22 },
+        { label: 'Item · 24h', field: 'forecast_24h', width: 29, align: 'left' },
+        { label: 'Bid / Ask', width: 31 },
+        { label: 'Min<span class="unit"> ₿/PP</span>', field: 'min_pp', width: 20 },
         { label: 'Max<span class="unit"> ₿/PP</span>', field: 'max_pp', width: 20 },
       ];
     }
     const day = !!store.prefs.pp;
     return [
-      { label: 'Item', width: 30, align: 'left' },
-      { label: day ? '24h' : `24h${long(' forecast')}`, field: 'forecast_24h', width: day ? 11 : 16, align: 'left', title: 'Sort by the 24h price forecast' },
-      { label: `Bid / Ask${long(' (₿)')}`, width: day ? 24 : 26, title: 'Average of the 3 best orders' },
+      { label: 'Item', width: day ? 29 : 30, align: 'left' },
+      { label: day ? '24h' : `24h${long(' forecast')}`, field: 'forecast_24h', width: day ? 13 : 16, align: 'left', title: 'Sort by the 24h price forecast' },
+      { label: `Bid / Ask${long(' (₿)')}`, width: day ? 23 : 26, title: 'Average of the 3 best orders' },
       { label: `Min${long(' ₿/PP')}`, field: 'min_pp', width: day ? 12 : 14, title: 'Profit for 1 PP when you trade right now' },
       { label: `Max${long(' ₿/PP')}`, field: 'max_pp', width: day ? 12 : 14, title: 'Profit for 1 PP with your own orders' },
       ...(day ? [{ label: '₿/day', width: 11, title: `Min for ${formatInt(store.prefs.pp)} PP, before taxes and wages` }] : []),
@@ -96,7 +96,9 @@ export class ProfitabilityView extends ItemTableView {
         if (cmp) return this.sortDesc ? -cmp : cmp;
         return (itemB.min_pp || 0) - (itemA.min_pp || 0) || a.localeCompare(b);
       }
-      const cmp = (Number(itemA[this.sortField]) || 0) - (Number(itemB[this.sortField]) || 0);
+      // min_pp and max_pp are rounded, while ₿/day is not, so equal rows would look out of order
+      const exact = it => Number(it[this.sortField.replace('_pp', '_net_profit')]) / it.pp || Number(it[this.sortField]) || 0;
+      const cmp = exact(itemA) - exact(itemB);
       return this.sortDesc ? -cmp : cmp;
     });
   }
@@ -127,7 +129,7 @@ export class ProfitabilityView extends ItemTableView {
   renderHotVolume(f24) {
     if (!f24?.is_hot_anomaly) return '';
     const value = Number(f24.vol_spike_x) || 0, times = `${value.toFixed(value < 10 ? 1 : 0)}×`;
-    return `<span class="hot-vol-pill" title="Abnormal 1h volume spike: ${times} normal hourly rate">🔥 ${times}</span>`;
+    return `<span class="hot-vol-pill" title="Volume of the last hour: ${times} the usual hour">🔥<b> ${times}</b></span>`;
   }
 
   renderForecast24hBadge(f24, compactMobile = false) {
@@ -135,12 +137,12 @@ export class ProfitabilityView extends ItemTableView {
     const t = this.getTierMeta(f24.tier);
     const scoreStr = this.formatSigned(f24.score, 2);
     const tipParts = [
-      `24h Price Forecast: ${f24.label || t.short} (${scoreStr})`,
+      `24h price forecast: ${f24.label || t.short} (${scoreStr})`,
       `Pressure vs usual: ${this.formatSigned(f24.bp_h1_z72, 2)}`,
-      `24h OFI: ${this.formatSigned(f24.ofi_24h, 2)}`,
-      `vs 7d Avg: ${this.formatSigned(f24.dist_ma_7d_pct, 1, '%')}`,
-      `3d ΔPP/hr: ${this.formatSigned(f24.pp_chg_72h_pct, 1, '%')}`,
-      `Rel Margin: ${this.formatSigned(f24.rel_max_pp_pct, 1, '%')}`,
+      `24h order flow: ${this.formatSigned(f24.ofi_24h, 2)}`,
+      `Price vs 7d average: ${this.formatSigned(f24.dist_ma_7d_pct, 1, '%')}`,
+      `Production, 3 days: ${this.formatSigned(f24.pp_chg_72h_pct, 1, '%')}`,
+      `Profit vs other items: ${this.formatSigned(f24.rel_max_pp_pct, 1, '%')}`,
     ];
     return `
       <div class="prof-forecast-line">
@@ -160,9 +162,7 @@ export class ProfitabilityView extends ItemTableView {
     const comp = f24.components || {};
     const fmtEffect = (c) => {
       const n = Number(c || 0);
-      if (n > 0.005) return `Net score effect: ${this.formatSigned(n, 2)} (bullish vs 30d group norm).`;
-      if (n < -0.005) return `Net score effect: ${this.formatSigned(n, 2)} (bearish vs 30d group norm).`;
-      return 'Net score effect: 0.00 (neutral vs 30d group norm).';
+      return Math.abs(n) <= 0.005 ? 'No effect on the score now.' : `Effect on the score: ${this.formatSigned(n, 2)}.`;
     };
 
     const factors = [
@@ -171,35 +171,35 @@ export class ProfitabilityView extends ItemTableView {
         label: 'Pressure vs usual',
         raw: this.formatSigned(f24.bp_h1_z72, 2),
         contrib: comp.z72,
-        tip: `Buy Pressure compared with its own last 72 hours. Higher means stronger buying than usual. ${fmtEffect(comp.z72)}`,
+        tip: `Buy pressure of the last 1.5 hours against its own last 72 hours. Above usual leans bullish. ${fmtEffect(comp.z72)}`,
       },
       {
         key: 'ofi24',
-        label: '24h Order Flow',
+        label: '24h order flow',
         raw: this.formatSigned(f24.ofi_24h, 2),
         contrib: comp.ofi24,
-        tip: `Net 24h change in near-book Buy vs Sell depth. Positive = bids built faster than asks. ${fmtEffect(comp.ofi24)}`,
+        tip: `Change of bids and asks near the price over 24 hours. Positive means bids grew faster than asks. ${fmtEffect(comp.ofi24)}`,
       },
       {
         key: 'neg_d7',
-        label: 'vs 7d Avg',
+        label: 'Price vs 7d average',
         raw: this.formatSigned(f24.dist_ma_7d_pct, 1, '%'),
         contrib: comp.neg_d7,
-        tip: `Mean-reversion factor vs 7-day average price, standardized against the 30d group mean. Far above avg leans bearish; far below leans bullish. ${fmtEffect(comp.neg_d7)}`,
+        tip: `Distance from the 7-day average price. Far above leans bearish, far below leans bullish. ${fmtEffect(comp.neg_d7)}`,
       },
       {
         key: 'neg_pp3',
-        label: '3d Supply ΔPP',
+        label: 'Production, 3 days',
         raw: this.formatSigned(f24.pp_chg_72h_pct, 1, '%'),
         contrib: comp.neg_pp3,
-        tip: `3-day global production change, standardized against the 30d group trend. Falling output tightens supply (bullish); rising output adds supply (bearish). ${fmtEffect(comp.neg_pp3)}`,
+        tip: `Change of production by all companies over 3 days. Falling output leans bullish, rising output leans bearish. ${fmtEffect(comp.neg_pp3)}`,
       },
       {
         key: 'neg_rel',
-        label: 'Rel Margin',
+        label: 'Profit vs other items',
         raw: this.formatSigned(f24.rel_max_pp_pct, 1, '%'),
         contrib: comp.neg_rel,
-        tip: `Profitability vs market median, standardized against the 30d group mean. High margin attracts new producers (bearish); low margin trims supply (bullish). ${fmtEffect(comp.neg_rel)}`,
+        tip: `Profit against the median item. A higher margin attracts producers and leans bearish. ${fmtEffect(comp.neg_rel)}`,
       },
     ];
 
@@ -234,7 +234,7 @@ export class ProfitabilityView extends ItemTableView {
     return `
       <div class="drawer-forecast-card">
         <div class="drawer-forecast-title">
-          <span>24h Price Forecast</span>
+          <span>24h price forecast</span>
           <span class="forecast-badge ${t.cls}">
             <span class="forecast-arrows">${t.arrows}</span>
             <span>${label}</span>

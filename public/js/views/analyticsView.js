@@ -319,6 +319,9 @@ export class AnalyticsView {
       aria-pressed="${this.filter === id}">${label}</button>`;
     box.innerHTML = pill('all', `All ${counts.all}`) + pill('strong', `Strong ${counts.strong}`) + pill('changed', `Changed 1h ${counts.changed}`) +
       pill('mine', '★ Mine') + (counts.hot ? pill('hot', `Hot volume ${counts.hot}`) : '');
+    // The row scrolls on a phone. A fade tells that there is more on the right.
+    box.onscroll = () => box.classList.toggle('has-more', box.scrollWidth - box.clientWidth - box.scrollLeft > 4);
+    box.onscroll();
     box.querySelectorAll('[data-filter]').forEach(el => el.onclick = () => {
       if (el.dataset.filter === 'mine' && !counts.mine) {
         location.hash = '#favorites';
@@ -353,7 +356,7 @@ export class AnalyticsView {
   renderRow(it, meta, expanded) {
     const code = escapeHtml(it.code);
     return `<tr tabindex="0" ${this.rowState(expanded)} data-an-row="${code}">
-      <td><div class="signal-item"><img src="assets/${code}.webp" alt="" width="22" height="22" loading="lazy"><span>${escapeHtml(meta.name)}</span></div></td>
+      <td><div class="signal-item"><span class="expand-caret">▶</span><img src="assets/${code}.webp" alt="" width="22" height="22" loading="lazy"><span>${escapeHtml(meta.name)}</span></div></td>
       <td>${this.renderSignalCell(it.forecast_6h)}</td><td>${this.renderSignalCell(it.forecast_24h)}</td>
       <td class="${it.is_hot_anomaly ? 'text-btc' : ''}">${Number.isFinite(it.vol_spike_x) ? it.vol_spike_x.toFixed(1) + '×' : '—'}</td></tr>`;
   }

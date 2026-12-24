@@ -38,11 +38,6 @@ export class OrderBookView extends ItemTableView {
     this.showFullSellLadder = new Set();
     this.buySimSelection = new Map(); // code -> tierIndex
     this.sellSimSelection = new Map(); // code -> tierIndex
-    document.addEventListener('keydown', e => {
-      if (e.key !== 'Escape' || !this.mountEl?.offsetParent) return;
-      if (document.querySelector('.chart-expanded, #modal-guide:not([hidden])') || this.mountEl.querySelector('.multi-panel:not([hidden])')) return; // Esc closes that instead
-      this.clearSimulation();
-    }, true);
   }
 
   async init(forceRefresh = false) {
@@ -69,10 +64,10 @@ export class OrderBookView extends ItemTableView {
 
   columns() {
     return [
-      { label: '<span class="desktop-only">Item · </span>Pressure', field: 'buy_pressure', width: this.mobile.matches ? 30 : 36, align: 'left', title: 'Buy Pressure: the share of bids near the best price' },
-      { label: 'Spread', field: 'spread', width: this.mobile.matches ? 26 : 23, title: 'Between the best bid and the best ask' },
-      { label: 'Buy<span class="unit"> (₿)</span>', field: 'buy_btc', width: 21, title: 'Money in buy orders' },
-      { label: 'Sell<span class="unit"> (PP)</span>', field: 'sell_pp', width: this.mobile.matches ? 23 : 20, title: 'Goods in sell orders' },
+      { label: '<span class="desktop-only">Item · </span>Pressure', field: 'buy_pressure', width: this.mobile.matches ? 27 : 36, align: 'left', title: 'Buy Pressure: the share of bids near the best price' },
+      { label: 'Spread', field: 'spread', width: this.mobile.matches ? 30 : 23, title: 'Between the best bid and the best ask' },
+      { label: 'Buy<span class="long"> (₿)</span>', field: 'buy_btc', width: 21, title: 'Money in buy orders' },
+      { label: 'Sell<span class="long"> (PP)</span>', field: 'sell_pp', width: this.mobile.matches ? 22 : 20, title: 'Goods in sell orders' },
     ];
   }
 
@@ -85,7 +80,7 @@ export class OrderBookView extends ItemTableView {
     const units = Number(buyObj?.total_units || 0);
 
     const main = `${formatCompact(btc)} ₿`;
-    const sub = ppPerUnit > 0 ? `${formatCompact(pp)} PP` : `${formatCompact(units)} pcs`;
+    const sub = ppPerUnit > 0 ? `${formatCompact(pp)}<span class="long"> PP</span>` : `${formatCompact(units)}<span class="long"> pcs</span>`;
     return { main, sub };
   }
 
@@ -100,7 +95,7 @@ export class OrderBookView extends ItemTableView {
 
     if (ppPerUnit === 0) {
       return {
-        main: `${formatCompact(units)} pcs`,
+        main: `${formatCompact(units, this.mobile.matches && units >= 1e5 ? 0 : 1)} pcs`,
         subHtml: `~${escapeHtml(formatBtcShort(btc))} ₿`,
       };
     }
@@ -225,7 +220,7 @@ export class OrderBookView extends ItemTableView {
         <span class="metric-primary ${it.spread_pct > 5 ? 'spread-wide' : 'spread-normal'}">${formatSpreadPct(it.best_bid, it.best_ask, it.spread_pct)}</span>
         <span class="metric-sub mono ob-bid-ask-line nowrap"><span class="text-buy">${formatPrice(it.best_bid)}</span><span class="text-muted">·</span><span class="text-sell">${formatPrice(it.best_ask)}</span></span>`
         : '<span class="metric-primary text-muted">—</span>'}</td>
-      <td class="text-right"><span class="metric-primary text-buy nowrap">${escapeHtml(buy.main)}</span><span class="metric-sub nowrap">${escapeHtml(buy.sub)}</span></td>
+      <td class="text-right"><span class="metric-primary text-buy nowrap">${escapeHtml(buy.main)}</span><span class="metric-sub nowrap">${buy.sub}</span></td>
       <td class="text-right"><span class="metric-primary text-sell nowrap">${escapeHtml(sell.main).replace(' pcs', '<small> pcs</small>')}</span><span class="metric-sub">${sell.subHtml}</span></td>`;
   }
 
@@ -469,9 +464,9 @@ export class OrderBookView extends ItemTableView {
         <table class="ladder-table">
           <thead>
             <tr>
-              <th style="text-align:left;width:44%">${isBuy ? 'Bid ₿' : 'Ask ₿'}</th>
-              <th style="text-align:right;width:26%">Quantity</th>
-              <th style="text-align:right;width:30%">Total ₿</th>
+              <th style="text-align:left;width:48%">${isBuy ? 'Bid ₿' : 'Ask ₿'}</th>
+              <th style="text-align:right;width:23%">Quantity</th>
+              <th style="text-align:right;width:29%">Total ₿</th>
             </tr>
           </thead>
           <tbody>
@@ -546,10 +541,10 @@ export class OrderBookView extends ItemTableView {
     `;
   }
 
-  /** Esc clears the calculation of the chosen item. */
-  clearSimulation() {
-    const code = this.current;
-    if (![this.buySimSelection, this.sellSimSelection].map(picks => picks.delete(code)).some(Boolean)) return;
+  /** The first Esc clears the calculation of the chosen item, the next one closes the details. */
+  onEscape() {
+    const code = this.current, seen = !this.wide.matches || !this.showsHistory;
+    if (!seen || ![this.buySimSelection, this.sellSimSelection].map(picks => picks.delete(code)).some(Boolean)) return super.onEscape();
     const row = document.activeElement?.closest?.('.ladder-row');
     renderKeepingFocus(this.mountEl, row, () => this.renderTableRows());
   }
@@ -590,9 +585,9 @@ export class OrderBookView extends ItemTableView {
           yFormatter: v => `${Math.round(Number(v))}%`,
           itemFormatter: v => `${Number(v).toFixed(1)}%`,
         },
-        { key: 'buy_money_btc', label: 'Buy Demand (₿)', presetSort: 'top', yFormatter: v => `${formatBtcShort(v)} ₿`, itemFormatter: v => formatBtcShort(v) },
-        { key: 'total_pp', label: 'Sell (PP)', presetSort: 'top' },
-        { key: 'total_units', label: 'Sell (pcs)', presetSort: 'top' },
+        { key: 'buy_money_btc', label: 'Buy Demand (₿)', log: true, yFormatter: v => `${formatBtcShort(v)} ₿`, itemFormatter: v => formatBtcShort(v) },
+        { key: 'total_pp', label: 'Sell (PP)', log: true },
+        { key: 'total_units', label: 'Sell (pcs)', log: true },
         { key: 'spread_pct', label: 'Spread (%)', tangled: true, yFormatter: percent, itemFormatter: percent },
       ],
       defaultMetric: 'buy_pressure_pct',

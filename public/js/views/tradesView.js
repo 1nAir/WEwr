@@ -183,11 +183,12 @@ export class TradesView extends ItemTableView {
   renderCells(code, it) {
     const meta = store.getItemMeta(code), pp = this.volumeUnit === 'PP' && meta.pp > 0;
     const count = this.mobile.matches ? formatCompact : formatInt; // Long periods have millions of pieces
+    const volume = value => formatCompact(value, this.mobile.matches && (value >= 1e8 || (value >= 1e5 && value < 1e6)) ? 0 : 1);
     return `${this.itemCell(code)}
-      <td class="text-right"><span class="metric-primary text-buy nowrap">${pp ? `${formatCompact(it.total_pp)} PP` : `${formatCompact(it.total_units)} pcs`}</span>
-        ${pp && meta.pp > 1 ? `<span class="metric-sub nowrap">${count(it.total_units)}<span class="unit"> pcs</span></span>` : ''}</td>
+      <td class="text-right"><span class="metric-primary text-buy nowrap">${pp ? `${volume(it.total_pp)} PP` : `${volume(it.total_units)} pcs`}</span>
+        ${pp && meta.pp > 1 ? `<span class="metric-sub nowrap">${count(it.total_units)}<span class="long"> pcs</span></span>` : ''}</td>
       <td class="text-right"><span class="metric-primary text-btc">${formatCompact(it.total_money)} ₿</span>
-        ${this.comparison(it) || `<span class="metric-sub nowrap">${count(it.tx_count)}<span class="unit"> trades</span></span>`}</td>
+        ${this.comparison(it) || `<span class="metric-sub nowrap">${count(it.tx_count)}<span class="long"> trades</span><span class="short"> tx</span></span>`}</td>
       <td class="text-right"><span class="metric-primary text-pp">${formatPrice(it.vwap)} ₿</span>
         <span class="metric-sub nowrap"><span class="unit">POC </span>${formatPrice(it.poc_price)}</span></td>`;
   }
@@ -250,7 +251,7 @@ export class TradesView extends ItemTableView {
   }
 
   async showHistory() {
-    const mount = this.mountEl.querySelector(`#${this.historyId}`);
+    const mount = this.historyMount;
     if (!this.chartWidget) await this.loadChart();
     if (mount.isConnected) (mount.querySelector('.chart-panel') || mount).scrollIntoView({ block: 'start' });
   }
@@ -258,13 +259,13 @@ export class TradesView extends ItemTableView {
   chartOptions() {
     const compact = v => formatCompact(v);
     return {
-      title: 'Market Transactions History',
+      title: 'Trades History',
       metrics: [
-        { key: 'hourly_money', label: 'Turnover (₿)', yFormatter: v => `${formatBtcShort(v)} ₿`, itemFormatter: v => formatBtcShort(v) },
-        { key: 'hourly_pp', label: 'Volume (PP)', yFormatter: compact, itemFormatter: compact },
-        { key: 'hourly_units', label: 'Volume (pcs)', yFormatter: compact },
+        { key: 'hourly_money', label: 'Turnover (₿)', log: true, yFormatter: v => `${formatBtcShort(v)} ₿`, itemFormatter: v => formatBtcShort(v) },
+        { key: 'hourly_pp', label: 'Volume (PP)', log: true, yFormatter: compact, itemFormatter: compact },
+        { key: 'hourly_units', label: 'Volume (pcs)', log: true, yFormatter: compact },
         { key: 'hourly_vwap', label: 'VWAP (₿)', yFormatter: v => (Number(v) === 0 ? '0 ₿' : `${formatPrice(v)} ₿`), itemFormatter: v => formatPrice(v) },
-        { key: 'hourly_tx', label: 'Trades', yFormatter: compact, itemFormatter: compact },
+        { key: 'hourly_tx', label: 'Trades', log: true, yFormatter: compact, itemFormatter: compact },
       ],
       defaultMetric: 'hourly_money',
       includeCases: true,

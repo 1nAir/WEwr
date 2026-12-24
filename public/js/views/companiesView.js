@@ -210,7 +210,7 @@ export class CompaniesView extends ItemTableView {
       { label: mobile ? 'PP/hr' : 'Output (PP/hr)', field: 'pp_hr', width: 25 },
       { label: mobile ? 'Wages<span class="unit">/h</span>' : 'Wages (₿/hr)', field: 'wages_hr', width: 23 },
     ] : [
-      { label: mobile ? 'Emp / Mgr tax' : 'Country &amp; Tax', field: 'name', width: 38, align: 'left' },
+      { label: mobile ? 'Country · Tax' : 'Country &amp; Tax', field: 'name', width: 38, align: 'left' },
       { label: mobile ? 'Comp.' : 'Companies', field: 'companies', width: 18 },
       { label: mobile ? 'Wages<span class="unit">/h</span>' : 'Wages (₿/hr)', field: 'wages_hr', width: 22 },
       { label: mobile ? 'Tax/h' : 'Tax (₿/hr)', field: 'wage_tax_hr', width: 22 },
@@ -331,8 +331,8 @@ export class CompaniesView extends ItemTableView {
         ${line(`Employees, ${formatPct(c.taxes?.income, 0)}`, c.emp_wages_hr, employees)}
         ${line(`Managers, ${formatPct(c.taxes?.manager, 0)}`, c.mgr_wages_hr, managers)}
         ${line('Total', c.wages_hr, employees + managers, true)}</tbody></table>${days}</div>
-      <div><div class="caption"><span>Regions · ${regions.length}</span><small>wages and tax, ₿/hr</small></div>
-      ${regions.length ? `<table class="fact-table regions"><thead><tr><th>Region</th><th>Companies</th>${mobile ? '' : '<th>Employees</th><th>Managers</th>'}<th>Wages</th><th>Tax</th></tr></thead><tbody>
+      <div><div class="caption"><span>Regions · ${regions.length}</span>${mobile ? '<small>₿/hr</small>' : ''}</div>
+      ${regions.length ? `<table class="fact-table regions"><thead><tr><th>Region</th><th>Companies</th>${mobile ? '<th>Wages</th><th>Tax</th>' : '<th>Employee wages</th><th>Manager wages</th><th>Total ₿/hr</th><th>Tax ₿/hr</th>'}</tr></thead><tbody>
         ${(full ? regions : regions.slice(0, REGION_LIMIT)).map(r => `<tr><td>${escapeHtml(r.name)}</td><td>${formatInt(r.companies)}</td>
           ${mobile ? '' : `<td>${formatMetric(r.emp_wages_hr)}</td><td>${formatMetric(r.mgr_wages_hr)}</td>`}<td class="text-btc">${formatMetric(r.wages_hr)}</td>
           <td class="text-buy">+${formatMetric((Number(r.emp_wages_hr) || 0) * income + (Number(r.mgr_wages_hr) || 0) * manager)}</td></tr>`).join('')}</tbody></table>` :
@@ -377,9 +377,9 @@ export class CompaniesView extends ItemTableView {
       title: 'Companies History — By Items',
       metrics: [
         { key: 'traded_pct', label: 'Traded (%)', yFormatter: v => `${Math.round(Number(v))}%`, itemFormatter: v => `${Number(v).toFixed(1)}%` },
-        { key: 'pp_hr', label: 'Output (PP/hr)', yFormatter: v => `${formatCompact(v)} PP`, itemFormatter: v => formatCompact(v) },
-        { key: 'companies', label: 'Companies', yFormatter: v => formatCompact(v), itemFormatter: v => (Number(v) >= 10000 ? formatCompact(v) : formatInt(v)) },
-        { key: 'wages_hr', label: 'Wages (₿/hr)', yFormatter: v => `${formatBtcShort(v)} ₿`, itemFormatter: v => formatBtcShort(v) },
+        { key: 'pp_hr', label: 'Output (PP/hr)', log: true, yFormatter: v => `${formatBtcShort(v)} PP`, itemFormatter: v => formatBtcShort(v) },
+        { key: 'companies', label: 'Companies', log: true, yFormatter: v => formatCompact(v), itemFormatter: v => (Number(v) >= 10000 ? formatCompact(v) : formatInt(v)) },
+        { key: 'wages_hr', label: 'Wages (₿/hr)', log: true, yFormatter: v => `${formatBtcShort(v)} ₿`, itemFormatter: v => formatBtcShort(v) },
       ],
       defaultMetric: 'traded_pct',
     };

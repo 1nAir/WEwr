@@ -39,6 +39,21 @@ export function zonesOf(times, tiers, gaps = new Set()) {
   return out;
 }
 
+/**
+ * One stretch for each strong signal: the longest of its zones after `from`. A level that drops to one arrow
+ * and comes back is still the same signal. Without marks the phases tell signals apart.
+ */
+export function strongStretches(zones, marks, phases, from) {
+  const starts = marks.filter(m => m[1] === 1), found = new Map();
+  for (const [a, b, tier] of zones) {
+    if (Math.abs(tier) !== 2 || b < from) continue;
+    const key = starts.findLast(m => m[0] <= a)?.[0] ?? phases.find(p => a >= p.from && a <= p.to)?.from;
+    const zone = { from: Math.max(from, a), to: b, tier }, known = found.get(key);
+    if (!known || zone.to - zone.from > known.to - known.from) found.set(key, zone);
+  }
+  return [...found.values()];
+}
+
 const STRENGTH = { 2: '#34d399', 1: '#1f7f63', '-1': '#9b4152', '-2': '#fb7185' };
 let hillCount = 0;
 
@@ -137,7 +152,8 @@ export function readPref(prefs, key, rules) {
   return out;
 }
 
-const size = n => { const a = Math.abs(n); return (a && a < 0.095 ? a.toFixed(2) : a.toFixed(1)) + '%'; };
+// 0.47% must not read as 0.5%, the level that decides the result
+const size = n => { const a = Math.abs(n); return (a && a < 0.095 ? a.toFixed(2) : a >= 0.45 && a < 0.5 ? (Math.floor(a * 100) / 100).toFixed(2) : a.toFixed(1)) + '%'; };
 const flat = n => Math.abs(n) < 0.005;
 const side = (n, what) => `${size(n)} ${n > 0 ? 'with' : 'against'} ${what}`;
 const spell = s => { const m = Math.floor(s / 60); return m < 60 ? m + 'm' : m < 1440 ? Math.floor(m / 60) + 'h' : `${Math.floor(m / 1440)}d ${Math.floor(m / 60) % 24}h`; };
@@ -159,14 +175,15 @@ export function describeSignal(row, horizon) {
   let path = '';
   if (Number.isFinite(move) && Number.isFinite(hi) && Number.isFinite(lo)) {
     const active = reason === 'active', capped = reason === 'horizon_cap';
-    const lead = active ? `Active ${spell(end - t)} so far, now ` : capped ? `Active for the full ${horizon}, ended ` : `Active ${spell(end - t)}, ended `;
+    // The result counts the whole window, these numbers only the time the signal was on
+    const lead = active ? `Active ${spell(end - t)} so far, now ` : `While active (${capped ? `the full ${horizon}` : spell(end - t)}): ended `;
     path = lead + (flat(move) ? 'at the starting price. ' : side(move, 'the signal') + '. ');
     path += flat(hi) && flat(lo) ? 'The price did not move.'
       : flat(hi) ? `At worst ${size(lo)} against it, never with it.`
         : flat(lo) ? `At best ${size(hi)} with it, never against it.`
           : `At best ${size(hi)} with it, at worst ${size(lo)} against it.`;
   }
-  const late = cross && end && cross > end && kind !== 'chg' ? `Crossed 0.5% after the signal ended, at ${stamp(cross)}.` : '';
+  const late = cross && end && cross > end && kind !== 'chg' ? `Crossed 0.5% ${result === 'against_first' ? 'against' : 'with'} the signal after it ended, at ${stamp(cross)}.` : '';
   return { title: `${tierWord(tier)} · ${stamp(t)}`, outcome, tone, path, late };
 }
 
