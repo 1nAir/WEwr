@@ -303,4 +303,150 @@ try {
   assert.deepEqual(jumps, [link, link]);
 }
 
+// Events: Mine, All items and one chosen item replace each other
+{
+  const { InsightsView } = await import('../public/js/views/insightsView.js');
+  const root = { addEventListener() {} }, favorites = store.prefs.favorites;
+  globalThis.document.getElementById = () => root;
+  store.prefs.favorites = ['steel'];
+  const view = new InsightsView('events');
+  Object.assign(view, {
+    set(patch) { Object.assign(this.state, patch); },
+    data: { events: ['iron', 'steel'].map(item => ({ item, ts: 1, changes: [{ horizon: '6h', from_tier: 0, to_tier: 2 }] })) },
+  });
+  Object.assign(view.state, { scope: 'favorites', kind: 'every' });
+  const shown = () => view.selection().map(e => e.item).join();
+  const pick = value => root.onchange({ target: { name: 'item', value } });
+  const press = value => {
+    const button = { dataset: { set: 'scope', value } };
+    root.onclick({ target: { closest: s => s === 'button' ? button : null } });
+  };
+  assert.equal(shown(), 'steel');
+  pick('iron');
+  assert.equal(shown(), 'iron', 'A chosen item is shown whether or not it is a favorite');
+  press('favorites');
+  assert.equal(shown(), 'steel');
+  pick('iron');
+  press('all');
+  assert.equal(shown(), 'iron,steel');
+  press('favorites');
+  pick('iron');
+  pick('all_items');
+  assert.equal(shown(), 'iron,steel');
+  store.prefs.favorites = favorites;
+}
+
+// Leaderboards keep the board in the address, a link to the same board keeps open rows
+{
+  const { LeaderboardsView } = await import('../public/js/views/leaderboardsView.js');
+  const { OrderBookView } = await import('../public/js/views/orderbookView.js');
+  const meta = store.meta, keepHistory = globalThis.history;
+  globalThis.location = { hash: '#market/leaderboards' };
+  globalThis.history = { replaceState: (a, b, hash) => { location.hash = hash; } };
+  store.meta = { items: { iron: { pp: 1 }, steel: { pp: 10 }, case: { pp: 0 } } };
+  const view = Object.assign(Object.create(LeaderboardsView.prototype),
+    { metric: 'live_sell', scope: 'all', selectedItem: 'steel', window: '24h', expandedRows: new Set(['row']) });
+  view.syncUrl();
+  assert.equal(location.hash, '#market/leaderboards', 'The default board needs no parameters');
+  Object.assign(view, { metric: 'trade_buyers', scope: 'item', selectedItem: 'iron', window: '7d' });
+  view.syncUrl();
+  assert.equal(location.hash, '#market/leaderboards?mode=trade_buyers&item=iron&window=7d');
+  view.applyDeepLink({ mode: 'trade_buyers', item: 'iron', window: '7d' });
+  assert.equal(view.expandedRows.size, 1);
+  view.applyDeepLink({ mode: 'live_sell', item: 'all' });
+  assert.deepEqual([view.metric, view.scope, view.expandedRows.size], ['live_sell', 'all', 0]);
+  view.syncUrl();
+  assert.equal(location.hash, '#market/leaderboards');
+
+  const sell = (total_pp, total_units) => ({ sell: { total_pp, total_units } });
+  const book = Object.assign(Object.create(OrderBookView.prototype),
+    { data: { items: { case: sell(0, 9), iron: sell(5, 5), steel: sell(20, 2) } }, sortField: 'sell_pp' });
+  for (const [sortDesc, codes] of [[true, 'steel,iron,case'], [false, 'iron,steel,case']]) {
+    assert.equal(Object.assign(book, { sortDesc }).getSortedCodes().join(), codes, 'Items without PP stay last');
+  }
+  store.meta = meta;
+  globalThis.history = keepHistory;
+}
+
+// Prices of the trades become round ranges, a short list stays as it is
+{
+  const { priceBins, binLabel } = await import('../public/js/utils/prices.js');
+  const profile = (from, step, units) => units.map((n, i) => ({ price: Number((from + i * step).toFixed(3)), units: n }));
+  const total = bins => Math.round(bins.reduce((sum, b) => sum + b.share, 0) * 1e6) / 1e6;
+  assert.deepEqual(priceBins(profile(0.1, 0.001, [1, 0, 3])).map(b => [binLabel(b), b.share]), [['0.102', 75], ['0.100', 25]]);
+  assert.deepEqual(priceBins([]), []);
+  const wide = priceBins([{ price: 1, units: 1 }, ...profile(8.3, 0.01, Array(20).fill(100)), { price: 99, units: 1 }]);
+  assert.equal(total(wide), 100, 'No trade is lost');
+  assert(wide.length <= 13, 'About ten ranges');
+  assert.deepEqual([binLabel(wide[0]), binLabel(wide.at(-1))], ['over 8.50', 'under 8.30'], 'Odd trades do not stretch the picture');
+  assert.equal(binLabel(wide[1]), '8.48–8.50');
+  assert(wide.slice(1, -1).every(b => Math.abs(b.share - wide[1].share) < 1e-9), 'Equal ranges hold equal volume');
+  const cents = priceBins(profile(1.981, 0.001, Array(14).fill(10)));
+  assert.equal(total(cents), 100);
+}
+
+// Tables share the item and the My Market filter, each one keeps its own order
+{
+  const { TradesView } = await import('../public/js/views/tradesView.js');
+  const { ProfitabilityView } = await import('../public/js/views/profitabilityView.js');
+  const { LeaderboardsView } = await import('../public/js/views/leaderboardsView.js');
+  const { validSlice } = await import('../public/js/contracts.js');
+  const meta = store.meta, prefs = store.prefs, state = { ...store.state };
+  store.meta = { items: { iron: { pp: 1 }, steel: { pp: 10 }, case: { pp: 0 } } };
+  store.prefs = { favorites: ['case', 'steel'], mineOnly: true, pp: 2400, sort: { trades: ['vwap', false], profitability: ['gone', false] } };
+  const row = (total_money, vwap) => ({ total_money, vwap });
+  const trades = Object.assign(Object.create(TradesView.prototype), {
+    activeWindow: '24h', volumeUnit: 'PP', sortKey: 'trades', sortFields: ['total_pp', 'total_money', 'vwap'],
+    data: { periods: { '24h': { items: { iron: row(3, 1), steel: row(2, 2), case: row(1, 3) } } } },
+  });
+  trades.restoreSort('total_money');
+  assert.deepEqual([trades.sortField, trades.sortDesc], ['vwap', false], 'The order of the last visit');
+  assert.deepEqual(trades.visibleCodes(), ['steel', 'case'], 'Only favorites');
+  store.prefs.favorites = ['bread'];
+  assert.equal(trades.visibleCodes().length, 3, 'Favorites without this table must not empty it');
+  const profit = Object.assign(Object.create(ProfitabilityView.prototype), {
+    sortKey: 'profitability', sortFields: ['min_pp'], data: { items: { steel: { min_net_profit: 0.955, pp: 10 } } },
+  });
+  profit.restoreSort('min_pp');
+  assert.deepEqual([profit.sortField, profit.sortDesc], ['min_pp', true], 'An unknown column falls back');
+  assert.equal(profit.perDay(profit.data.items.steel, 'min'), '229');
+  store.prefs.pp = null;
+  assert.equal(profit.perDay(profit.data.items.steel, 'min'), '');
+  store.state.item = 'case';
+  assert.deepEqual([trades.selected, profit.selected], ['case', null], 'A case has no profit, the choice itself stays');
+  store.prefs.favorites = ['steel'];
+  assert.deepEqual([trades.selected, trades.current], ['case', null], 'Mine hides the chosen item, other screens keep it');
+  trades.unwatched = 'case';
+  assert.equal(trades.current, 'case', 'Just removed from My Market: still open for a second thought');
+
+  const { CompaniesView } = await import('../public/js/views/companiesView.js');
+  const countries = Object.assign(Object.create(CompaniesView.prototype), { subtab: 'countries', country: 'ua', data: { by_countries: { ua: {} } } });
+  assert.equal(countries.selected, 'ua');
+  countries.data = { by_countries: {} };
+  assert.equal(countries.selected, null, 'The chosen country can leave the data');
+
+  // Days of a longer period add up to the total, the part before the file is one line
+  const board = Object.assign(Object.create(LeaderboardsView.prototype), {
+    metric: 'trade_buyers', window: '7d', mobile: {},
+    data: { periods_info: { '7d': { start_date: '2026-12-16', end_date: '2026-12-17' }, all: { start_date: '2026-10-28', end_date: '2026-12-18' } } },
+    days: { days: ['2026-12-15', '2026-12-16', '2026-12-17', '2026-12-18'], participants: { me: { buy: { iron: [[0, 1, 1], [1, 2, 3], [2, 4, 8], [3, 5, 9]] } } } },
+  });
+  const item = { code: 'iron', units: 20, money: 31 };
+  const lines = () => board.daysOf('me', item).map(d => [d.label, d.units, d.money]);
+  assert.deepEqual(lines(), [['Dec 17', 4, 8], ['Dec 16', 2, 3]]);
+  board.window = 'all';
+  assert.deepEqual(lines(), [['Dec 18', 5, 9], ['Dec 17', 4, 8], ['Dec 16', 2, 3], ['Dec 15', 1, 1], ['Earlier', 8, 10]]);
+  const old = board.daysOf('nobody', item);
+  assert.deepEqual(old, [{ label: 'Earlier', units: 20, money: 31 }], 'Nothing in the last days: all of it is older');
+  assert.match(board.renderMore('0', { id: 'nobody' }, { ...item, meta: { name: 'Iron' } }), /Earlier/);
+  assert.deepEqual(board.daysOf('me', { code: 'iron', units: 12, money: 21 }).map(d => d.label), ['Dec 18', 'Dec 17', 'Dec 16', 'Dec 15'], 'Nothing is older');
+  board.window = '7d';
+  assert.deepEqual(board.daysOf('nobody', item), []);
+  assert.deepEqual(board.breakdown({ by_item: [{ item: 'iron', units: 5, money: 5, avg_price: 1, orders: [{ price: 1, quantity: 5 }] }] })[0].orders, [],
+    'Longer periods never show prices, also from a file of the old version');
+  assert(validSlice('leaderboard_days.json', board.days));
+  assert(!validSlice('leaderboard_days.json', { days: {}, participants: {} }));
+  Object.assign(store, { meta, prefs, state });
+}
+
 console.log('Series, freshness and slice replacement passed');

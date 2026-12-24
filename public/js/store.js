@@ -19,12 +19,17 @@ const REMOTE_DATA_BASE =
 class DataStore {
   constructor() {
     this.cache = new Map();
-    this.prefs = { favorites: [], chartPrefs: {}, last_seen_events_ts: null };
+    this.prefs = { favorites: [], chartPrefs: {}, last_seen_events_ts: null, sort: {}, mineOnly: false, pp: null };
     try {
       const saved = JSON.parse(localStorage.getItem('wealthrate_prefs_v1'));
       if (Array.isArray(saved?.favorites)) this.prefs.favorites = [...new Set(saved.favorites)];
       if (saved?.chartPrefs && typeof saved.chartPrefs === 'object') this.prefs.chartPrefs = saved.chartPrefs;
       if (Number.isFinite(saved?.last_seen_events_ts)) this.prefs.last_seen_events_ts = saved.last_seen_events_ts;
+      if (saved?.sort && typeof saved.sort === 'object') {
+        this.prefs.sort = Object.fromEntries(Object.entries(saved.sort).filter(([, value]) => Array.isArray(value)));
+      }
+      this.prefs.mineOnly = saved?.mineOnly === true;
+      if (Number.isSafeInteger(saved?.pp) && saved.pp > 0) this.prefs.pp = saved.pp;
     } catch { this.sessionOnly=true; }
     this.inflight = new Map();
     this.meta = null;
@@ -32,7 +37,7 @@ class DataStore {
       section: 'profitability',
       marketSubtab: 'orderbook',
       companiesSubtab: 'items',
-      expandedItem: null,
+      item: null, // The chosen item, the same on every screen with items
     };
   }
 
@@ -163,6 +168,11 @@ class DataStore {
     window.dispatchEvent(new Event('preferences'));
   }
 
+  /** Each table opens the way it was sorted last time. */
+  saveSort(table, field, desc) {
+    this.save({ sort: { ...this.prefs.sort, [table]: [field, desc] } });
+  }
+
   markRead(source) {
     const newest = Math.max(0, ...['last_event_ts_by_item', 'last_strong_ts_by_item'].flatMap(key => Object.values(source?.[key] || {})));
     const seen = this.prefs.last_seen_events_ts;
@@ -172,8 +182,8 @@ class DataStore {
 
   watchButton(code) {
     const watching = this.prefs.favorites.includes(code);
-    return `<button class="drawer-quick-link watch" data-watch="${encodeURIComponent(code)}"
-      aria-pressed="${watching}" data-stop-prop="1">${watching ? '★ Watching' : '☆ Watch'} ${escapeHtml(this.getItemMeta(code).name)}</button>`;
+    return `<button type="button" class="drawer-quick-link watch" data-watch="${encodeURIComponent(code)}" aria-pressed="${watching}"
+      aria-label="Watch ${escapeHtml(this.getItemMeta(code).name)}" data-stop-prop="1">${watching ? '★ Watching' : '☆ Watch'}</button>`;
   }
 
   async ensureMeta(forceRefresh = false) {

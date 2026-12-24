@@ -39,6 +39,7 @@ FE_ORDERBOOK_HISTORY_FILE = os.path.join(PUBLIC_DATA_DIR, "orderbook_history.jso
 FE_TRADES_FILE = os.path.join(PUBLIC_DATA_DIR, "trades.json")
 FE_TRADES_HISTORY_FILE = os.path.join(PUBLIC_DATA_DIR, "trades_history.json")
 FE_LEADERBOARDS_FILE = os.path.join(PUBLIC_DATA_DIR, "leaderboards.json")
+FE_LEADERBOARD_DAYS_FILE = os.path.join(PUBLIC_DATA_DIR, "leaderboard_days.json")
 FE_COMPANIES_FILE = os.path.join(PUBLIC_DATA_DIR, "companies.json")
 FE_COMPANIES_HISTORY_FILE = os.path.join(PUBLIC_DATA_DIR, "companies_history.json")
 FE_ANALYTICS_FILE = os.path.join(PUBLIC_DATA_DIR, "analytics.json")

@@ -3,41 +3,31 @@ import {
   formatPrice,
   formatInt,
   formatMoney,
-  formatCompact,
   formatPct,
   escapeHtml,
   renderItemName,
   formatDateRange,
   formatDateShort,
 } from '../utils/format.js';
-import { keepPlace } from '../utils/dom.js';
-import { renderEntityInline, renderTierPills } from '../components/entityBadge.js';
+import { keepPlace, renderKeepingFocus, syncParams } from '../utils/dom.js';
+import { renderEntityInline } from '../components/entityBadge.js';
 
-const CANONICAL_LINE_ORDER = [
-  'fish', 'cookedFish',
-  'livestock', 'steak',
-  'grain', 'bread',
-  'coca', 'cocain',
-  'petroleum', 'oil',
-  'lead', 'lightAmmo', 'ammo', 'heavyAmmo',
-  'iron', 'steel',
-  'limestone', 'concrete',
-  'wood', 'paper',
-  'case1', 'case2', 'scraps',
-];
+const BOARDS = {
+  live_sell: ['Selling now', 'Selling'],
+  live_buy: ['Buying now', 'Buying'],
+  trade_buyers: ['Top buyers', 'Bought'],
+  trade_sellers: ['Top sellers', 'Sold'],
+};
+const WINDOWS = { '24h': '24H', '7d': '7D', '30d': '30D', all: 'All' };
+const DAYS_FILE = 'leaderboard_days.json';
+const PRICE_LIMIT = 30;
 
-function fmtPcs(val) {
-  const n = Number(val) || 0;
-  return `${formatInt(n)} ${n === 1 ? 'pc' : 'pcs'}`;
-}
+const pieces = value => `${formatInt(value)} ${Math.round(Number(value)) === 1 ? 'pc' : 'pcs'}`;
 
 /**
- * View Module: Market Subtab 3 — Top-25 Market Leaderboards.
- * Supports:
- * - Scope: All Commodities (or Specific Commodity selected from the wrapped multi-row pill grid)
- * - 4 Ranking Metrics: Live Sell, Live Buy, Top Buyers (₿), Top Sellers (₿)
- * - Time Window (for Realized Trades): 24h, 7d, 30d, all
- * - Expandable Multi-Commodity Breakdown Drawer per participant
+ * Market → Leaderboards: 25 largest sellers and buyers, now or by completed trades.
+ * A row opens the items of one participant. Orders and the last 24 hours have real prices,
+ * longer periods show pieces and the average price by day.
  */
 export class LeaderboardsView {
   constructor(mountEl) {
@@ -49,24 +39,70 @@ export class LeaderboardsView {
     this.data = null;
     this.scope = 'all'; // 'all' | 'item'
     this.selectedItem = 'steel';
-    this.metric = 'live_sell'; // 'live_sell' | 'live_buy' | 'trade_buyers' | 'trade_sellers'
-    this.window = '24h'; // '24h' | '7d' | '30d' | 'all'
+    this.metric = 'live_sell'; // a key of BOARDS
+    this.window = '24h'; // a key of WINDOWS
     this.expandedRows = new Set();
-    this.mobileItemsOpen = false;
+    this.openItems = new Map(); // row -> item with its prices or days in view, null when closed
+    this.allPrices = new Set(); // "row item" with the full list of prices
+    this.days = null; // leaderboard_days.json, false when it did not load
+    this.freshDays = false; // The next request must not take the days from the browser cache
+    this.daysFor = null; // The data whose days are loading now
+    mountEl.addEventListener('click', e => this.onClick(e.target));
+    mountEl.addEventListener('change', e => {
+      if (!e.target.matches('[data-lb-items]')) return;
+      this.scope = e.target.value === 'all' ? 'all' : 'item';
+      if (this.scope === 'item') this.selectedItem = e.target.value;
+      this.closeRows();
+      this.update(e.target);
+    });
   }
 
   async init(forceRefresh = false) {
     await store.ensureMeta(forceRefresh);
-    this.data = await store.fetchSlice('leaderboards.json', forceRefresh);
+    const data = await store.fetchSlice('leaderboards.json', forceRefresh), again = !!this.data;
+    this.setData(data, again);
     this.render();
+    this.loadDays();
   }
 
   refresh(data) {
-    this.data = data;
+    this.setData(data, true);
     keepPlace(this.mountEl, () => this.render());
+    this.loadDays();
+  }
+
+  /** New boards need new days. */
+  setData(data, freshDays) {
+    this.data = data;
+    this.days = null;
+    this.freshDays = freshDays;
+  }
+
+  closeRows() {
+    this.expandedRows.clear();
+    this.openItems = new Map();
+    this.allPrices = new Set();
+  }
+
+  /** The address names the board on screen, so F5 and a shared link open the same one. */
+  syncUrl() {
+    const trades = this.isTradesMetric(), plain = this.scope === 'all' && this.metric === 'live_sell';
+    syncParams({
+      mode: plain ? null : this.metric,
+      item: plain ? null : this.scope === 'all' ? 'all' : this.selectedItem,
+      window: trades ? this.window : null,
+    });
+  }
+
+  /** A click on a filter or a row: redraw, keep the keyboard focus, name the board in the address. */
+  update(control) {
+    renderKeepingFocus(this.mountEl, control, () => this.render());
+    this.syncUrl();
   }
 
   applyDeepLink({ item = null, mode = null, window: winKey = null } = {}) {
+    const board = () => [this.metric, this.window, this.scope, this.selectedItem].join();
+    const before = board();
     if (mode && ['live_sell', 'live_buy', 'trade_buyers', 'trade_sellers'].includes(mode)) {
       this.metric = mode;
     }
@@ -79,9 +115,11 @@ export class LeaderboardsView {
       this.scope = 'item';
       this.selectedItem = item;
     }
-    this.mobileItemsOpen = false;
-    this.expandedRows.clear();
-    if (this.data) this.render();
+    if (board() !== before) {
+      this.closeRows();
+      if (this.data) this.render();
+    }
+    this.syncUrl();
   }
 
   renderPeriodBadge(windowKey) {
@@ -106,7 +144,7 @@ export class LeaderboardsView {
     if (isPartial) {
       return `
         <span class="period-badge badge-warning" title="${escapeHtml(tooltip)}">
-          ⚠️ ${count}d / ${target}d<span class="desktop-only">${rangeText ? ` (${rangeText})` : ''}</span>
+          ${count} of ${target} days<span class="desktop-only">${rangeText ? ` (${rangeText})` : ''}</span>
         </span>
       `;
     }
@@ -122,208 +160,68 @@ export class LeaderboardsView {
     return !this.metric.startsWith('live_');
   }
 
+  /** Real prices exist for orders and for the last 24 hours only. */
+  isByDay() {
+    return this.isTradesMetric() && this.window !== '24h';
+  }
+
+  /** The list on screen and the way it writes its numbers. */
   getActiveLeaderboardList() {
-    if (!this.data) return { list: [], primaryLabel: 'Value' };
-
-    if (this.scope === 'all') {
-      const block = this.data.global_pp || {};
-      if (this.metric === 'live_sell') {
-        return {
-          primaryLabel: 'Active Sell (PP)',
-          primaryFormat: (v) => `${formatInt(v)} PP`,
-          secondaryFormat: (v, entry) =>
-            v > 0 && v !== entry?.value ? fmtPcs(v) : '',
-          list: block.live_depth?.top_sellers_pp || [],
-        };
-      }
-      if (this.metric === 'live_buy') {
-        return {
-          primaryLabel: 'Locked Capital (₿)',
-          primaryFormat: (v) => `${formatMoney(v)} ₿`,
-          secondaryFormat: (v) => (v > 0 ? `${formatInt(v)} PP` : ''),
-          list: block.live_depth?.top_buyers_pp || [],
-        };
-      }
-
-      const tPeriod = (block.trades && block.trades[this.window]) || {};
-      if (this.metric === 'trade_buyers') {
-        return {
-          primaryLabel: `Total Spent (${this.window.toUpperCase()})`,
-          primaryFormat: (v) => `${formatMoney(v)} ₿`,
-          secondaryFormat: (v) => (v > 0 ? `${formatInt(v)} PP` : ''),
-          list: tPeriod.top_buyers || tPeriod.top_buyers_money || [],
-        };
-      }
+    const all = this.scope === 'all', selling = this.metric === 'live_sell', buying = ['live_buy', 'trade_buyers'].includes(this.metric);
+    const pp = all ? 1 : store.getItemMeta(this.selectedItem).pp;
+    const source = (all ? this.data?.global_pp : this.data?.by_item?.[this.selectedItem]) || {};
+    const money = value => `${formatMoney(value)} ₿`, goods = value => pp > 0 ? `${formatInt(value * pp)} PP` : pieces(value);
+    if (this.isTradesMetric()) {
+      const period = source.trades?.[this.window] || {}, side = buying ? 'top_buyers' : 'top_sellers';
       return {
-        primaryLabel: `Total Earned (${this.window.toUpperCase()})`,
-        primaryFormat: (v) => `${formatMoney(v)} ₿`,
-        secondaryFormat: (v) => (v > 0 ? `${formatInt(v)} PP` : ''),
-        list: tPeriod.top_sellers || tPeriod.top_sellers_money || [],
+        label: `${buying ? 'Spent' : 'Earned'} (${WINDOWS[this.window]})`,
+        list: period[side] || period[`${side}_money`] || [],
+        main: entry => money(entry.value),
+        sub: entry => entry.sub_value > 0 ? goods(entry.sub_value) : '',
       };
     }
-
-    // Specific Item Scope
-    const itemMeta = store.getItemMeta(this.selectedItem);
-    const block = (this.data.by_item && this.data.by_item[this.selectedItem]) || {};
-    if (this.metric === 'live_sell') {
-      return {
-        primaryLabel: itemMeta.pp > 0 ? `${itemMeta.short || itemMeta.name} Supply (PP)` : `${itemMeta.short || itemMeta.name} (Units)`,
-        primaryFormat: (v) =>
-          itemMeta.pp > 0 ? `${formatInt(v * itemMeta.pp)} PP` : fmtPcs(v),
-        secondaryFormat: (v, entry) =>
-          itemMeta.pp > 1
-            ? `${fmtPcs(entry?.value)} (${formatPct(v, 1)})`
-            : `${formatPct(v, 1)} share`,
-        list: block.live_depth?.top_sellers || [],
-      };
-    }
-    if (this.metric === 'live_buy') {
-      return {
-        primaryLabel: `${itemMeta.short || itemMeta.name} Bids (₿)`,
-        primaryFormat: (v) => `${formatMoney(v)} ₿`,
-        secondaryFormat: (v) =>
-          itemMeta.pp > 0 ? `${formatInt(v * itemMeta.pp)} PP` : fmtPcs(v),
-        list: block.live_depth?.top_buyers || [],
-      };
-    }
-
-    const tPeriod = (block.trades && block.trades[this.window]) || {};
-    const isBuy = this.metric === 'trade_buyers';
-    const list = isBuy
-      ? tPeriod.top_buyers || tPeriod.top_buyers_money || []
-      : tPeriod.top_sellers || tPeriod.top_sellers_money || [];
-
+    const list = source.live_depth?.[(selling ? 'top_sellers' : 'top_buyers') + (all ? '_pp' : '')] || [];
+    if (!selling) return { label: 'In orders (₿)', list, main: entry => money(entry.value), sub: entry => entry.sub_value > 0 ? goods(entry.sub_value) : '' };
     return {
-      primaryLabel: isBuy
-        ? `Spent on ${itemMeta.short || itemMeta.name} (${this.window.toUpperCase()})`
-        : `Earned on ${itemMeta.short || itemMeta.name} (${this.window.toUpperCase()})`,
-      primaryFormat: (v) => `${formatMoney(v)} ₿`,
-      secondaryFormat: (v) =>
-        itemMeta.pp > 0 ? `${formatInt(v * itemMeta.pp)} PP` : fmtPcs(v),
+      label: `On sale (${pp > 0 ? 'PP' : 'pcs'})`,
       list,
+      main: entry => goods(entry.value),
+      sub: entry => all ? (entry.sub_value > 0 && entry.sub_value !== entry.value ? pieces(entry.sub_value) : '') :
+        `${pp > 1 ? `${pieces(entry.value)} · ` : ''}${formatPct(entry.sub_value, 1)}${this.mobile.matches ? '' : ' of all'}`,
     };
   }
 
+  // ---- Drawing ---------------------------------------------------------------------------------
+
   render() {
     if (!this.mountEl || !this.data) return;
-
-    const prodLines = store.meta && store.meta.production_lines;
-    const orderedRef = prodLines ? Object.values(prodLines).flat() : CANONICAL_LINE_ORDER;
-    const orderIdx = new Map(orderedRef.map((c, idx) => [c, idx]));
-
-    const allItemCodes = Object.keys((store.meta && store.meta.items) || {}).sort((a, b) => {
-      const idxA = orderIdx.has(a) ? orderIdx.get(a) : 999;
-      const idxB = orderIdx.has(b) ? orderIdx.get(b) : 999;
-      if (idxA !== idxB) return idxA - idxB;
-      return (store.getItemMeta(a)?.name || a).localeCompare(store.getItemMeta(b)?.name || b);
-    });
-    const itemPillsHtml = allItemCodes
-      .map((code) => {
-        const m = store.getItemMeta(code);
-        const isActive = this.scope === 'item' && this.selectedItem === code;
-        return `
-          <button
-            type="button"
-            class="lb-item-chip ${isActive ? 'active' : ''}"
-            data-select-item="${escapeHtml(code)}"
-          >
-            <img src="assets/${escapeHtml(code)}.webp" alt="" class="lb-chip-icon" />
-            <span>${escapeHtml(m.short || m.name)}</span>
-          </button>
-        `;
-      })
-      .join('');
-
-    const activeBoard = this.getActiveLeaderboardList();
-    const allItemsSubNote =
-      this.metric === 'live_sell'
-        ? `<span class="count-tag">(excl. Cases &amp; Scraps)</span>`
-        : '';
-
-    const selectedMeta = this.scope === 'item' ? store.getItemMeta(this.selectedItem) : null;
-    const mobileToggleLabel =
-      this.scope === 'item' && selectedMeta
-        ? `<img src="assets/${escapeHtml(this.selectedItem)}.webp" alt="" class="lb-chip-icon" /><span>Item: <strong>${escapeHtml(selectedMeta.name)}</strong></span>`
-        : `<span>🌐 Item: <strong>All Items</strong></span>`;
-
-    this.mountEl.innerHTML = `
-      <!-- Clean Multi-Row Filter Bar (2x2 metrics + collapsible item picker on mobile) -->
-      <div class="table-card lb-filter-card">
-        <!-- Row 1: 4 Ranking Metrics + Time Window (for Trades) -->
-        <div class="lb-filter-top-row">
-          <div class="lb-metrics-grid">
-            <button type="button" class="filter-pill ${this.metric === 'live_sell' ? 'active' : ''}" data-lb-metric="live_sell">
-              🏷️ Live Sell
-            </button>
-            <button type="button" class="filter-pill ${this.metric === 'live_buy' ? 'active' : ''}" data-lb-metric="live_buy">
-              🛒 Live Buy
-            </button>
-            <button type="button" class="filter-pill ${this.metric === 'trade_buyers' ? 'active' : ''}" data-lb-metric="trade_buyers">
-              🛒 Top Buyers (₿)
-            </button>
-            <button type="button" class="filter-pill ${this.metric === 'trade_sellers' ? 'active' : ''}" data-lb-metric="trade_sellers">
-              🏷️ Top Sellers (₿)
-            </button>
-          </div>
-
-          ${
-            this.isTradesMetric()
-              ? `
-              <div class="lb-window-pills">
-                <button type="button" class="filter-pill ${this.window === '24h' ? 'active' : ''}" data-lb-window="24h">24H</button>
-                <button type="button" class="filter-pill ${this.window === '7d' ? 'active' : ''}" data-lb-window="7d">7D</button>
-                <button type="button" class="filter-pill ${this.window === '30d' ? 'active' : ''}" data-lb-window="30d">30D</button>
-                <button type="button" class="filter-pill ${this.window === 'all' ? 'active' : ''}" data-lb-window="all">All Time</button>
-                ${this.renderPeriodBadge(this.window)}
-              </div>`
-              : ''
-          }
-        </div>
-
-        <!-- Mobile Collapsible Item Picker Toggle -->
-        <button type="button" class="lb-mobile-item-toggle ${this.mobileItemsOpen ? 'open' : ''}" data-toggle-lb-items="1">
-          <span class="lb-mobile-toggle-left">${mobileToggleLabel}</span>
-          <span class="lb-mobile-toggle-caret">${this.mobileItemsOpen ? '▲ Hide' : '▼ Filter'}</span>
-        </button>
-
-        <!-- Row 2+: Alphabetical Commodity Pills (always visible on desktop, collapsible on mobile) -->
-        <div class="lb-items-grid ${this.mobileItemsOpen ? 'mobile-open' : ''}">
-          <button
-            type="button"
-            class="lb-item-chip ${this.scope === 'all' ? 'active' : ''}"
-            data-scope="all"
-          >
-            <span>🌐 All Items</span>
-            ${allItemsSubNote}
-          </button>
-          ${itemPillsHtml}
-        </div>
+    const items = store.meta?.items || {}, order = Object.values(store.meta?.production_lines || {}).flat();
+    const place = code => (order.indexOf(code) + 1 || 999), name = code => store.getItemMeta(code).name;
+    const codes = Object.keys(items).sort((a, b) => place(a) - place(b) || name(a).localeCompare(name(b)));
+    const mobile = this.mobile.matches, all = this.scope === 'all', board = this.getActiveLeaderboardList();
+    this.mountEl.innerHTML = `<div class="table-top">
+        <div class="segments lb-boards" role="group" aria-label="Leaderboard">${Object.entries(BOARDS).map(([key, [long, short]]) =>
+          `<button type="button" data-lb-metric="${key}" aria-pressed="${key === this.metric}" aria-label="${long}">${mobile ? short : long}</button>`).join('')}</div>
+        <label class="item-pick ${all ? 'no-icon' : ''}">${all ? '' : `<img src="assets/${escapeHtml(this.selectedItem)}.webp" width="22" height="22" alt="">`}
+          <select data-lb-items aria-label="Item"><option value="all">All items</option>${codes.map(code =>
+            `<option value="${escapeHtml(code)}" ${!all && code === this.selectedItem ? 'selected' : ''}>${escapeHtml(name(code))}</option>`).join('')}</select></label>
+        ${this.isTradesMetric() ? `<div class="segments" role="group" aria-label="Period">${Object.entries(WINDOWS).map(([key, label]) =>
+          `<button type="button" data-lb-window="${key}" aria-pressed="${key === this.window}">${label}</button>`).join('')}</div>${this.renderPeriodBadge(this.window)}` : ''}
+        ${all && this.metric === 'live_sell' ? '<small class="table-note">Without cases and scraps: they have no PP</small>' : ''}
       </div>
-
-      <!-- Leaderboard Table Card (Starts directly with table header, no extra banner) -->
       <div class="table-card">
-        <table class="terminal-table lb-table ${this.scope === 'all' ? 'lb-scope-all' : 'lb-scope-item'}">
-          <thead>
-            <tr>
-              <th style="width:46px;text-align:center">#</th>
-              <th style="text-align:left">Participant</th>
-              ${this.scope === 'all' ? '<th class="desktop-only-col" style="width:32%;text-align:left">Top Items</th>' : ''}
-              <th class="lb-val-col" style="text-align:right">${escapeHtml(activeBoard.primaryLabel)}</th>
-            </tr>
-          </thead>
-          <tbody data-role="lb-tbody">
-            ${this.renderLeaderboardRows(activeBoard)}
-          </tbody>
+        <table class="terminal-table lb-table ${all ? 'lb-scope-all' : 'lb-scope-item'}">
+          <thead><tr><th style="width:46px;text-align:center">#</th><th style="text-align:left">Participant</th>
+            ${all && !mobile ? '<th style="width:32%;text-align:left">Top items</th>' : ''}
+            <th class="lb-val-col" style="text-align:right">${board.label}</th></tr></thead>
+          <tbody>${this.renderLeaderboardRows(board)}</tbody>
         </table>
-      </div>
-    `;
-
-    this.bindEvents();
+      </div>`;
   }
 
   renderTopItemsPreview(entry) {
     const breakdown = entry.by_item || [];
-    if (!breakdown.length) return '<span class="text-muted mono" style="font-size:0.74rem">—</span>';
+    if (!breakdown.length) return '<span class="text-muted mono" style="font-size:max(11px,0.74rem)">—</span>';
 
     const usePp = this.metric === 'live_sell';
     const scored = breakdown
@@ -366,175 +264,145 @@ export class LeaderboardsView {
   }
 
   renderLeaderboardRows(board) {
-    const isMobile = this.mobile.matches;
-    const colSpan = this.scope === 'all' && !isMobile ? 4 : 3;
-    const list = board.list || [];
-    if (!list.length) {
-      return `
-        <tr>
-          <td colspan="${colSpan}" class="text-center text-muted" style="padding:28px">
-            No participants found for this leaderboard filter.
-          </td>
-        </tr>
-      `;
+    const items = this.scope === 'all' && !this.mobile.matches, columns = items ? 4 : 3;
+    if (!board.list.length) return `<tr><td colspan="${columns}" class="text-center text-muted" style="padding:28px">Nobody here for this choice.</td></tr>`;
+    return board.list.slice(0, 25).map((entry, i) => {
+      const key = String(entry.id || i), open = this.expandedRows.has(key), sub = board.sub(entry);
+      return `<tr tabindex="0" aria-expanded="${open}" class="item-row ${open ? 'expanded' : ''}" data-lb-row="${escapeHtml(key)}">
+          <td class="text-center"><span class="rank-badge ${i < 3 ? `rank-${i + 1}` : ''}">#${i + 1}</span></td>
+          <td><div class="lb-participant-cell"><span class="expand-caret">▶</span>${renderEntityInline(entry, true)}</div></td>
+          ${items ? `<td>${this.renderTopItemsPreview(entry)}</td>` : ''}
+          <td class="text-right"><span class="metric-primary text-buy">${board.main(entry)}</span>${sub ? `<span class="metric-sub">${sub}</span>` : ''}</td>
+        </tr>${open ? `<tr class="drawer-row"><td colspan="${columns}"><div class="drawer-container">${this.renderBreakdown(key, entry)}</div></td></tr>` : ''}`;
+    }).join('');
+  }
+
+  // ---- One participant -------------------------------------------------------------------------
+
+  /** Items of a participant with everything the two layouts need. */
+  breakdown(entry) {
+    const rows = entry.by_item || [], total = rows.reduce((sum, b) => sum + (Number(b.money) || 0), 0);
+    return rows.map(b => {
+      const meta = store.getItemMeta(b.item), units = Number(b.units) || 0;
+      const orders = this.isByDay() ? [] : (b.orders || []).map(o => ({ price: Number(o.price ?? o.p), units: Number(o.quantity ?? o.q) })).filter(o => o.units > 0);
+      const share = total > 0 ? (b.money / total) * 100 : 0;
+      return {
+        code: b.item, meta, units, orders, money: Number(b.money) || 0, average: b.avg_price,
+        pp: b.pp > 0 ? b.pp : meta.pp > 0 ? units * meta.pp : 0,
+        share: share > 0 && share < 1 ? '&lt;1%' : `${Math.round(share)}%`,
+        // One price that equals the average tells nothing new
+        more: this.isByDay() || orders.length > 1,
+      };
+    });
+  }
+
+  /** The item with its prices in view. A computer always shows one, a phone waits for a tap. */
+  openItem(key, rows) {
+    if (this.openItems.has(key)) return this.openItems.get(key);
+    return !this.mobile.matches || (this.scope === 'item' && rows[0].more) ? rows[0].code : null;
+  }
+
+  renderBreakdown(key, entry) {
+    const rows = this.breakdown(entry);
+    if (!rows.length) return '<p class="text-muted">No items to show.</p>';
+    const open = this.openItem(key, rows), id = `data-lb-key="${escapeHtml(key)}"`;
+    const image = (code, size) => `<img src="assets/${escapeHtml(code)}.webp" width="${size}" height="${size}" alt="" loading="lazy">`;
+    if (this.mobile.matches) {
+      return `<div class="lb-items">${rows.map(x => {
+        const on = open === x.code && x.more, tag = x.more ? 'button' : 'div';
+        return `<${tag} class="lb-item" ${x.more ? `type="button" ${id} data-lb-item="${escapeHtml(x.code)}" aria-expanded="${on}"` : ''}>${image(x.code, 26)}
+          <b>${renderItemName(x.meta)}</b><strong>${formatMoney(x.money)} ₿</strong>
+          <small>${x.pp ? `${formatInt(x.pp)} PP` : pieces(x.units)}${x.pp && x.pp !== x.units ? ` · ${pieces(x.units)}` : ''}</small><small>avg ${formatPrice(x.average)}</small>
+          <i>${x.more ? (on ? '▾' : '▸') : ''}</i></${tag}>${on ? `<div class="lb-more">${this.renderMore(key, entry, x)}</div>` : ''}`;
+      }).join('')}</div>`;
     }
+    const chosen = rows.find(x => x.code === open) || rows[0];
+    return `<div class="lb-split"><table class="fact-table lb-facts"><thead><tr><th>Item</th><th>PP</th><th>Pieces</th><th>Average price</th><th>Value</th><th>Share</th></tr></thead><tbody>${
+      rows.map(x => `<tr tabindex="0" ${id} data-lb-item="${escapeHtml(x.code)}" ${x === chosen ? 'class="on" aria-current="true"' : ''}>
+        <td>${image(x.code, 22)}${escapeHtml(x.meta.name)}</td><td>${x.pp ? formatInt(x.pp) : '<span class="text-muted">–</span>'}</td><td>${formatInt(x.units)}</td>
+        <td>${formatPrice(x.average)}</td><td class="text-btc">${formatMoney(x.money)} ₿</td><td class="text-muted">${x.share}</td></tr>`).join('')}</tbody></table>
+      <div>${this.renderMore(key, entry, chosen)}</div></div>`;
+  }
 
-    const rowsHtml = [];
-    list.slice(0, 25).forEach((entry, idx) => {
-      const rank = idx + 1;
-      const rowKey = `${entry.id || idx}`;
-      const isExpanded = this.expandedRows.has(rowKey);
-      const rankClass = rank <= 3 ? `rank-${rank}` : '';
+  renderMore(key, entry, x) {
+    const head = (text, columns = '') => `<div class="lb-head">${this.mobile.matches ? '' : `<b>${escapeHtml(x.meta.name)}</b>`}<span>${text}</span>${columns}</div>`;
+    if (!this.isByDay()) {
+      if (!x.orders.length) return head('No prices to show.');
+      if (x.orders.length === 1) return head(`all at ${formatPrice(x.orders[0].price)} ₿`);
+      const prices = x.orders.map(o => o.price);
+      return head(`${prices.length} prices, ${formatPrice(Math.min(...prices))} – ${formatPrice(Math.max(...prices))}`, '<small>pcs</small>') + this.renderPrices(key, x);
+    }
+    if (this.days === false) return head('Daily details are not available right now.');
+    if (!this.days) return head('Loading days…');
+    const days = this.daysOf(entry.id, x);
+    if (!days.length) return head('No daily details for this item.');
+    const top = Math.max(1, ...days.filter(d => d.date).map(d => d.units));
+    return `${head('by day')}<table class="ladder"><thead><tr><th>Day</th><th></th><th>pcs</th><th>avg price</th></tr></thead><tbody>${days.map(d =>
+      `<tr><td>${d.label}</td><td>${d.date ? `<i style="width:${Math.max(1, (d.units / top) * 100).toFixed(1)}%"></i>` : ''}</td><td>${formatInt(d.units)}</td><td>${formatPrice(d.money / d.units)}</td></tr>`).join('')}</tbody></table>`;
+  }
 
-      const primaryStr = board.primaryFormat(entry.value, entry);
-      const secondaryStr = board.secondaryFormat(entry.sub_value, entry);
+  renderPrices(key, x) {
+    const full = this.allPrices.has(`${key} ${x.code}`), sorted = [...x.orders].sort((a, b) => b.units - a.units), top = sorted[0];
+    const shown = (full ? sorted : sorted.slice(0, PRICE_LIMIT)).sort((a, b) => b.price - a.price);
+    return `<table class="ladder"><tbody>${shown.map(o => `<tr class="${o === top ? 'top' : ''}"><td>${formatPrice(o.price)}</td>
+      <td><i style="width:${Math.max(1, (o.units / top.units) * 100).toFixed(1)}%"></i></td><td>${formatInt(o.units)}</td></tr>`).join('')}</tbody></table>
+      ${sorted.length > PRICE_LIMIT ? `<button type="button" class="quiet" data-lb-key="${escapeHtml(key)}" data-lb-prices="${escapeHtml(x.code)}">${
+        full ? `Show the ${PRICE_LIMIT} largest` : `Show all ${sorted.length} prices`}</button>` : ''}`;
+  }
 
-      rowsHtml.push(`
-        <tr tabindex="0" aria-expanded="${isExpanded}" class="item-row ${isExpanded ? 'expanded' : ''}" data-lb-row="${escapeHtml(rowKey)}">
-          <td class="text-center">
-            <span class="rank-badge ${rankClass}">#${rank}</span>
-          </td>
-          <td>
-            <div class="lb-participant-cell">
-              <span class="expand-caret">▶</span>
-              ${renderEntityInline(entry, true)}
-            </div>
-          </td>
-          ${this.scope === 'all' ? `<td class="desktop-only-col">${this.renderTopItemsPreview(entry)}</td>` : ''}
-          <td class="text-right">
-            <span class="metric-primary text-buy">${escapeHtml(primaryStr)}</span>
-            ${secondaryStr ? `<span class="metric-sub">${escapeHtml(secondaryStr)}</span>` : ''}
-          </td>
-        </tr>
-      `);
+  /**
+   * Days of the chosen period, newest first. All time reaches further back than the file,
+   * so the rest becomes one line and the pieces still add up to the total. It can be the only line.
+   */
+  daysOf(id, x) {
+    const rows = this.days?.participants?.[id]?.[this.metric === 'trade_buyers' ? 'buy' : 'sell']?.[x.code] || [];
+    const { start_date: start = '', end_date: end = '' } = this.data.periods_info?.[this.window] || {};
+    const days = rows.map(([index, units, money]) => ({ date: this.days.days[index], units, money }))
+      .filter(d => d.date >= start && d.date <= end && d.units > 0)
+      .map(d => ({ ...d, label: formatDateShort(d.date) })).reverse();
+    if (this.window === 'all') {
+      const units = x.units - days.reduce((sum, d) => sum + d.units, 0), money = x.money - days.reduce((sum, d) => sum + d.money, 0);
+      if (units > 0 && money > 0) days.push({ label: 'Earlier', units, money });
+    }
+    return days;
+  }
 
-      if (isExpanded) {
-        rowsHtml.push(this.renderParticipantBreakdown(entry, colSpan));
+  /** Loaded once, for an open row of a longer period. */
+  async loadDays() {
+    if (this.days || !this.isByDay() || !this.expandedRows.size || this.daysFor === this.data) return;
+    const data = this.daysFor = this.data;
+    let days = false;
+    try { days = await store.fetchSlice(DAYS_FILE, this.freshDays); } catch { /* The text in the row says so */ }
+    if (data !== this.data) return;
+    this.daysFor = null;
+    this.days = days;
+    if (days) this.freshDays = false;
+    keepPlace(this.mountEl, () => this.render());
+  }
+
+  // ---- Events ----------------------------------------------------------------------------------
+
+  onClick(target) {
+    const metric = target.closest('[data-lb-metric]'), period = target.closest('[data-lb-window]');
+    const prices = target.closest('[data-lb-prices]'), item = target.closest('[data-lb-item]'), row = target.closest('[data-lb-row]');
+    if (metric || period) {
+      if (metric) this.metric = metric.dataset.lbMetric;
+      else this.window = period.dataset.lbWindow;
+      this.closeRows();
+    } else if (prices) {
+      const id = `${prices.dataset.lbKey} ${prices.dataset.lbPrices}`;
+      if (!this.allPrices.delete(id)) this.allPrices.add(id);
+    } else if (item) {
+      const { lbKey: key, lbItem: code } = item.dataset;
+      this.openItems.set(key, this.mobile.matches && item.getAttribute('aria-expanded') === 'true' ? null : code);
+    } else if (row && !target.closest('a')) {
+      const key = row.dataset.lbRow;
+      if (!this.expandedRows.delete(key)) {
+        this.expandedRows.add(key);
+        this.days ||= null; // Try again after a failure
+        this.loadDays();
       }
-    });
-
-    return rowsHtml.join('');
-  }
-
-  renderParticipantBreakdown(entry, colSpan = 3) {
-    const breakdown = entry.by_item || [];
-    if (!breakdown.length) {
-      return `
-        <tr class="drawer-row">
-          <td colspan="${colSpan}">
-            <div class="drawer-container">
-            <div class="lb-drawer-head"><strong style="overflow-wrap:anywhere">${escapeHtml(entry.name || 'Unknown')}</strong>
-            ${this.scope === 'item' ? store.watchButton(this.selectedItem) : ''}</div>
-              <span class="text-muted">No per-commodity breakdown available.</span>
-            </div>
-          </td>
-        </tr>
-      `;
-    }
-
-    const cardsHtml = breakdown
-      .map((b) => {
-        const code = b.item;
-        const meta = store.getItemMeta(code);
-        const ordersHtml = renderTierPills(b.orders, 6);
-
-        const itemPp =
-          b.pp > 0 ? b.pp : meta.pp > 0 ? (Number(b.units) || 0) * meta.pp : 0;
-        const showPcs = itemPp === 0 || (meta.pp > 1 && b.units > 0 && b.units !== itemPp);
-
-        return `
-          <div class="lb-commodity-card">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
-              <div style="display:flex;align-items:center;gap:6px">
-                <img src="assets/${escapeHtml(code)}.webp" alt="" style="width:22px;height:22px;object-fit:contain" />
-                <strong style="font-size:0.82rem">${renderItemName(meta)}</strong>
-              </div>
-              ${b.avg_price > 0 ? `<span class="text-muted mono nowrap" style="font-size:0.7rem">~${formatPrice(b.avg_price)} ₿</span>` : ''}
-            </div>
-            <div class="mono lb-commodity-stats">
-              <span class="lb-commodity-vol">
-                ${itemPp > 0 ? `<span class="text-pp">${formatInt(itemPp)} PP</span>` : ''}
-                ${showPcs ? `<span class="text-secondary">${fmtPcs(b.units)}</span>` : ''}
-              </span>
-              ${b.money > 0 ? `<span class="text-btc nowrap">${formatMoney(b.money)} ₿</span>` : ''}
-            </div>
-            ${ordersHtml ? `<div class="order-pills-row">${ordersHtml}</div>` : ''}
-          </div>
-        `;
-      })
-      .join('');
-
-    return `
-      <tr class="drawer-row">
-        <td colspan="${colSpan}">
-          <div class="drawer-container">
-            <div class="lb-drawer-head"><strong style="overflow-wrap:anywhere">${escapeHtml(entry.name || 'Unknown')}</strong>
-            ${this.scope === 'item' ? store.watchButton(this.selectedItem) : ''}</div>
-            <div class="top3-strip-label">
-              <span>Commodity Breakdown (${breakdown.length} item${breakdown.length > 1 ? 's' : ''})</span>
-            </div>
-            <div class="lb-breakdown-grid">
-              ${cardsHtml}
-            </div>
-          </div>
-        </td>
-      </tr>
-    `;
-  }
-
-  bindEvents() {
-    this.mountEl.querySelectorAll('[data-toggle-lb-items]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.mobileItemsOpen = !this.mobileItemsOpen;
-        this.render();
-      });
-    });
-
-    this.mountEl.querySelectorAll('[data-scope]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.scope = btn.dataset.scope;
-        this.mobileItemsOpen = false;
-        this.expandedRows.clear();
-        this.render();
-      });
-    });
-
-    this.mountEl.querySelectorAll('[data-select-item]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.scope = 'item';
-        this.selectedItem = btn.dataset.selectItem;
-        this.mobileItemsOpen = false;
-        this.expandedRows.clear();
-        this.render();
-      });
-    });
-
-    this.mountEl.querySelectorAll('[data-lb-metric]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.metric = btn.dataset.lbMetric;
-        this.expandedRows.clear();
-        this.render();
-      });
-    });
-
-    this.mountEl.querySelectorAll('[data-lb-window]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.window = btn.dataset.lbWindow;
-        this.expandedRows.clear();
-        this.render();
-      });
-    });
-
-    this.mountEl.querySelectorAll('[data-lb-row]').forEach((row) => {
-      row.addEventListener('click', () => {
-        const key = row.dataset.lbRow;
-        if (this.expandedRows.has(key)) {
-          this.expandedRows.delete(key);
-        } else {
-          this.expandedRows.add(key);
-        }
-        this.render();
-      });
-    });
+    } else return;
+    this.update(metric || period || prices || item || row);
   }
 }

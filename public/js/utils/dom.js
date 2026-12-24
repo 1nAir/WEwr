@@ -43,6 +43,14 @@ export function renderKeepingFocus(root, control, render) {
 }
 
 
+/** Writes view choices into the address without a new history entry. `null` removes a name. */
+export function syncParams(values) {
+  const [path, query] = location.hash.split('?'), params = new URLSearchParams(query);
+  for (const [name, value] of Object.entries(values)) value == null ? params.delete(name) : params.set(name, value);
+  const next = path + (params.size ? '?' + params : '');
+  if (next !== location.hash) history.replaceState(null, '', next);
+}
+
 /** Swapping data must not pull a chart, a list or a text field from under the user. */
 let touching = false, selectUsed = 0;
 if (typeof document !== 'undefined') {

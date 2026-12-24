@@ -41,30 +41,33 @@ export const GUIDE_TITLES = {
 
 export const GUIDE_CONTENT = {
   profitability: `
-    <div style="display:flex;flex-direction:column;gap:8px;font-size:0.83rem">
-      <div><strong class="text-pp">Min ₿/PP (Fast Trade)</strong> — Net profit per 1 PP when buying raw materials from Top-3 Sell orders (Ask) and selling product into Top-3 Buy orders (Bid).</div>
-      <div><strong class="text-buy">Max ₿/PP (Own Orders)</strong> — Net profit per 1 PP when buying raw materials via Top-3 Buy orders (Bid) and selling product via Top-3 Sell orders (Ask).</div>
+    <div style="display:flex;flex-direction:column;gap:8px;font-size:max(11px,0.83rem)">
+      <div><strong class="text-pp">Min ₿/PP · Right now</strong> — Net profit for 1 PP when you buy raw materials from the 3 best sell orders (Ask) and sell the product to the 3 best buy orders (Bid).</div>
+      <div><strong class="text-buy">Max ₿/PP · With own orders</strong> — Net profit for 1 PP when your own orders get filled: raw materials at the Bid, the product at the Ask.</div>
+      <div><strong class="text-btc">₿/day</strong> — Enter the PP you spend on production in a day. The site multiplies it by Min and Max and remembers it on this device. Taxes and wages are not included.</div>
       <div><strong class="text-btc">24h Price Forecast (↑↑ / ↑ / • / ↓ / ↓↓)</strong> — Directional price pressure forecast combining Buy Pressure against its last 72 hours, 24h order flow, 7-day mean reversion, 3-day company production change (ΔPP/hr), and relative margin. Open any row for the factors, or <strong>Analytics → Signals</strong> for the 6h signal, walls and volume.</div>
     </div>
   `,
   orderbook: `
-    <div style="display:flex;flex-direction:column;gap:8px;font-size:0.83rem">
-      <div><strong class="text-buy">⚖️ Buy Pressure (%)</strong> — Distance-weighted Order Book Imbalance (<code>H = 1%</code> half-life from Best Bid / Best Ask). Orders near the spread carry the highest weight (<code>0% → 100%</code>, <code>1% → 50%</code>, <code>2% → 25%</code>), measuring near-term buying vs selling pressure.</div>
-      <div><strong class="text-buy">🟢 Buy Depth (Bids)</strong> — Active buy orders sorted by total ₿ locked on the market. Select any price row to simulate selling into buy orders down to that price.</div>
-      <div><strong class="text-sell">🔴 Sell Depth (Asks)</strong> — Active sell orders sorted by total PP listed on the market. Select any price row to simulate buying out the market up to that price.</div>
-      <div class="text-muted" style="font-size:0.78rem">Extreme orders (≥2x Ask or &lt;0.5x Bid) are grouped at the bottom of the ladder.</div>
+    <div style="display:flex;flex-direction:column;gap:8px;font-size:max(11px,0.83rem)">
+      <div><strong class="text-buy">Buy Pressure (%)</strong> — Distance-weighted Order Book Imbalance (<code>H = 1%</code> half-life from Best Bid / Best Ask). Orders near the spread carry the highest weight (<code>0% → 100%</code>, <code>1% → 50%</code>, <code>2% → 25%</code>), measuring near-term buying vs selling pressure.</div>
+      <div><strong class="text-buy">Buy orders</strong> — Money in active buy orders. Press a price to see what you get if you sell down to it.</div>
+      <div><strong class="text-sell">Sell orders</strong> — Goods in active sell orders. Press a price to see what you pay if you buy up to it.</div>
+      <div class="text-muted" style="font-size:max(11px,0.78rem)">Orders far from the market (from 2× the Ask, under half of the Bid) are one line at the bottom.</div>
     </div>
   `,
   trades: `<p>24h rolls with the scan. 7D and 30D use complete UTC days. Changes compare equal windows only when both are available. PP excludes cases. Switch to pcs to compare all items.</p>
-    <div style="display:flex;flex-direction:column;gap:8px;font-size:0.83rem">
-      <div><strong>VWAP (₿)</strong> — Volume-Weighted Average Price (<code>Total ₿ Turnover ÷ Total Units</code>).</div>
-      <div><strong class="text-btc">★ POC</strong> — Point of Control: the price tier with the largest traded volume.</div>
+    <div style="display:flex;flex-direction:column;gap:8px;font-size:max(11px,0.83rem)">
+      <div><strong>VWAP (₿)</strong> — Average price weighted by volume (<code>turnover ÷ pieces</code>).</div>
+      <div><strong class="text-btc">POC</strong> — The price with the largest traded volume.</div>
+      <div><strong>Where it traded</strong> — Share of the volume by price. The amber bar is the busiest range. The rarest 1% on each side is in “over” and “under”.</div>
     </div>
   `,
   leaderboards: `
-    <div style="display:flex;flex-direction:column;gap:8px;font-size:0.83rem">
-      <div><strong class="text-pp">Live Sell / Live Buy</strong> — Top-25 holders of active market orders right now.</div>
-      <div><strong class="text-btc">Top Buyers / Top Sellers (₿)</strong> — Top-25 traders by completed trade volume (₿) for the selected time window.</div>
+    <div style="display:flex;flex-direction:column;gap:8px;font-size:max(11px,0.83rem)">
+      <div><strong class="text-pp">Selling now / Buying now</strong> — 25 participants with the largest active orders.</div>
+      <div><strong class="text-btc">Top buyers / Top sellers</strong> — 25 participants with the largest completed trades in the chosen period.</div>
+      <div>Open a participant to see their items. Active orders and the last 24 hours show every price, the amber bar is the largest. Longer periods show pieces and the average price by day.</div>
     </div>
   `,
   favorites: `<p>Each card shows the price, its change over the chosen range and how both signals lean. Open a card for the chart, buy pressure and the time needed to clear the walls. Bid is what buyers offer now, Ask is what sellers want. Your choice of items stays on this device.</p>`,
@@ -89,7 +92,7 @@ export const GUIDE_CONTENT = {
       <div>A volume spike means the last hour was at least 3× the 24h hourly average and at least 5,000 ₿.</div>
     </details>`,
   companies: `
-    <div style="display:flex;flex-direction:column;gap:8px;font-size:0.83rem">
+    <div style="display:flex;flex-direction:column;gap:8px;font-size:max(11px,0.83rem)">
       <div><strong>Scope</strong> — Includes all active (non-disabled) companies owned by players of <strong>Level 15+</strong>.</div>
       <div><strong class="text-pp">Output (PP/hr)</strong> — Hourly production in Production Points (<code>Automated Engine + Employees</code>).</div>
       <div><strong class="text-btc">Wages (₿/hr)</strong> — Hourly payroll paid to Employees and Managers.</div>

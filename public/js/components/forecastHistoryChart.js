@@ -15,7 +15,7 @@ const tone = tier => tier > 0 ? 'text-buy' : tier < 0 ? 'text-sell' : 'text-mute
  * One instance serves the screen for its whole life: `mountAt` moves it to a new place.
  */
 export class ForecastHistoryChart {
-  constructor({ item = null, period = '7d', horizon = '24h', onHistory, onStateChange = null }) {
+  constructor({ item = null, period = '3d', horizon = '24h', onHistory, onStateChange = null }) {
     Object.assign(this, { item, period, horizon, onHistory, onStateChange });
     this.title = 'Signal history';
     this.mark = null;       // Selected signal: [ts, kind, tier, mid] of this item and horizon
