@@ -60,6 +60,7 @@ export function validSlice(filename,d) {
         ['m6','m24','z6','z24'].every(f=>Array.isArray(row[f]) && row[f].every(r=>
           Array.isArray(r) && r.length===(f[0]==='m'?4:3) && r.every(v=>v===null || Number.isFinite(v)))))));
   }
+  if (key==='trades') return ['24h','7d','30d','all'].every(p=>items(d.periods?.[p]?.items));
   if (!items(d.items)) return false;
   if (key==='signal_performance') return d.threshold_tenths===5 && Object.values(d.items).every(row=>
     ['6h','24h'].every(h=>Array.isArray(row[h]) && row[h].every(r=>Array.isArray(r) && r.length===15 && integer(r[0]) && ['reg','str','chg'].includes(r[1]))));
@@ -68,6 +69,5 @@ export function validSlice(filename,d) {
       const w=v.walls[side];
       return w===null || (Array.isArray(w) && w.length===2 && Number.isFinite(w[0]) && (w[1]===null || Number.isFinite(w[1])));
     }) && object(v.f6) && object(v.f24));
-  if (key==='trades') return ['24h','7d','30d','all'].every(p=>items(d.periods?.[p]?.items));
   return integer(d.timestamp);
 }

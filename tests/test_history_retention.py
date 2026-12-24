@@ -1,7 +1,7 @@
 import copy
 import unittest
 
-from src import config
+from src import config, market_exports
 from src.storage import Storage
 
 
@@ -196,6 +196,58 @@ class HistoryRetentionAndDownsamplingTests(unittest.TestCase):
         for ts in arch_ts:
             self.assertIn(ts + 6 * 3600, out_set)
             self.assertIn(ts + 24 * 3600, out_set)
+
+
+class SlimExportTests(unittest.TestCase):
+    """public/data has only what the screens read, and the sources stay whole."""
+
+    def entry(self, **row):
+        return {
+            "id": "u1", "name": "Ann", "type": "user", "avatar_url": "a", "profile_url": "p", "updated_at": 5,
+            "value": 20.0, "sub_metric": "units", "sub_value": 10,
+            "by_item": [{"item": "steel", "pretty_name": "Steel", "units": 10, "pp": 100, "money": 20.0, "avg_price": 2.0, **row}],
+        }
+
+    def test_leaderboards_keep_the_shown_lists_and_one_form_of_orders(self):
+        live = self.entry(orders=[{"p": 2.0, "q": 10, "price": 2.0, "quantity": 10}])
+        trade = self.entry(orders=[{"price": 2.0, "quantity": 10}])
+        other = [self.entry(orders=[]), self.entry(orders=[])]
+        periods = {"24h": {"top_buyers": [trade], "top_sellers": [], "top_buyers_money": other, "top_sellers_money": [trade],
+                           "top_buyers_volume": other, "top_sellers_volume": other}}
+        boards = {
+            "timestamp": 7, "periods_info": {"24h": {"days_count": 1}}, "unmanufactured": {"x": 1},
+            "by_item": {"steel": {"live_depth": {"top_sellers": [live], "top_buyers": []}, "trades": periods}},
+            "global_pp": {"live_depth": {"top_sellers_pp": [live], "top_buyers_pp": [live]}, "trades": periods},
+        }
+        before = copy.deepcopy(boards)
+        slim = market_exports.slim_leaderboards(boards)
+        self.assertEqual(boards, before)
+        self.assertEqual(set(slim), {"timestamp", "periods_info", "by_item", "global_pp"})
+        steel = slim["by_item"]["steel"]
+        self.assertEqual(steel["live_depth"]["top_sellers"][0], {
+            "id": "u1", "name": "Ann", "type": "user", "avatar_url": "a", "profile_url": "p", "value": 20.0, "sub_value": 10,
+            "by_item": [{"item": "steel", "units": 10, "pp": 100, "money": 20.0, "avg_price": 2.0, "orders": [{"p": 2.0, "q": 10}]}],
+        })
+        self.assertEqual(set(steel["trades"]["24h"]), {"top_buyers", "top_sellers"})
+        self.assertEqual(steel["trades"]["24h"]["top_buyers"][0]["by_item"][0]["orders"], [{"p": 2.0, "q": 10}])
+        self.assertEqual(len(steel["trades"]["24h"]["top_sellers"]), 1)  # The spare list by money
+        self.assertEqual(set(slim["global_pp"]["live_depth"]), {"top_sellers_pp", "top_buyers_pp"})
+        self.assertEqual(len(slim["global_pp"]["trades"]["24h"]["top_buyers"]), 1)
+
+    def test_trades_keep_facts_and_prices(self):
+        item = {"vwap": 2.0, "poc_price": 2.0, "top_buyers": [1], "top_sellers": [1], "sparkline_vwap": [1],
+                "price_profile": [{"price": 2.0, "units": 3, "pp": 30, "money": 6.0, "share_pct": 100.0, "trades_count": 1}]}
+        front = {"timestamp": 7, "periods": {"24h": {"total_market_tx": 1, "items": {"steel": item}}}}
+        before = copy.deepcopy(front)
+        slim = market_exports.slim_trades(front)
+        self.assertEqual(front, before)
+        self.assertEqual(slim, {"timestamp": 7, "items": {"steel": {}}, "periods": {"24h": {"total_market_tx": 1, "items": {"steel": {
+            "vwap": 2.0, "poc_price": 2.0, "price_profile": [{"price": 2.0, "units": 3, "money": 6.0}]}}}}})
+
+    def test_company_history_leaves_countries_in_the_store(self):
+        full = {"labels": [1], "global": {}, "items": {"steel": {}}, "countries": {"us": {}}, "countries_meta": {"us": {}}}
+        self.assertEqual(market_exports.slim_companies_history(full), {"labels": [1], "global": {}, "items": {"steel": {}}})
+        self.assertIn("countries", full)
 
 
 if __name__ == "__main__":

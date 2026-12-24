@@ -2506,17 +2506,10 @@ class Storage:
         )
 
         # 4. Build trades.json & trades_history.json
-        t_labels = trades_hist.get("labels", [])
         frontend_trades = {
             k: v for k, v in (trades_snap or {}).items()
-            if k not in {"raw_trades", "trade_checkpoints", "trade_scan_started_at"}
+            if k not in {"raw_trades", "trade_checkpoints", "trade_scan_started_at", "items"}
         }
-        if isinstance(frontend_trades.get("items"), dict):
-            frontend_trades["items"] = {
-                c: v
-                for c, v in frontend_trades["items"].items()
-                if c in allowed_market_items
-            }
         if isinstance(frontend_trades.get("periods"), dict):
             frontend_trades["periods"] = {
                 p_key: (
@@ -2535,52 +2528,10 @@ class Storage:
                 for p_key, p_block in frontend_trades["periods"].items()
             }
 
-        # Ensure period-specific Top-3 buyers/sellers in 7d/30d/all are populated
-        lb_by_item = leaderboards.get("by_item", {}) if isinstance(leaderboards, dict) else {}
-        periods_dict = frontend_trades.get("periods", {})
-        for p_key in ("24h", "7d", "30d", "all"):
-            p_block = periods_dict.get(p_key, {})
-            p_items = p_block.get("items", {})
-            for code, it_obj in p_items.items():
-                lb_period = lb_by_item.get(code, {}).get("trades", {}).get(p_key, {})
-                if not lb_period:
-                    continue
-                total_u = float(it_obj.get("total_units") or 0)
-                for role_key in ("top_buyers", "top_sellers"):
-                    lb_list = lb_period.get(role_key, [])
-                    if lb_list:
-                        converted = []
-                        for entry in lb_list[:3]:
-                            by_it = (entry.get("by_item") or [{}])[0]
-                            u_val = int(by_it.get("units", entry.get("sub_value", 0)) or 0)
-                            m_val = round(float(by_it.get("money", entry.get("value", 0.0)) or 0.0), 2)
-                            orders_val = by_it.get("orders", [])
-                            converted.append(
-                                {
-                                    "id": entry.get("id"),
-                                    "name": entry.get("name"),
-                                    "type": entry.get("type"),
-                                    "code": entry.get("code"),
-                                    "avatar_url": entry.get("avatar_url"),
-                                    "profile_url": entry.get("profile_url"),
-                                    "units": u_val,
-                                    "money": m_val,
-                                    "share_pct": round(u_val / total_u * 100, 1) if total_u > 0 else 0.0,
-                                    "orders": orders_val,
-                                }
-                            )
-                        it_obj[role_key] = converted
-
-        # Inject 7d VWAP & volume sparklines per item into trades.json
-        trades_sparklines = {}
-        for code in config.ALL_MARKET_ITEMS:
-            th_item = trades_hist.get("items", {}).get(code, {})
-            trades_sparklines[code] = views.spark(t_labels, {
-                k: th_item.get("hourly_"+k,[]) for k in ("vwap","money","units")})
         views.enrich_trades(frontend_trades, ob_snap)
-        frontend_trades["sparklines_7d"] = trades_sparklines
-
-        Storage._write_json(config.FE_TRADES_FILE, frontend_trades, compact=True)
+        Storage._write_json(
+            config.FE_TRADES_FILE, views.slim_trades(frontend_trades), compact=True
+        )
         Storage._write_json(
             config.FE_TRADES_HISTORY_FILE,
             Storage.export_frontend_history(trades_hist),
@@ -2596,7 +2547,11 @@ class Storage:
                 for c, v in fe_leaderboards["by_item"].items()
                 if c in allowed_market_items
             }
-        Storage._write_json(config.FE_LEADERBOARDS_FILE, fe_leaderboards, compact=True)
+        Storage._write_json(
+            config.FE_LEADERBOARDS_FILE,
+            views.slim_leaderboards(fe_leaderboards),
+            compact=True,
+        )
         if daily:
             Storage._write_json(
                 config.FE_LEADERBOARD_DAYS_FILE,
@@ -2707,7 +2662,7 @@ class Storage:
         )
         Storage._write_json(
             config.FE_COMPANIES_HISTORY_FILE,
-            Storage.export_frontend_history(comp_hist),
+            Storage.export_frontend_history(views.slim_companies_history(comp_hist)),
             compact=True,
         )
         Storage.save_companies_history(comp_hist)

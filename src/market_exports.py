@@ -201,6 +201,86 @@ def enrich_trades(front, ob):
             )
 
 
+def pick(row, keys):
+    return {k: row[k] for k in keys if k in row}
+
+
+# The browser gets only what the screens read. The full data stays in data_store.
+PARTICIPANT = ("id", "name", "type", "code", "avatar_url", "profile_url", "value", "sub_value")
+
+
+def slim_participant(entry):
+    rows = []
+    for row in entry.get("by_item") or []:
+        out = pick(row, ("item", "units", "pp", "money", "avg_price"))
+        out["orders"] = [
+            {"p": o.get("p", o.get("price")), "q": o.get("q", o.get("quantity"))}
+            for o in row.get("orders") or []
+        ]
+        rows.append(out)
+    return {**pick(entry, PARTICIPANT), "by_item": rows}
+
+
+def slim_boards(source, live):
+    def board(lists, name, spare):
+        return [slim_participant(e) for e in lists.get(name) or lists.get(spare) or []]
+
+    depth = source.get("live_depth") or {}
+    return dict(
+        live_depth={name: board(depth, name, "") for name in live},
+        trades={
+            period: {
+                side: board(lists, side, side + "_money")
+                for side in ("top_buyers", "top_sellers")
+            }
+            for period, lists in (source.get("trades") or {}).items()
+        },
+    )
+
+
+def slim_leaderboards(boards):
+    """One list per board. Other orderings of the same people are left out."""
+    out = {
+        k: v for k, v in boards.items() if k not in {"by_item", "global_pp", "unmanufactured"}
+    }
+    out["by_item"] = {
+        code: slim_boards(source, ("top_sellers", "top_buyers"))
+        for code, source in (boards.get("by_item") or {}).items()
+    }
+    out["global_pp"] = slim_boards(
+        boards.get("global_pp") or {}, ("top_sellers_pp", "top_buyers_pp")
+    )
+    return out
+
+
+def slim_trades(front):
+    """Leaderboards show the buyers and sellers, trades_history.json draws the lines."""
+    unused = {"top_buyers", "top_sellers", "sparkline_vwap"}
+
+    def slim(item):
+        out = {k: v for k, v in item.items() if k not in unused}
+        out["price_profile"] = [
+            pick(row, ("price", "units", "money")) for row in item.get("price_profile") or []
+        ]
+        return out
+
+    codes = ((front.get("periods") or {}).get("24h") or {}).get("items") or {}
+    return {
+        **front,
+        # Released copies of the site refuse the file without this list
+        "items": {code: {} for code in codes},
+        "periods": {
+            key: {**p, "items": {c: slim(v) for c, v in (p.get("items") or {}).items()}}
+            for key, p in (front.get("periods") or {}).items()
+        },
+    }
+
+
+def slim_companies_history(history):
+    """The history chart has items only. Countries stay in data_store."""
+    return {k: v for k, v in history.items() if k not in {"countries", "countries_meta"}}
+
+
 def spark(labels, series, days=7, target_points=42):
     if not labels:
         return dict(labels=[], span_hours=0, **{k: [] for k in series})
