@@ -1,23 +1,19 @@
 import { store } from '../store.js';
 import {
   formatInt,
-  formatMoney,
   formatBtcShort,
   formatCompact,
   formatPct,
   escapeHtml,
-  renderItemName,
 } from '../utils/format.js';
-import { observeOnce, renderKeepingFocus, keepPlace, refreshHistory } from '../utils/dom.js';
-import { renderSparklineSvg } from '../components/sparkline.js';
-import { HistoryChartWidget } from '../components/historyChart.js';
+import { keepPlace, renderKeepingFocus, syncParams } from '../utils/dom.js';
+import { ItemTableView } from '../components/itemTable.js';
 
-const COUNTRY_PALETTE = [
-  '#38bdf8', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#f97316',
-  '#22d3ee', '#84cc16', '#f43f5e', '#6366f1', '#14b8a6', '#eab308',
-  '#a855f7', '#fb7185', '#60a5fa', '#34d399', '#fbbf24', '#c084fc',
-  '#4ade80', '#f87171', '#2dd4bf', '#a3e635', '#fb923c', '#94a3b8',
-];
+const COUNTRY_LIMIT = 25, REGION_LIMIT = 10;
+const TABLES = {
+  items: { rowAttr: 'comp-item-row', sortKey: 'companies', sortFields: ['market_vs_prod_pct', 'companies', 'pp_hr', 'wages_hr'], first: 'pp_hr', listWidth: 640 },
+  countries: { rowAttr: 'comp-country-row', sortKey: 'countries', sortFields: ['name', 'companies', 'wages_hr', 'wage_tax_hr'], first: 'wages_hr', listWidth: 600 },
+};
 
 function formatMetric(val) {
   const n = Number(val) || 0;
@@ -59,85 +55,74 @@ function getTradedPctColors(pct) {
 }
 
 /**
- * View Module: Section 3 — Companies (Global Level 15+ Production, Wages & Country/Regional Taxes).
- * Divided into 2 Subtabs:
- *   1. By Items (По предметам)
- *   2. By Countries (По странам + выдвижной блок по регионам)
+ * Companies of players from level 15: output, wages and taxes, by item and by country.
  */
-export class CompaniesView {
+export class CompaniesView extends ItemTableView {
+  historyFile = 'companies_history.json';
+  historyId = 'companies-history-mount';
+
   constructor(mountEl) {
-    this.mountEl = mountEl;
-    this.data = null;
-    this.historyData = null;
-    this.subtab = 'items'; // 'items' | 'countries'
-    this.countrySearchQuery = '';
-    this.hideEmptyCountries = true;
-
-    // Sorting state per subtab
-    this.itemSortField = 'pp_hr'; // 'name' | 'companies' | 'pp_hr' | 'wages_hr'
-    this.itemSortDesc = true;
-
-    this.countrySortField = 'wages_hr'; // 'name' | 'companies' | 'wages_hr' | 'tax_total_hr'
-    this.countrySortDesc = true;
-
-    this.expandedItems = new Set();
+    super(mountEl);
     this.expandedCountries = new Set();
     this.expandedRegionCountries = new Set();
-    this.chartWidget = null;
+    this.country = null; // The chosen country on a wide screen
+    this.countrySearchQuery = '';
+    this.hideEmptyCountries = true;
+    this.allCountries = false;
+    this.useTable('items');
+  }
+
+  /** By Items and By Countries share the code and keep their own order, rows and choice. */
+  useTable(subtab) {
+    this.subtab = subtab;
+    const { first, ...table } = TABLES[subtab];
+    Object.assign(this, table);
+    this.restoreSort(first);
   }
 
   async init(forceRefresh = false, initialSubtab = null) {
-    if (initialSubtab && ['items', 'countries'].includes(initialSubtab)) {
-      this.subtab = initialSubtab;
-    }
+    if (Object.hasOwn(TABLES, initialSubtab || '')) this.useTable(initialSubtab);
     await store.ensureMeta(forceRefresh);
     this.data = await store.fetchSlice('companies.json', forceRefresh);
-    this.historyData = null;
     this.render();
   }
 
   refresh(data) {
     this.data = data;
-    if (!this.chartWidget) this.historyData = null;
     keepPlace(this.mountEl, () => this.render(true));
-    if (this.subtab === 'items') {
-      this.stopHistory = refreshHistory(store, 'companies_history.json',
-        this.mountEl.querySelector('#companies-history-mount'), history => {
-          this.historyData = history;
-          this.chartWidget?.refreshData(history);
-        });
-    } else {
-      store.cache.delete('companies_history.json');
-    }
+    if (this.subtab === 'items') this.refreshChart();
+    else store.cache.delete(this.historyFile);
   }
 
   setSubtab(subtab) {
-    if (!['items', 'countries'].includes(subtab)) return;
-    this.subtab = subtab;
-    if (this.data) {
-      this.render();
-    }
+    if (!Object.hasOwn(TABLES, subtab)) return;
+    this.useTable(subtab);
+    if (this.data) this.render();
+  }
+
+  items() { return (this.subtab === 'items' ? this.data?.by_items : this.data?.by_countries) || {}; }
+  openRows() { return this.subtab === 'items' ? this.expandedItems : this.expandedCountries; }
+  get selected() { return this.subtab === 'items' ? super.selected : this.country; }
+  set selected(code) {
+    if (this.subtab === 'items') super.selected = code;
+    else this.country = code;
+  }
+
+  mineOnly() { return this.subtab === 'items' && super.mineOnly(); }
+  syncUrl() {
+    if (this.subtab === 'items') super.syncUrl();
+    else syncParams({ item: null });
   }
 
   focusItem(code) {
-    if (!code || !this.data?.by_items?.[code]) return;
-    if (this.subtab !== 'items') {
-      this.subtab = 'items';
-      this.expandedItems.add(code);
-      this.render();
-    } else {
-      this.expandedItems.add(code);
-      this.renderItemsRows();
-    }
-    const row = this.mountEl?.querySelector(`[data-comp-item-row="${CSS.escape(code)}"]`);
-    if (row) {
-      row.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
+    if (this.subtab !== 'items') this.setSubtab('items');
+    super.focusItem(code);
   }
 
-  renderSortArrow(currentField, targetField, isDesc) {
-    if (currentField !== targetField) return '';
-    return `<span class="sort-arrow">${isDesc ? '↓' : '↑'}</span>`;
+  sortBy(field, header) {
+    // Names start from A
+    if (field === 'name' && this.sortField !== 'name') Object.assign(this, { sortField: 'name', sortDesc: true });
+    super.sortBy(field, header);
   }
 
   getCountryFlagUrl(c, cKey) {
@@ -151,231 +136,104 @@ export class CompaniesView {
       : 'assets/guide.webp';
   }
 
-  render(keepChart = false) {
-    this.stopHistory?.();
-    const chart = keepChart && this.chartWidget && this.mountEl.querySelector('#companies-history-mount');
-    if (!chart) {
-      this.cancelObserver?.();
-      this.chartWidget?.destroy();
-      this.chartWidget = null;
-    }
-    if (!this.mountEl || !this.data) return;
-
-    const summary = this.data.summary || {};
-    const countriesMap = this.data.by_countries || {};
-    const itemsCount = Object.keys(this.data.by_items || {}).length;
-    const countriesCount = Object.keys(countriesMap).length;
-
-    let globalWageTaxHr = 0;
-    for (const c of Object.values(countriesMap)) {
-      const taxes = c.taxes || {};
-      const incRate = (Number(taxes.income) || 0) / 100;
-      const mgrRate = (Number(taxes.manager) || 0) / 100;
-      globalWageTaxHr +=
-        (Number(c.emp_wages_hr) || 0) * incRate +
-        (Number(c.mgr_wages_hr) || 0) * mgrRate;
-    }
-
-    const emptyCountriesCount = Object.values(countriesMap).filter(
-      (c) => (Number(c.companies) || 0) === 0
-    ).length;
-
-    const countriesToolbarHtml =
-      this.subtab === 'countries'
-        ? `
-      <div class="countries-toolbar">
-        <div class="search-box countries-search-box">
-          <svg class="search-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="8.5" cy="8.5" r="5.5" />
-            <path d="M13 13l4 4" stroke-linecap="round" />
-          </svg>
-          <input
-            type="text"
-            id="comp-country-search"
-            name="country_search"
-            aria-label="Search country"
-            class="search-input"
-            data-role="comp-country-search"
-            placeholder="Search country..."
-            value="${escapeHtml(this.countrySearchQuery)}"
-          />
-          <button
-            type="button"
-            class="search-clear-btn"
-            data-action="clear-country-search"
-            aria-label="Clear search"
-            ${this.countrySearchQuery ? '' : 'hidden'}
-          >✕</button>
-        </div>
-        ${
-          emptyCountriesCount > 0
-            ? `
-        <button
-          type="button"
-          class="filter-pill ${this.hideEmptyCountries ? 'active' : ''}"
-          data-action="toggle-empty-countries"
-          title="Hide countries with 0 active companies"
-        >
-          <span>Hide empty</span>
-          <span class="count-tag">${emptyCountriesCount}</span>
-        </button>`
-            : ''
-        }
-      </div>`
-        : '';
-
-    this.mountEl.innerHTML = `
-      <!-- Sub-Navigation Bar (By Items / By Countries) -->
-      <div class="market-subnav-bar comp-subnav-bar">
-        <div class="market-subnav-pills" role="tablist">
-          <button type="button" class="subnav-pill ${this.subtab === 'items' ? 'active' : ''}" data-comp-subtab="items">
-            <span class="pill-indicator pp"></span>
-            <span>By Items</span>
-            <span class="pill-badge">${itemsCount}</span>
-          </button>
-          <button type="button" class="subnav-pill ${this.subtab === 'countries' ? 'active' : ''}" data-comp-subtab="countries">
-            <span class="pill-indicator btc"></span>
-            <span>By Countries</span>
-            <span class="pill-badge">${countriesCount}</span>
-          </button>
-        </div>
-      </div>
-
-      <!-- Global KPI Summary Ribbon -->
-      <div class="kpi-ribbon comp-kpi-ribbon">
-        <div class="kpi-card">
-          <div class="kpi-label">Active Companies (15+ Lvl)</div>
-          <div class="kpi-value mono">
-            ${formatInt(summary.total_companies)}
-          </div>
-          <div class="kpi-sub mono">
-            Players 15+ Lvl: ${formatInt(summary.eligible_players)}
-          </div>
-        </div>
-
-        <div class="kpi-card">
-          <div class="kpi-label">Global Output (PP/hr)</div>
-          <div class="kpi-value mono text-pp">
-            ${formatMetric(summary.total_pp_hr)} PP/hr
-          </div>
-          <div class="kpi-sub mono">
-            ${formatMetric(summary.total_pp_24h)} PP / 24h
-          </div>
-        </div>
-
-        <div class="kpi-card">
-          <div class="kpi-label">Total Wages (Emp + Mgr)</div>
-          <div class="kpi-value mono text-btc">
-            ${formatMetric(summary.total_wages_hr)} ₿/hr
-          </div>
-          <div class="kpi-sub mono">
-            ${formatMetric(summary.total_wages_24h)} ₿ / 24h
-          </div>
-        </div>
-
-        <div class="kpi-card">
-          <div class="kpi-label">Total Tax (Emp + Mgr)</div>
-          <div class="kpi-value mono text-buy">
-            +${formatMetric(globalWageTaxHr)} ₿/hr
-          </div>
-          <div class="kpi-sub mono">
-            +${formatMetric(globalWageTaxHr * 24)} ₿ / 24h
-          </div>
-        </div>
-      </div>
-
-      ${countriesToolbarHtml}
-
-      <!-- Main Data Table Card -->
-      <div class="table-card" data-role="table-wrap">
-        ${this.subtab === 'items' ? this.renderItemsTableShell() : this.renderCountriesTableShell()}
-      </div>
-
-      ${
-        this.subtab === 'items'
-          ? `
-      <!-- Historical Trends Chart (By Items only) -->
-      <div id="companies-history-mount">
-        <div class="skeleton-loader">Scroll to load Companies Historical Chart...</div>
-      </div>`
-          : ''
-      }
-    `;
-
-    this.renderActiveTableRows();
-    this.bindEvents();
-    if (chart) this.mountEl.querySelector('#companies-history-mount').replaceWith(chart);
-    else this.setupLazyChart();
+  getCountryWageTaxHr(c) {
+    const taxes = (c && c.taxes) || {};
+    const incRate = (Number(taxes.income) || 0) / 100;
+    const mgrRate = (Number(taxes.manager) || 0) / 100;
+    return (
+      (Number(c?.emp_wages_hr) || 0) * incRate +
+      (Number(c?.mgr_wages_hr) || 0) * mgrRate
+    );
   }
 
-  renderItemsTableShell() {
-    const sf = this.itemSortField;
-    const sd = this.itemSortDesc;
-    return `
-      <table class="terminal-table">
-        <thead>
-          <tr>
-            <th tabindex="0" aria-sort="${sf === 'market_vs_prod_pct' ? (sd ? 'descending' : 'ascending') : 'none'}" class="sortable ${sf === 'market_vs_prod_pct' ? 'sorted' : ''}" data-sort-item="market_vs_prod_pct" style="width:30%;text-align:left" title="Sort by 24h Market Traded vs Output (%)">
-              Traded % ${this.renderSortArrow(sf, 'market_vs_prod_pct', sd)}
-            </th>
-            <th tabindex="0" aria-sort="${sf === 'companies' ? (sd ? 'descending' : 'ascending') : 'none'}" class="sortable ${sf === 'companies' ? 'sorted' : ''}" data-sort-item="companies" style="width:22%;text-align:right">
-              Companies ${this.renderSortArrow(sf, 'companies', sd)}
-            </th>
-            <th tabindex="0" aria-sort="${sf === 'pp_hr' ? (sd ? 'descending' : 'ascending') : 'none'}" class="sortable ${sf === 'pp_hr' ? 'sorted' : ''}" data-sort-item="pp_hr" style="width:25%;text-align:right">
-              <span class="desktop-only">Output (PP/hr)</span>
-              <span class="mobile-only">PP/hr</span>
-              ${this.renderSortArrow(sf, 'pp_hr', sd)}
-            </th>
-            <th tabindex="0" aria-sort="${sf === 'wages_hr' ? (sd ? 'descending' : 'ascending') : 'none'}" class="sortable ${sf === 'wages_hr' ? 'sorted' : ''}" data-sort-item="wages_hr" style="width:23%;text-align:right">
-              <span class="desktop-only">Wages (₿/hr)</span>
-              <span class="mobile-only">Wages/h</span>
-              ${this.renderSortArrow(sf, 'wages_hr', sd)}
-            </th>
-          </tr>
-        </thead>
-        <tbody data-role="tbody"></tbody>
-      </table>
-    `;
+  // ---- Above the table -------------------------------------------------------------------------
+
+  renderTop() {
+    const { summary = {}, by_countries: countries = {} } = this.data;
+    const tax = Object.values(countries).reduce((sum, c) => sum + this.getCountryWageTaxHr(c), 0);
+    const tab = (key, label) => `<button type="button" class="subnav-pill ${this.subtab === key ? 'active' : ''}" data-comp-subtab="${key}" ${
+      this.subtab === key ? 'aria-current="page"' : ''}>${label}</button>`;
+    const total = (value, tone, label, small) => `<span><b class="${tone}">${value}</b> ${label}<small>${small}</small></span>`;
+    return `<div class="market-subnav-bar comp-subnav-bar"><div class="market-subnav-pills">${tab('items', 'By Items')}${tab('countries', 'By Countries')}</div></div>
+      <div class="totals two-lines">
+        ${total(formatInt(summary.total_companies), '', 'companies', `${formatInt(summary.eligible_players)} players 15+ lvl`)}
+        ${total(formatMetric(summary.total_pp_hr), 'text-pp', 'PP/hr', `${formatMetric(summary.total_pp_24h)} PP / 24h`)}
+        ${total(formatMetric(summary.total_wages_hr), 'text-btc', 'wages ₿/hr', `${formatMetric(summary.total_wages_24h)} ₿ / 24h`)}
+        ${total(`+${formatMetric(tax)}`, 'text-buy', 'tax ₿/hr', `+${formatMetric(tax * 24)} ₿ / 24h`)}</div>`;
   }
 
-  renderCountriesTableShell() {
-    const sf = this.countrySortField;
-    const sd = this.countrySortDesc;
-    return `
-      <table class="terminal-table">
-        <thead>
-          <tr>
-            <th tabindex="0" aria-sort="${sf === 'name' ? (sd ? 'descending' : 'ascending') : 'none'}" class="sortable ${sf === 'name' ? 'sorted' : ''}" data-sort-country="name" style="width:38%;text-align:left">
-              Country &amp; Tax ${this.renderSortArrow(sf, 'name', sd)}
-            </th>
-            <th tabindex="0" aria-sort="${sf === 'companies' ? (sd ? 'descending' : 'ascending') : 'none'}" class="sortable ${sf === 'companies' ? 'sorted' : ''}" data-sort-country="companies" style="width:18%;text-align:right">
-              <span class="desktop-only">Companies</span>
-              <span class="mobile-only">Comp.</span>
-              ${this.renderSortArrow(sf, 'companies', sd)}
-            </th>
-            <th tabindex="0" aria-sort="${sf === 'wages_hr' ? (sd ? 'descending' : 'ascending') : 'none'}" class="sortable ${sf === 'wages_hr' ? 'sorted' : ''}" data-sort-country="wages_hr" style="width:22%;text-align:right">
-              <span class="desktop-only">Wages (₿/hr)</span>
-              <span class="mobile-only">Wages/h</span>
-              ${this.renderSortArrow(sf, 'wages_hr', sd)}
-            </th>
-            <th tabindex="0" aria-sort="${sf === 'wage_tax_hr' ? (sd ? 'descending' : 'ascending') : 'none'}" class="sortable ${sf === 'wage_tax_hr' ? 'sorted' : ''}" data-sort-country="wage_tax_hr" style="width:22%;text-align:right">
-              <span class="desktop-only">Tax (₿/hr)</span>
-              <span class="mobile-only">Tax/h</span>
-              ${this.renderSortArrow(sf, 'wage_tax_hr', sd)}
-            </th>
-          </tr>
-        </thead>
-        <tbody data-role="tbody"></tbody>
-      </table>
-    `;
+  renderToolbar() {
+    if (this.subtab === 'items') return super.renderToolbar();
+    const empty = Object.values(this.items()).filter(c => !Number(c.companies)).length;
+    return `<div class="countries-toolbar">
+      <div class="search-box countries-search-box">
+        <svg class="search-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <circle cx="8.5" cy="8.5" r="5.5" /><path d="M13 13l4 4" stroke-linecap="round" /></svg>
+        <input type="text" name="country_search" aria-label="Search country" class="search-input" data-role="comp-country-search"
+          placeholder="Search country…" value="${escapeHtml(this.countrySearchQuery)}" />
+        <button type="button" class="search-clear-btn" data-action="clear-country-search" aria-label="Clear search" ${this.countrySearchQuery ? '' : 'hidden'}>✕</button>
+      </div>
+      ${empty ? `<button type="button" class="filter-pill ${this.hideEmptyCountries ? 'active' : ''}" data-action="toggle-empty-countries"
+        aria-pressed="${this.hideEmptyCountries}" title="Countries without active companies"><span>Hide empty</span><span class="count-tag">${empty}</span></button>` : ''}</div>`;
   }
 
-  renderActiveTableRows() {
-    if (this.subtab === 'items') {
-      this.renderItemsRows();
-    } else {
-      this.renderCountriesRows();
+  bindControls() {
+    this.mountEl.querySelector('[data-role="comp-country-search"]')?.addEventListener('input', e => this.search(e.target.value));
+  }
+
+  search(query) {
+    this.countrySearchQuery = query;
+    this.mountEl.querySelector('[data-action="clear-country-search"]').hidden = !query;
+    this.renderTableRows();
+  }
+
+  // ---- Table -----------------------------------------------------------------------------------
+
+  columns() {
+    const mobile = this.mobile.matches;
+    return this.subtab === 'items' ? [
+      { label: '<span class="desktop-only">Item · </span>Traded %', field: 'market_vs_prod_pct', width: 30, align: 'left', title: 'Traded in 24h against the output of 24h' },
+      { label: 'Comp<span class="unit">anies</span>', field: 'companies', width: 22 },
+      { label: mobile ? 'PP/hr' : 'Output (PP/hr)', field: 'pp_hr', width: 25 },
+      { label: mobile ? 'Wages<span class="unit">/h</span>' : 'Wages (₿/hr)', field: 'wages_hr', width: 23 },
+    ] : [
+      { label: 'Country &amp; Tax', field: 'name', width: 38, align: 'left' },
+      { label: mobile ? 'Comp.' : 'Companies', field: 'companies', width: 18 },
+      { label: mobile ? 'Wages<span class="unit">/h</span>' : 'Wages (₿/hr)', field: 'wages_hr', width: 22 },
+      { label: mobile ? 'Tax/h' : 'Tax (₿/hr)', field: 'wage_tax_hr', width: 22 },
+    ];
+  }
+
+  getSortedCodes() {
+    const rows = this.items(), countries = this.subtab === 'countries', order = this.sortDesc ? -1 : 1;
+    const name = code => String((countries ? rows[code].name : store.getItemMeta(code).name) || code);
+    const value = code => countries && this.sortField === 'wage_tax_hr' ? this.getCountryWageTaxHr(rows[code]) : Number(rows[code][this.sortField]) || 0;
+    const query = countries ? this.countrySearchQuery.trim().toLowerCase() : '';
+    return Object.keys(rows)
+      .filter(code => !countries || ((!this.hideEmptyCountries || Number(rows[code].companies)) &&
+        (!query || code.toLowerCase().includes(query) || name(code).toLowerCase().includes(query))))
+      .sort((a, b) => order * ((this.sortField === 'name' ? 0 : value(a) - value(b)) || name(a).localeCompare(name(b))));
+  }
+
+  visibleCodes() {
+    const codes = super.visibleCodes();
+    this.hiddenRows = 0;
+    if (this.subtab === 'items' || this.allCountries || this.countrySearchQuery.trim()) return codes;
+    this.hiddenRows = Math.max(0, codes.length - COUNTRY_LIMIT);
+    return codes.slice(0, COUNTRY_LIMIT);
+  }
+
+  renderTableRows() {
+    super.renderTableRows();
+    if (this.subtab === 'countries' && this.hiddenRows) {
+      this.mountEl.querySelector('[data-role="table"] tbody').insertAdjacentHTML('beforeend',
+        `<tr><td colspan="4" class="more-cell"><button type="button" class="ladder-expand-btn" data-all-countries>Show all ${COUNTRY_LIMIT + this.hiddenRows}</button></td></tr>`);
     }
+  }
+
+  emptyText() {
+    return this.subtab === 'items' ? 'No items available.' : `No matching countries found.
+      ${this.hideEmptyCountries ? '<button type="button" class="action" data-action="toggle-empty-countries">Show empty countries</button>' : ''}`;
   }
 
   renderShareSubLine(pct, colorVar = 'var(--color-pp)') {
@@ -390,602 +248,127 @@ export class CompaniesView {
     `;
   }
 
-  // ===========================================================================
-  // SUBTAB 1: BY ITEMS
-  // ===========================================================================
-
-  getSortedItemCodes() {
-    const itemsMap = (this.data && this.data.by_items) || {};
-
-    return Object.keys(itemsMap).sort((a, b) => {
-      const itA = itemsMap[a];
-      const itB = itemsMap[b];
-      if (this.itemSortField === 'name') {
-        const nameA = store.getItemMeta(a).name || a;
-        const nameB = store.getItemMeta(b).name || b;
-        const cmp = nameA.localeCompare(nameB);
-        return this.itemSortDesc ? -cmp : cmp;
-      }
-      const valA = Number(itA[this.itemSortField]) || 0;
-      const valB = Number(itB[this.itemSortField]) || 0;
-      let cmp = valA - valB;
-      if (cmp === 0) {
-        const nameA = store.getItemMeta(a).name || a;
-        const nameB = store.getItemMeta(b).name || b;
-        cmp = nameA.localeCompare(nameB);
-      }
-      return this.itemSortDesc ? -cmp : cmp;
-    });
+  renderCells(code, row) {
+    return this.subtab === 'items' ? this.renderItemCells(code, row) : this.renderCountryCells(code, row);
   }
 
-  renderItemsRows() {
-    const tbody = this.mountEl.querySelector('[data-role="tbody"]');
-    if (!tbody) return;
-
-    const itemsMap = this.data.by_items || {};
-    const codes = this.getSortedItemCodes();
-
-    if (!codes.length) {
-      tbody.innerHTML = `
-        <tr>
-          <td colspan="4" class="text-center text-muted" style="padding:28px">
-            No matching items found.
-          </td>
-        </tr>
-      `;
-      return;
-    }
-
-    const rowsHtml = [];
-    for (const code of codes) {
-      const it = itemsMap[code];
-      const meta = store.getItemMeta(code);
-      const isExpanded = this.expandedItems.has(code);
-      const mktPct = Number(it.market_vs_prod_pct) || 0;
-      const mktBarWidth = Math.max(0, Math.min(100, mktPct / 2));
-      const { barColor: mktBarColor, textColor: mktTextColor } =
-        getTradedPctColors(mktPct);
-
-      rowsHtml.push(`
-        <tr tabindex="0" aria-expanded="${isExpanded}" class="item-row ${isExpanded ? 'expanded' : ''}" data-comp-item-row="${escapeHtml(code)}">
-          <td>
-            <div class="product-cell">
-              <span class="expand-caret">▶</span>
-              <img src="assets/${escapeHtml(code)}.webp" alt="" class="item-icon" loading="lazy" />
-              <div class="item-title-group">
-                <div class="item-name-line">
-                  ${renderItemName(meta)}
-                </div>
-                <div class="liquidity-group">
-                  <div class="liquidity-bar-track output-scale" style="background:rgba(255,255,255,0.08)" title="24h Traded vs Output: ${it.pp_24h > 0 ? formatPct(mktPct, 0) : 'N/A'} (${formatMetric(it.traded_pp_24h)} / ${formatMetric(it.pp_24h)} PP)">
-                    <div class="liquidity-bar-buy" style="width:${mktBarWidth}%;background:${mktBarColor}"></div>
-                  </div>
-                  <span class="liquidity-pct" style="color:${mktTextColor}" title="24h Traded vs Output">${it.pp_24h > 0 ? formatPct(mktPct, 0) : 'N/A'}</span>
-                </div>
-              </div>
-            </div>
-          </td>
-          <td class="text-right">
-            <span class="metric-primary">${formatInt(it.companies)}</span>
-            ${this.renderShareSubLine(it.companies_share_pct, 'var(--accent-primary)')}
-          </td>
-          <td class="text-right">
-            <span class="metric-primary text-pp">${formatMetric(it.pp_hr)} <span class="desktop-only">PP/hr</span></span>
-            ${this.renderShareSubLine(it.pp_share_pct, 'var(--color-pp)')}
-          </td>
-          <td class="text-right">
-            <span class="metric-primary text-btc">${formatMetric(it.wages_hr)} <span class="desktop-only">₿/hr</span><span class="mobile-only">₿</span></span>
-          </td>
-        </tr>
-      `);
-
-      if (isExpanded) {
-        rowsHtml.push(this.renderItemDrawer(code, it, meta));
-      }
-    }
-
-    tbody.innerHTML = rowsHtml.join('');
-
-    tbody.querySelectorAll('[data-comp-item-row]').forEach((row) => {
-      row.addEventListener('click', () => {
-        const code = row.dataset.compItemRow;
-        if (this.expandedItems.has(code)) {
-          this.expandedItems.delete(code);
-        } else {
-          this.expandedItems.add(code);
-        }
-        renderKeepingFocus(tbody, row, () => this.renderItemsRows());
-      });
-    });
-
-    tbody.querySelectorAll('[data-stop-prop]').forEach((el) => {
-      el.addEventListener('click', (e) => e.stopPropagation());
-    });
+  renderItemCells(code, it) {
+    const traded = Number(it.market_vs_prod_pct) || 0, { barColor, textColor } = getTradedPctColors(traded), known = it.pp_24h > 0;
+    return `${this.itemCell(code, `<div class="liquidity-group" title="Traded in 24h: ${formatMetric(it.traded_pp_24h)} of ${formatMetric(it.pp_24h)} PP">
+        <div class="liquidity-bar-track output-scale" style="background:rgba(255,255,255,0.08)">
+          <div class="liquidity-bar-buy" style="width:${Math.max(0, Math.min(100, traded / 2))}%;background:${barColor}"></div></div>
+        <span class="liquidity-pct" style="color:${textColor}">${known ? formatPct(traded, 0) : '—'}</span></div>`)}
+      <td class="text-right"><span class="metric-primary">${formatInt(it.companies)}</span>${this.renderShareSubLine(it.companies_share_pct, 'var(--accent-primary)')}</td>
+      <td class="text-right"><span class="metric-primary text-pp">${formatMetric(it.pp_hr)}</span>${this.renderShareSubLine(it.pp_share_pct, 'var(--color-pp)')}</td>
+      <td class="text-right"><span class="metric-primary text-btc">${formatMetric(it.wages_hr)} ₿</span></td>`;
   }
 
-  renderItemDrawer(code, it) {
-    const mktPct = Number(it.market_vs_prod_pct) || 0;
-    const { textColor: mktTextColor } = getTradedPctColors(mktPct);
-
-    return `
-      <tr class="drawer-row">
-        <td colspan="4">
-          <div class="drawer-container">
-            <div class="signal-times">3D · Output ${it.delta_pp_72h_pct == null ? '—' : (it.delta_pp_72h_pct>0?'+':'')+it.delta_pp_72h_pct+'%'}
-              · Companies ${it.delta_companies_72h == null ? '—' : (it.delta_companies_72h>0?'+':'')+it.delta_companies_72h}</div>
-
-            <div class="recipe-grid">
-              <!-- Card 1: Production & Market Absorption (Output vs Market) -->
-              <div class="recipe-card conservative">
-                <div class="recipe-card-header">
-                  <span class="recipe-card-title text-pp">Production &amp; Market Volume</span>
-                  <span class="recipe-card-badge">24h Output vs Market</span>
-                </div>
-                <div class="formula-line">
-                  <span>Daily Output (24h)</span>
-                  <span class="mono text-pp nowrap">${formatMetric(it.pp_24h)} PP</span>
-                </div>
-                <div class="formula-line">
-                  <span>Market Volume (24h)</span>
-                  <span class="mono text-btc nowrap">${formatMetric(it.traded_pp_24h)} PP</span>
-                </div>
-                <div class="formula-result-banner">
-                  <span class="text-secondary">Traded vs Output (24h)<small>Sales can include stock from earlier days.</small></span>
-                  <strong style="color:${mktTextColor}">${it.pp_24h > 0 ? formatPct(mktPct, 0) : 'N/A'} Traded</strong>
-                </div>
-              </div>
-
-              <!-- Card 2: Workforce Payroll (Employees + Managers) -->
-              <div class="recipe-card optimistic">
-                <div class="recipe-card-header">
-                  <span class="recipe-card-title text-btc">Workforce Payroll</span>
-                  <span class="recipe-card-badge">Employees + Managers</span>
-                </div>
-                <div class="formula-line">
-                  <span>Employees (1h / 24h)</span>
-                  <span class="mono nowrap">${formatMetric(it.emp_wages_hr)} ₿/hr • ${formatMetric((it.emp_wages_hr || 0) * 24)} ₿</span>
-                </div>
-                <div class="formula-line">
-                  <span>Managers (1h / 24h)</span>
-                  <span class="mono nowrap">${formatMetric(it.mgr_wages_hr)} ₿/hr • ${formatMetric((it.mgr_wages_hr || 0) * 24)} ₿</span>
-                </div>
-                <div class="formula-result-banner">
-                  <span class="text-secondary">Daily Payroll (24h)</span>
-                  <strong class="text-btc nowrap">${formatMetric(it.wages_24h)} ₿ / 24h</strong>
-                </div>
-              </div>
-            </div>
-            <div class="drawer-cross-links">
-              ${store.watchButton(code)}
-              <a href="#profitability?item=${encodeURIComponent(code)}" class="drawer-quick-link" data-stop-prop="1">Profitability ↗</a>
-              <a href="#market/orderbook?item=${encodeURIComponent(code)}" class="drawer-quick-link" data-stop-prop="1">Order Book ↗</a>
-              <a href="#market/trades?item=${encodeURIComponent(code)}" class="drawer-quick-link" data-stop-prop="1">Trades ↗</a>
-              <a href="#analytics/signals?item=${encodeURIComponent(code)}" class="drawer-quick-link" data-stop-prop="1">Analytics ↗</a>
-            </div>
-          </div>
-        </td>
-      </tr>
-    `;
+  flag(code, country, style) {
+    return `<img src="${this.getCountryFlagUrl(country, code)}" alt="" class="${style}" loading="lazy" onerror="this.onerror=null;this.src='assets/guide.webp';" />`;
   }
 
-  // ===========================================================================
-  // SUBTAB 2: BY COUNTRIES (+ REGIONAL BREAKDOWN DRAWER)
-  // ===========================================================================
-
-  getCountryWageTaxHr(c) {
-    const taxes = (c && c.taxes) || {};
-    const incRate = (Number(taxes.income) || 0) / 100;
-    const mgrRate = (Number(taxes.manager) || 0) / 100;
-    return (
-      (Number(c?.emp_wages_hr) || 0) * incRate +
-      (Number(c?.mgr_wages_hr) || 0) * mgrRate
-    );
+  renderCountryCells(code, c) {
+    const income = formatPct(c.taxes?.income, 0), manager = formatPct(c.taxes?.manager, 0);
+    return `<td><div class="product-cell"><span class="expand-caret">▶</span>${this.flag(code, c, 'comp-country-flag')}
+        <div class="item-title-group"><div class="item-name-line"><span class="country-full">${escapeHtml(c.name)}</span></div>
+          <div class="item-sub-line" title="Tax on employee wages and on manager wages"><span class="desktop-only">Employees ${income} · Managers ${manager}</span>
+            <span class="mobile-only nowrap">${income} / ${manager}<br>Emp / Mgr</span></div></div></div></td>
+      <td class="text-right"><span class="metric-primary">${formatInt(c.companies)}</span>${this.renderShareSubLine(c.companies_share_pct, 'var(--accent-primary)')}</td>
+      <td class="text-right"><span class="metric-primary text-btc">${formatMetric(c.wages_hr)} ₿</span></td>
+      <td class="text-right"><span class="metric-primary text-buy">+${formatMetric(this.getCountryWageTaxHr(c))} ₿</span></td>`;
   }
 
-  getSortedCountryCodes() {
-    const countriesMap = (this.data && this.data.by_countries) || {};
-    const q = this.countrySearchQuery.trim().toLowerCase();
+  // ---- Details ---------------------------------------------------------------------------------
 
-    return Object.keys(countriesMap)
-      .filter((cKey) => {
-        const c = countriesMap[cKey];
-        if (this.hideEmptyCountries && !Number(c.companies)) return false;
-        if (q) {
-          return (
-            cKey.toLowerCase().includes(q) ||
-            (c.name && c.name.toLowerCase().includes(q))
-          );
-        }
-        return true;
-      })
-      .sort((a, b) => {
-        const cA = countriesMap[a];
-        const cB = countriesMap[b];
-        if (this.countrySortField === 'name') {
-          const cmp = (cA.name || a).localeCompare(cB.name || b);
-          return this.countrySortDesc ? -cmp : cmp;
-        }
-        const valA =
-          this.countrySortField === 'wage_tax_hr'
-            ? this.getCountryWageTaxHr(cA)
-            : Number(cA[this.countrySortField]) || 0;
-        const valB =
-          this.countrySortField === 'wage_tax_hr'
-            ? this.getCountryWageTaxHr(cB)
-            : Number(cB[this.countrySortField]) || 0;
-        const cmp = valA - valB;
-        return this.countrySortDesc ? -cmp : cmp;
-      });
+  links(code) { return this.subtab === 'items' ? this.itemLinks(code, ['profit', 'book', 'trades', 'signal']) : ''; }
+
+  sideTitle(code, row) {
+    return this.subtab === 'items' ? super.sideTitle(code) : `${this.flag(code, row, '')}<b>${escapeHtml(row.name)}</b>`;
   }
 
-  renderCountriesRows() {
-    const tbody = this.mountEl.querySelector('[data-role="tbody"]');
-    if (!tbody) return;
+  renderDrawer(code, row) { return this.subtab === 'items' ? super.renderDrawer(code, row) : this.renderDetails(code, row); }
 
-    const countriesMap = this.data.by_countries || {};
-    const cKeys = this.getSortedCountryCodes();
-
-    if (!cKeys.length) {
-      tbody.innerHTML = `
-        <tr>
-          <td colspan="4" class="text-center text-muted" style="padding:28px">
-            No matching countries found.
-            ${this.hideEmptyCountries ? '<button class="action" data-empty>Show empty countries</button>' : ''}
-          </td>
-        </tr>
-      `;
-      const show=tbody.querySelector('[data-empty]');
-      if (show) show.onclick=()=>this.mountEl.querySelector('[data-action="toggle-empty-countries"]')?.click();
-      return;
-    }
-
-    const rowsHtml = [];
-    for (const cKey of cKeys) {
-      const c = countriesMap[cKey];
-      const isExpanded = this.expandedCountries.has(cKey);
-      const taxes = c.taxes || {};
-      const flagUrl = this.getCountryFlagUrl(c, cKey);
-      const wageTaxHr = this.getCountryWageTaxHr(c);
-
-      rowsHtml.push(`
-        <tr tabindex="0" aria-expanded="${isExpanded}" class="item-row ${isExpanded ? 'expanded' : ''}" data-comp-country-row="${escapeHtml(cKey)}">
-          <td>
-            <div class="product-cell">
-              <span class="expand-caret">▶</span>
-              <img
-                src="${flagUrl}"
-                alt=""
-                class="comp-country-flag"
-                loading="lazy"
-                onerror="this.onerror=null;this.src='assets/guide.webp';"
-              />
-              <div class="item-title-group">
-                <div class="item-name-line">
-                  <span class="country-full">${escapeHtml(c.name)}</span>
-                  <span class="pp-badge desktop-only">${c.region_count || 0} reg</span>
-                </div>
-                <div class="item-sub-line">
-                  <span class="desktop-only">Inc Tax: <strong class="text-secondary">${formatPct(taxes.income, 0)}</strong> • Mgr Tax: <strong class="text-secondary">${formatPct(taxes.manager, 0)}</strong></span>
-                  <span class="mobile-only nowrap">${formatPct(taxes.income, 0)} / ${formatPct(taxes.manager, 0)}<br>Emp / Mgr</span>
-                </div>
-              </div>
-            </div>
-          </td>
-          <td class="text-right">
-            <span class="metric-primary">${formatInt(c.companies)}</span>
-            ${this.renderShareSubLine(c.companies_share_pct, 'var(--accent-primary)')}
-          </td>
-          <td class="text-right">
-            <span class="metric-primary text-btc">${formatMetric(c.wages_hr)} <span class="desktop-only">₿/hr</span><span class="mobile-only">₿</span></span>
-          </td>
-          <td class="text-right">
-            <span class="metric-primary text-buy">+${formatMetric(wageTaxHr)} <span class="desktop-only">₿/hr</span><span class="mobile-only">₿</span></span>
-          </td>
-        </tr>
-      `);
-
-      if (isExpanded) {
-        rowsHtml.push(this.renderCountryDrawer(cKey, c));
-      }
-    }
-
-    tbody.innerHTML = rowsHtml.join('');
-
-    tbody.querySelectorAll('[data-comp-country-row]').forEach((row) => {
-      row.addEventListener('click', () => {
-        const cKey = row.dataset.compCountryRow;
-        if (this.expandedCountries.has(cKey)) {
-          this.expandedCountries.delete(cKey);
-        } else {
-          this.expandedCountries.add(cKey);
-        }
-        renderKeepingFocus(tbody, row, () => this.renderCountriesRows());
-      });
-    });
-
-    tbody.querySelectorAll('[data-toggle-regions]').forEach((btn) => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const cKey = btn.dataset.toggleRegions;
-        if (this.expandedRegionCountries.has(cKey)) {
-          this.expandedRegionCountries.delete(cKey);
-        } else {
-          this.expandedRegionCountries.add(cKey);
-        }
-        renderKeepingFocus(tbody, btn, () => this.renderCountriesRows());
-      });
-    });
+  renderDetails(code, row) {
+    const change = value => value == null ? '—' : `${value > 0 ? '+' : ''}${value}`;
+    const days = `<p class="fact-note">Last 3 days: output ${change(row.delta_pp_72h_pct)}${row.delta_pp_72h_pct == null ? '' : '%'} · companies ${change(row.delta_companies_72h)}</p>`;
+    return this.subtab === 'items' ? this.renderItemDetails(row, days) : this.renderCountryDetails(code, row, days);
   }
 
-  renderCountryDrawer(cKey, c) {
-    const taxes = c.taxes || {};
-    const incRate = (Number(taxes.income) || 0) / 100;
-    const mgrRate = (Number(taxes.manager) || 0) / 100;
-    const empTax = (Number(c.emp_wages_hr) || 0) * incRate;
-    const mgrTax = (Number(c.mgr_wages_hr) || 0) * mgrRate;
-    const totalWageTax = empTax + mgrTax;
-
-    const regions = [...(c.regions || [])].sort(
-      (a, b) => (Number(b.wages_hr) || 0) - (Number(a.wages_hr) || 0)
-    );
-    const REGION_LIMIT = 10;
-    const isFullRegions = this.expandedRegionCountries.has(cKey);
-    const visibleRegions = isFullRegions ? regions : regions.slice(0, REGION_LIMIT);
-
-    const regionRowsHtml = visibleRegions.length
-      ? visibleRegions
-          .map((r) => {
-            const rEmpTax = (Number(r.emp_wages_hr) || 0) * incRate;
-            const rMgrTax = (Number(r.mgr_wages_hr) || 0) * mgrRate;
-            const rWageTax = rEmpTax + rMgrTax;
-
-            return `
-              <tr class="comp-region-row">
-                <td>
-                  <div class="comp-region-name">${escapeHtml(r.name)}</div>
-                </td>
-                <td class="text-right">
-                  <span class="mono font-semibold">${formatInt(r.companies)}</span>
-                  ${this.renderShareSubLine(r.companies_country_share_pct, 'var(--accent-primary)')}
-                </td>
-                <td class="text-right">
-                  <div class="mono font-semibold text-btc nowrap">${formatMetric(r.wages_hr)} ₿/hr</div>
-                  <div class="comp-region-tax-sub mono">
-                    <div>Emp: ${formatMetric(r.emp_wages_hr)} • Mgr: ${formatMetric(r.mgr_wages_hr)}</div>
-                    <div class="text-buy nowrap">Tax: +${formatMetric(rWageTax)} ₿/hr</div>
-                  </div>
-                </td>
-              </tr>
-            `;
-          })
-          .join('')
-      : `<tr><td colspan="3" class="text-center text-muted" style="padding:14px">No regions controlled by this country.</td></tr>`;
-
-    const regionsToggleBtnHtml =
-      regions.length > REGION_LIMIT
-        ? `
-          <button
-            type="button"
-            class="ladder-expand-btn"
-            data-toggle-regions="${escapeHtml(cKey)}"
-          >
-            ${
-              isFullRegions
-                ? `▲ Collapse to Top ${REGION_LIMIT} regions`
-                : `▼ Show all ${regions.length} regions (+${regions.length - REGION_LIMIT} more)`
-            }
-          </button>`
-        : '';
-
-    return `
-      <tr class="drawer-row">
-        <td colspan="4">
-          <div class="drawer-container">
-            <div class="signal-times">3D · Output ${c.delta_pp_72h_pct == null ? '—' : (c.delta_pp_72h_pct > 0 ? '+' : '') + c.delta_pp_72h_pct + '%'}
-              · Companies ${c.delta_companies_72h == null ? '—' : (c.delta_companies_72h > 0 ? '+' : '') + c.delta_companies_72h}</div>
-            <!-- 3-Card Country Wage & Tax Breakdown Grid -->
-            <div class="comp-country-cards-grid">
-              <div class="comp-stat-box">
-                <div class="comp-stat-label">Total Tax (Emp + Mgr)</div>
-                <div class="comp-stat-val mono text-buy">+${formatMetric(totalWageTax)} ₿/hr</div>
-                <div class="comp-stat-sub mono">+${formatMetric(totalWageTax * 24)} ₿ / 24h</div>
-              </div>
-
-              <div class="comp-stat-box">
-                <div class="comp-stat-label">Employee Tax (${formatPct(taxes.income, 0)})</div>
-                <div class="comp-stat-val mono text-pp">+${formatMetric(empTax)} ₿/hr</div>
-                <div class="comp-stat-sub mono">Emp Wages: <span class="text-btc nowrap">${formatMetric(c.emp_wages_hr)} ₿/hr</span></div>
-              </div>
-
-              <div class="comp-stat-box">
-                <div class="comp-stat-label">Manager Tax (${formatPct(taxes.manager, 0)})</div>
-                <div class="comp-stat-val mono text-pp">+${formatMetric(mgrTax)} ₿/hr</div>
-                <div class="comp-stat-sub mono">Mgr Wages: <span class="text-btc nowrap">${formatMetric(c.mgr_wages_hr)} ₿/hr</span></div>
-              </div>
-            </div>
-
-            <!-- Regional Breakdown Table inside the Country -->
-            <div class="comp-regions-panel">
-              <div class="comp-regions-header">
-                <span>Regions in ${escapeHtml(c.name)} (${regions.length})</span>
-              </div>
-              <div class="comp-regions-table-wrap">
-                <table class="terminal-table comp-regions-table">
-                  <thead>
-                    <tr>
-                      <th style="width:36%;text-align:left">Region</th>
-                      <th style="width:24%;text-align:right">Companies</th>
-                      <th style="width:40%;text-align:right">Wages &amp; Tax (₿/hr)</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    ${regionRowsHtml}
-                  </tbody>
-                </table>
-              </div>
-              ${regionsToggleBtnHtml}
-            </div>
-          </div>
-        </td>
-      </tr>
-    `;
+  renderItemDetails(it, days) {
+    const traded = Number(it.market_vs_prod_pct) || 0;
+    const line = (label, hour, day, tone = '') => `<tr class="${tone ? 'total' : ''}"><td>${label}</td><td class="${tone}">${hour}</td><td class="${tone}">${day}</td></tr>`;
+    const wages = (label, hour, day, tone) => line(label, formatMetric(hour), formatMetric(day), tone);
+    return `<div><table class="fact-table"><thead><tr><th></th><th>per hour</th><th>24h</th></tr></thead><tbody>
+        ${line('Output, PP', formatMetric(it.pp_hr), formatMetric(it.pp_24h))}
+        ${line('Traded, PP', '', `${formatMetric(it.traded_pp_24h)}${it.pp_24h > 0 ? ` · ${formatPct(traded, 0)}` : ''}`)}
+        ${wages('Wages, employees ₿', it.emp_wages_hr, (it.emp_wages_hr || 0) * 24)}
+        ${wages('Wages, managers ₿', it.mgr_wages_hr, (it.mgr_wages_hr || 0) * 24)}
+        ${wages('Wages, total ₿', it.wages_hr, it.wages_24h, 'text-btc')}</tbody></table>
+      ${days}${traded > 100 ? '<p class="fact-note">Above 100% stock from earlier days was sold too.</p>' : ''}</div>`;
   }
 
-  // ===========================================================================
-  // EVENTS & HISTORICAL CHART
-  // ===========================================================================
-
-  bindEvents() {
-    this.mountEl.querySelectorAll('[data-comp-subtab]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const targetSub = btn.dataset.compSubtab;
-        if (this.subtab !== targetSub) {
-          window.location.hash = `#companies/${targetSub}`;
-        }
-      });
-    });
-
-    const countrySearchInput = this.mountEl.querySelector('[data-role="comp-country-search"]');
-    const clearSearchBtn = this.mountEl.querySelector('[data-action="clear-country-search"]');
-    if (countrySearchInput) {
-      countrySearchInput.addEventListener('input', (e) => {
-        this.countrySearchQuery = e.target.value || '';
-        if (clearSearchBtn) clearSearchBtn.hidden = !this.countrySearchQuery;
-        this.renderCountriesRows();
-      });
-    }
-    if (clearSearchBtn && countrySearchInput) {
-      clearSearchBtn.addEventListener('click', () => {
-        this.countrySearchQuery = '';
-        countrySearchInput.value = '';
-        clearSearchBtn.hidden = true;
-        countrySearchInput.focus();
-        this.renderCountriesRows();
-      });
-    }
-
-    const toggleEmptyBtn = this.mountEl.querySelector('[data-action="toggle-empty-countries"]');
-    if (toggleEmptyBtn) {
-      toggleEmptyBtn.addEventListener('click', () => {
-        this.hideEmptyCountries = !this.hideEmptyCountries;
-        toggleEmptyBtn.classList.toggle('active', this.hideEmptyCountries);
-        this.renderCountriesRows();
-      });
-    }
-
-    this.bindTableSortHeaders();
+  renderCountryDetails(code, c, days) {
+    const mobile = this.mobile.matches, income = (Number(c.taxes?.income) || 0) / 100, manager = (Number(c.taxes?.manager) || 0) / 100;
+    const employees = (Number(c.emp_wages_hr) || 0) * income, managers = (Number(c.mgr_wages_hr) || 0) * manager;
+    const line = (label, wages, tax, total = false) => `<tr class="${total ? 'total' : ''}"><td>${label}</td><td class="${total ? 'text-btc' : ''}">${formatMetric(wages)}</td>
+      <td class="${total ? 'text-buy' : ''}">${formatMetric(tax)}</td><td class="${total ? 'text-buy' : ''}">${formatMetric(tax * 24)}</td></tr>`;
+    const regions = [...(c.regions || [])].sort((a, b) => (Number(b.wages_hr) || 0) - (Number(a.wages_hr) || 0));
+    const full = this.expandedRegionCountries.has(code);
+    return `<div><table class="fact-table"><thead><tr><th></th><th>Wages ₿/hr</th><th>Tax ₿/hr</th><th>Tax 24h</th></tr></thead><tbody>
+        ${line(`Employees, ${formatPct(c.taxes?.income, 0)}`, c.emp_wages_hr, employees)}
+        ${line(`Managers, ${formatPct(c.taxes?.manager, 0)}`, c.mgr_wages_hr, managers)}
+        ${line('Total', c.wages_hr, employees + managers, true)}</tbody></table>${days}</div>
+      <div><div class="caption"><span>Regions · ${regions.length}</span><small>wages and tax, ₿/hr</small></div>
+      ${regions.length ? `<table class="fact-table regions"><thead><tr><th>Region</th><th>Companies</th>${mobile ? '' : '<th>Employees</th><th>Managers</th>'}<th>Wages</th><th>Tax</th></tr></thead><tbody>
+        ${(full ? regions : regions.slice(0, REGION_LIMIT)).map(r => `<tr><td>${escapeHtml(r.name)}</td><td>${formatInt(r.companies)}</td>
+          ${mobile ? '' : `<td>${formatMetric(r.emp_wages_hr)}</td><td>${formatMetric(r.mgr_wages_hr)}</td>`}<td class="text-btc">${formatMetric(r.wages_hr)}</td>
+          <td class="text-buy">+${formatMetric((Number(r.emp_wages_hr) || 0) * income + (Number(r.mgr_wages_hr) || 0) * manager)}</td></tr>`).join('')}</tbody></table>` :
+        '<p class="fact-note">This country controls no regions.</p>'}
+      ${regions.length > REGION_LIMIT ? `<button type="button" class="ladder-expand-btn" data-toggle-regions="${escapeHtml(code)}" aria-expanded="${full}">${
+        full ? `▲ Show the top ${REGION_LIMIT}` : `▼ Show all ${regions.length} regions`}</button>` : ''}</div>`;
   }
 
-  bindTableSortHeaders() {
-    this.mountEl.querySelectorAll('[data-sort-item]').forEach((th) => {
-      th.addEventListener('click', () => {
-        const field = th.dataset.sortItem;
-        if (this.itemSortField === field) {
-          this.itemSortDesc = !this.itemSortDesc;
-        } else {
-          this.itemSortField = field;
-          this.itemSortDesc = field !== 'name';
-        }
-        const tableWrap = this.mountEl.querySelector('[data-role="table-wrap"]');
-        if (tableWrap) {
-          renderKeepingFocus(tableWrap, th, () => {
-            tableWrap.innerHTML = this.renderItemsTableShell();
-            this.renderItemsRows();
-            this.bindTableSortHeaders();
-          });
-        }
-      });
-    });
+  // ---- Events and chart ------------------------------------------------------------------------
 
-    this.mountEl.querySelectorAll('[data-sort-country]').forEach((th) => {
-      th.addEventListener('click', () => {
-        const field = th.dataset.sortCountry;
-        if (this.countrySortField === field) {
-          this.countrySortDesc = !this.countrySortDesc;
-        } else {
-          this.countrySortField = field;
-          this.countrySortDesc = field !== 'name';
-        }
-        const tableWrap = this.mountEl.querySelector('[data-role="table-wrap"]');
-        if (tableWrap) {
-          renderKeepingFocus(tableWrap, th, () => {
-            tableWrap.innerHTML = this.renderCountriesTableShell();
-            this.renderCountriesRows();
-            this.bindTableSortHeaders();
-          });
-        }
-      });
-    });
+  onClick(target) {
+    if (super.onClick(target)) return true;
+    const tab = target.closest('[data-comp-subtab]'), regions = target.closest('[data-toggle-regions]');
+    if (tab) location.hash = `#companies/${tab.dataset.compSubtab}`;
+    else if (regions) {
+      const code = regions.dataset.toggleRegions;
+      if (!this.expandedRegionCountries.delete(code)) this.expandedRegionCountries.add(code);
+      renderKeepingFocus(this.mountEl, regions, () => this.renderTableRows());
+    } else if (target.closest('[data-all-countries]')) {
+      this.allCountries = true;
+      const next = this.visibleCodes()[COUNTRY_LIMIT];
+      this.renderTableRows();
+      this.row(next)?.focus({ preventScroll: true });
+    } else if (target.closest('[data-action="clear-country-search"]')) {
+      const input = this.mountEl.querySelector('[data-role="comp-country-search"]');
+      input.value = '';
+      input.focus();
+      this.search('');
+    } else if (target.closest('[data-action="toggle-empty-countries"]')) {
+      this.hideEmptyCountries = !this.hideEmptyCountries;
+      const pill = this.mountEl.querySelector('.countries-toolbar [data-action="toggle-empty-countries"]');
+      pill?.classList.toggle('active', this.hideEmptyCountries);
+      pill?.setAttribute('aria-pressed', String(this.hideEmptyCountries));
+      this.renderTableRows();
+    } else return false;
+    return true;
   }
 
-  setupLazyChart() {
-    if (this.chartWidget) {
-      this.chartWidget.destroy();
-      this.chartWidget = null;
-    }
-
-    const chartMount = this.mountEl.querySelector('#companies-history-mount');
-    if (!chartMount || this.subtab !== 'items') return;
-
-    const load = async () => {
-      try {
-        if (!this.historyData) {
-          const data = await store.fetchSlice('companies_history.json');
-          if (!chartMount.isConnected) return;
-          this.historyData = data;
-        }
-
-        if (!chartMount.isConnected) return;
-        this.chartWidget = new HistoryChartWidget({
-          mountEl: chartMount,
-          title: 'Companies History — By Items',
-          state: this.chartState ||= {},
-          metrics: [
-            {
-              key: 'traded_pct',
-              label: 'Traded (%)',
-              yFormatter: (v) => `${Math.round(Number(v))}%`,
-              itemFormatter: (v) => `${Number(v).toFixed(1)}%`,
-            },
-            {
-              key: 'pp_hr',
-              label: 'Output (PP/hr)',
-              yFormatter: (v) => `${formatCompact(v)} PP`,
-              itemFormatter: (v) => formatCompact(v),
-            },
-            {
-              key: 'companies',
-              label: 'Companies',
-              yFormatter: (v) => formatCompact(v),
-              itemFormatter: (v) =>
-                Number(v) >= 10000 ? formatCompact(v) : formatInt(v),
-            },
-            {
-              key: 'wages_hr',
-              label: 'Wages (₿/hr)',
-              yFormatter: (v) => `${formatBtcShort(v)} ₿`,
-              itemFormatter: (v) => formatBtcShort(v),
-            },
-          ],
-          defaultMetric: 'traded_pct',
-        });
-
-        this.chartWidget.setData(this.historyData);
-      } catch {
-        if (!chartMount.isConnected) return;
-        this.chartWidget?.destroy();
-        this.chartWidget = null;
-        chartMount.innerHTML = '<button class="action" type="button">Retry history</button>';
-        chartMount.firstChild.onclick = ensure;
-        return false;
-      }
-      return true;
+  chartOptions() {
+    if (this.subtab !== 'items') return null;
+    return {
+      title: 'Companies History — By Items',
+      metrics: [
+        { key: 'traded_pct', label: 'Traded (%)', yFormatter: v => `${Math.round(Number(v))}%`, itemFormatter: v => `${Number(v).toFixed(1)}%` },
+        { key: 'pp_hr', label: 'Output (PP/hr)', yFormatter: v => `${formatCompact(v)} PP`, itemFormatter: v => formatCompact(v) },
+        { key: 'companies', label: 'Companies', yFormatter: v => formatCompact(v), itemFormatter: v => (Number(v) >= 10000 ? formatCompact(v) : formatInt(v)) },
+        { key: 'wages_hr', label: 'Wages (₿/hr)', yFormatter: v => `${formatBtcShort(v)} ₿`, itemFormatter: v => formatBtcShort(v) },
+      ],
+      defaultMetric: 'traded_pct',
     };
-    let pending;
-    const ensure = () => pending ||= load().then(ok => {
-      if (!ok) pending=null;
-      return ok;
-    });
-    this.cancelObserver = observeOnce(chartMount, ensure);
   }
 }

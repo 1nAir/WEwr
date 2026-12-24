@@ -43,6 +43,7 @@ export function validSlice(filename,d) {
   if (key in versions && (d.schema_version!==versions[key] || !integer(d.snapshot_ts) || !d.model_version || d.coverage_end_ts!==d.snapshot_ts || !integer(d.coverage_start_ts) || d.coverage_start_ts>d.snapshot_ts)) return false;
   if (key==='meta') return items(d.items) && object(d.timestamps);
   if (key==='leaderboards') return object(d.by_item) && object(d.periods_info);
+  if (key==='leaderboard_days') return Array.isArray(d.days) && object(d.participants);
   if (key==='companies') return object(d.by_items) && object(d.by_countries) && object(d.summary);
   if (key==='analytics_results') return Array.isArray(d.events) && d.events.every(e=>
     typeof e.item==='string' && integer(e.ts) && Array.isArray(e.changes) &&

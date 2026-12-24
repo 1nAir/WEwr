@@ -5,30 +5,33 @@ import {
   formatMoney,
   formatBtcShort,
   formatCompact,
-  formatPct,
   escapeHtml,
-  renderItemName,
   formatDateRange,
   delta,
   pct,
 } from '../utils/format.js';
-import { observeOnce, renderKeepingFocus, keepPlace, refreshHistory, syncParams } from '../utils/dom.js';
-import { renderSparklineSvg } from '../components/sparkline.js';
-import { HistoryChartWidget } from '../components/historyChart.js';
+import { keepPlace, renderKeepingFocus, syncParams } from '../utils/dom.js';
+import { binLabel, priceBins } from '../utils/prices.js';
+import { ItemTableView } from '../components/itemTable.js';
 
-/**
- * View Module: Market Subtab 2 — Executed Market Transactions & Volume Profile (POC).
- */
-export class TradesView {
+const WINDOWS = { '24h': '24H', '7d': '7D', '30d': '30D', all: 'All' };
+const MAX_PRICES = 500; // A year of a rare item has thousands of prices
+
+/** Market → Trades: completed trades by item and period, and the prices they happened at. */
+export class TradesView extends ItemTableView {
+  rowAttr = 'trade-row';
+  listWidth = 540;
+  sortKey = 'trades';
+  sortFields = ['total_pp', 'total_money', 'vwap'];
+  historyFile = 'trades_history.json';
+  historyId = 'trades-history-mount';
+  tableClass = 'trades-table';
+
   constructor(mountEl) {
-    this.mountEl = mountEl;
-    this.data = null;
+    super(mountEl);
+    this.restoreSort('total_money');
     this.activeWindow = '24h'; // '24h' | '7d' | '30d' | 'all'
-    this.sortField = 'total_money'; // 'total_pp' | 'total_money' | 'vwap'
-    this.sortDesc = true;
-    this.expandedItems = new Set();
     this.showFullProfile = new Set();
-    this.chartWidget = null;
     this.volumeUnit = 'PP';
   }
 
@@ -41,35 +44,23 @@ export class TradesView {
   refresh(data) {
     this.data = data;
     keepPlace(this.mountEl, () => this.render(true));
-    this.stopHistory = refreshHistory(store, 'trades_history.json',
-      this.mountEl.querySelector('#trades-history-mount'), history => this.chartWidget?.refreshData(history));
+    this.refreshChart();
   }
 
-  /** F5 and a shared link open the same period. */
+  items() { return this.getActivePeriodBlock().items; }
+
+  /** F5 and a shared link open the same period and item. */
   syncUrl() {
     syncParams({ window: this.activeWindow === '24h' ? null : this.activeWindow });
+    super.syncUrl();
   }
 
   focusItem(code, windowKey = null) {
-    let needsFullRender = false;
-    if (windowKey && ['24h', '7d', '30d', 'all'].includes(windowKey) && this.activeWindow !== windowKey) {
+    if (Object.hasOwn(WINDOWS, windowKey || '') && this.activeWindow !== windowKey) {
       this.activeWindow = windowKey;
-      needsFullRender = true;
+      this.render(true);
     }
-    if (code) {
-      this.expandedItems.add(code);
-    }
-    if (needsFullRender) {
-      this.render();
-    } else if (code) {
-      this.renderTableRows();
-    }
-    if (code) {
-      const row = this.mountEl?.querySelector(`[data-trade-row="${CSS.escape(code)}"]`);
-      if (row) {
-        row.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }
-    }
+    super.focusItem(code);
   }
 
   getActivePeriodBlock() {
@@ -107,107 +98,25 @@ export class TradesView {
     return rows.some(it => this.comparison(it)) ? `vs prev ${this.activeWindow}` : '';
   }
 
-  render(keepChart = false) {
-    this.stopHistory?.();
-    const chart = keepChart && this.chartWidget && this.mountEl.querySelector('#trades-history-mount');
-    if (!chart) {
-      this.cancelObserver?.();
-      this.chartWidget?.destroy();
-      this.chartWidget = null;
-    }
-    if (!this.mountEl || !this.data) return;
+  renderTop() {
     const { summary } = this.getActivePeriodBlock();
-
-    const windows = [
-      { key: '24h', label: '24 Hours', short: '24H' },
-      { key: '7d', label: '7 Days', short: '7D' },
-      { key: '30d', label: '30 Days', short: '30D' },
-      { key: 'all', label: 'All Time', short: 'All' },
-    ];
-
-    const windowBtnsHtml = windows
-      .map(
-        (w) => `
-        <button type="button" class="filter-pill ${w.key === this.activeWindow ? 'active' : ''}" data-window="${w.key}">
-          <span class="desktop-only">${escapeHtml(w.label)}</span>
-          <span class="mobile-only">${escapeHtml(w.short)}</span>
-        </button>`
-      )
-      .join('');
-
-    this.mountEl.innerHTML = `
-      <!-- KPI Ribbon -->
-      <div class="kpi-ribbon trades-kpi-ribbon">
-        <div class="kpi-card">
-          <span class="kpi-label">${escapeHtml(this.activeWindow.toUpperCase())} Traded Volume</span>
-          <span class="kpi-value text-buy">${formatCompact(summary.total_market_pp || 0)} PP</span>
-          <span class="kpi-sub">${formatInt(summary.total_market_units || 0)} pcs traded</span>
-        </div>
-        <div class="kpi-card">
-          <span class="kpi-label">${escapeHtml(this.activeWindow.toUpperCase())} Market Turnover</span>
-          <span class="kpi-value text-btc">${formatCompact(summary.total_market_money || 0)} ₿</span>
-          <details class="kpi-sub"><summary>${this.comparison(summary, `vs prev ${this.activeWindow}`) || 'Exact value'}</summary>${formatMoney(summary.total_market_money)} ₿</details>
-        </div>
-        <div class="kpi-card">
-          <span class="kpi-label">${escapeHtml(this.activeWindow.toUpperCase())} Trades Executed</span>
-          <span class="kpi-value text-pp">${formatInt(summary.total_market_tx || 0)}</span>
-          <span class="kpi-sub">Completed transactions</span>
-        </div>
+    const total = (value, tone, label, title = '') => `<span ${title ? `title="${title}"` : ''}><b class="${tone}">${value}</b> ${label}</span>`;
+    return `<div class="table-top">
+        <div class="segments" role="group" aria-label="Period">${Object.entries(WINDOWS).map(([key, label]) =>
+          `<button type="button" data-window="${key}" aria-pressed="${key === this.activeWindow}">${label}</button>`).join('')}</div>
+        ${this.renderPeriodBadge(this.activeWindow)}
+        <div class="table-tools"><div class="pills" role="group" aria-label="Items" data-role="pills"></div>
+          <button type="button" class="quiet" data-volume-unit title="Show volume in ${this.volumeUnit === 'PP' ? 'pieces' : 'PP'}">${this.volumeUnit} ⇄</button>
+          <button type="button" class="quiet" data-action="jump-history">History ↓</button></div>
+        <div class="totals">
+          ${total(`${formatCompact(summary.total_market_money || 0)} ₿`, 'text-btc', `turnover ${this.comparison(summary)}`, `${formatMoney(summary.total_market_money)} ₿`)}
+          ${total(`${formatCompact(summary.total_market_pp || 0)} PP`, 'text-buy', 'traded', `${formatInt(summary.total_market_units)} pcs with cases and scraps`)}
+          ${total(formatInt(summary.total_market_tx || 0), 'text-pp', 'trades')}</div>
       </div>
-
-      ${summary.archived ? `<details class="trades-archived-bar"><summary>Archived items · ${summary.archived.codes_count} · ${pct(summary.archived.market_share_pct)} of market</summary><div>${formatMoney(summary.archived.total_money)} ₿ · ${formatInt(summary.archived.total_units)} pcs · ${formatInt(summary.archived.tx_count)} trades</div></details>` : ''}
-
-      <!-- Compact Time Window Pills -->
-      <div class="analytics-filter-bar trades-window-bar" role="tablist">
-        <div class="trades-window-pills">
-          ${windowBtnsHtml}
-          ${this.renderPeriodBadge(this.activeWindow)}
-        </div>
-        <button type="button" class="filter-pill" data-volume-unit aria-label="Switch volume unit">${this.volumeUnit} ⇄</button>
-        <button type="button" class="filter-pill quick-jump-pill" data-action="jump-history" title="Jump to Market Transactions History chart">
-          📈 History ↓
-        </button>
-      </div>
-
-      <!-- Trades Commodity Table (4 lock-aligned columns on all screens) -->
-      <div class="table-card">
-        <table class="terminal-table">
-          <thead>
-            <tr>
-              <th style="width:30%;text-align:left">Product</th>
-              <th tabindex="0" aria-sort="${this.sortField === 'total_pp' ? (this.sortDesc ? 'descending' : 'ascending') : 'none'}" class="sortable ${this.sortField === 'total_pp' ? 'sorted' : ''}" data-sort="total_pp" style="width:23%;text-align:right">
-                <span class="desktop-only">Traded Volume</span>
-                <span class="mobile-only">Qty</span>
-                ${this.renderSortArrow('total_pp')}
-              </th>
-              <th tabindex="0" aria-sort="${this.sortField === 'total_money' ? (this.sortDesc ? 'descending' : 'ascending') : 'none'}" class="sortable ${this.sortField === 'total_money' ? 'sorted' : ''}" data-sort="total_money" style="width:24%;text-align:right">
-                <span class="desktop-only">Turnover (₿)</span><span class="mobile-only">Value ₿</span> ${this.renderSortArrow('total_money')}
-                ${this.comparedWith() ? `<small class="th-note">${this.comparedWith()}</small>` : ''}
-              </th>
-              <th tabindex="0" aria-sort="${this.sortField === 'vwap' ? (this.sortDesc ? 'descending' : 'ascending') : 'none'}" class="sortable ${this.sortField === 'vwap' ? 'sorted' : ''}" data-sort="vwap" style="width:23%;text-align:right">
-                VWAP (₿) ${this.renderSortArrow('vwap')}
-              </th>
-            </tr>
-          </thead>
-          <tbody data-role="tbody"></tbody>
-        </table>
-      </div>
-
-      <div id="trades-history-mount">
-        <div class="skeleton-loader">Scroll to load Market Transactions History Chart...</div>
-      </div>
-    `;
-
-    this.renderTableRows();
-    this.bindEvents();
-    if (chart) this.mountEl.querySelector('#trades-history-mount').replaceWith(chart);
-    else this.setupLazyChart();
+      ${summary.archived ? `<details class="trades-archived-bar"><summary>Archived items · ${summary.archived.codes_count} · ${pct(summary.archived.market_share_pct)} of market</summary><div>${formatMoney(summary.archived.total_money)} ₿ · ${formatInt(summary.archived.total_units)} pcs · ${formatInt(summary.archived.tx_count)} trades</div></details>` : ''}`;
   }
 
-  renderSortArrow(field) {
-    if (this.sortField !== field) return '';
-    return `<span class="sort-arrow">${this.sortDesc ? '↓' : '↑'}</span>`;
-  }
+  renderToolbar() { return ''; }
 
   renderPeriodBadge(windowKey) {
     if (windowKey === '24h') return '';
@@ -230,7 +139,7 @@ export class TradesView {
     if (isPartial) {
       return `
         <span class="period-badge badge-warning" title="${escapeHtml(tooltip)}">
-          ⚠️ ${count}d / ${target}d<span class="desktop-only">${rangeText ? ` (${rangeText})` : ''}</span>
+          ${count} of ${target} days<span class="desktop-only">${rangeText ? ` (${rangeText})` : ''}</span>
         </span>
       `;
     }
@@ -242,375 +151,122 @@ export class TradesView {
     `;
   }
 
-  renderTableRows() {
-    const tbody = this.mountEl.querySelector('[data-role="tbody"]');
-    if (!tbody) return;
+  columns() {
+    const compared = this.comparedWith(), mobile = this.mobile.matches;
+    return [
+      { label: 'Item', width: mobile ? 30 : 33, align: 'left' },
+      { label: mobile ? 'Qty' : 'Volume', field: 'total_pp', width: mobile ? 23 : 22 },
+      { label: mobile ? 'Value ₿' : 'Turnover (₿)', field: 'total_money', width: mobile ? 24 : 23, note: compared },
+      { label: 'VWAP (₿)', field: 'vwap', width: mobile ? 23 : 22, title: 'Average price weighted by volume. POC is the price with the largest volume.' },
+    ];
+  }
 
-    const { items } = this.getActivePeriodBlock();
+  renderHeader(column) {
+    const html = super.renderHeader(column);
+    return column.note ? html.replace('</th>', `<small class="th-note">${column.note}</small></th>`) : html;
+  }
 
-    const codes = Object.keys(items).sort((a, b) => {
-      const itA = items[a];
-      const itB = items[b];
-      let cmp = 0;
-      if (this.sortField === 'total_pp') {
-        const pp = this.volumeUnit === 'PP';
-        if (pp) {
-          const hasA = store.getItemMeta(a).pp>0, hasB = store.getItemMeta(b).pp>0;
-          if (hasA !== hasB) return hasA ? -1 : 1; // Pieces do not compare with PP: last in both directions
-        }
-        cmp = pp && store.getItemMeta(a).pp>0 ? itA.total_pp-itB.total_pp : itA.total_units-itB.total_units;
-      } else {
-        cmp = (Number(itA[this.sortField]) || 0) - (Number(itB[this.sortField]) || 0);
-      }
-      return this.sortDesc ? -cmp : cmp;
-    });
-
-    if (!codes.length) {
-      tbody.innerHTML = `
-        <tr>
-          <td colspan="4" class="text-center text-muted" style="padding:28px">
-            No trade data available.
-          </td>
-        </tr>
-      `;
-      return;
-    }
-
-    const rowsHtml = [];
-    for (const code of codes) {
-      const it = items[code];
-      const meta = store.getItemMeta(code);
-      const isExpanded = this.expandedItems.has(code);
-
-      const pp = this.volumeUnit === 'PP';
-      const volPrimary = !pp ? `${formatCompact(it.total_units)} pcs` :
-        meta.pp>0 ? `${formatCompact(it.total_pp)} PP` : `${formatCompact(it.total_units)} pcs`;
-      const volSub = pp && meta.pp > 1 ? `${formatInt(it.total_units)} pcs` : '';
-
-      rowsHtml.push(`
-        <tr tabindex="0" aria-expanded="${isExpanded}" class="item-row ${isExpanded ? 'expanded' : ''}" data-trade-row="${escapeHtml(code)}">
-          <td>
-            <div class="product-cell">
-              <span class="expand-caret">▶</span>
-              <img src="assets/${escapeHtml(code)}.webp" alt="" class="item-icon" loading="lazy" />
-              <div class="item-title-group">
-                <div class="item-name-line">
-                  ${renderItemName(meta)}
-                </div>
-              </div>
-            </div>
-          </td>
-          <td class="text-right">
-            <span class="metric-primary text-buy">${escapeHtml(volPrimary)}</span>
-            ${volSub ? `<span class="metric-sub">${escapeHtml(volSub)}</span>` : ''}
-          </td>
-          <td class="text-right">
-            <span class="metric-primary text-btc">${formatCompact(it.total_money)} ₿</span>
-            ${this.comparison(it) || `<span class="metric-sub">${formatInt(it.tx_count)} trades</span>`}
-          </td>
-          <td class="text-right">
-            <span class="metric-primary text-pp">${formatPrice(it.vwap)} ₿</span>
-            <span class="metric-sub nowrap">POC: ${formatPrice(it.poc_price)}<span class="desktop-only"> ₿</span></span>
-          </td>
-        </tr>
-      `);
-
-      if (isExpanded) {
-        rowsHtml.push(this.renderExpandedTradeDrawer(code, it, meta));
-      }
-    }
-
-    tbody.innerHTML = rowsHtml.join('');
-
-    tbody.querySelectorAll('[data-trade-row]').forEach((row) => {
-      row.addEventListener('click', () => {
-        const code = row.dataset.tradeRow;
-        if (this.expandedItems.has(code)) {
-          this.expandedItems.delete(code);
-        } else {
-          this.expandedItems.add(code);
-        }
-        renderKeepingFocus(tbody, row, () => this.renderTableRows());
-      });
-    });
-
-    tbody.querySelectorAll('[data-toggle-profile]').forEach((btn) => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const code = btn.dataset.toggleProfile;
-        if (this.showFullProfile.has(code)) {
-          this.showFullProfile.delete(code);
-        } else {
-          this.showFullProfile.add(code);
-        }
-        renderKeepingFocus(tbody, btn, () => this.renderTableRows());
-      });
-    });
-
-    tbody.querySelectorAll('[data-stop-prop]').forEach((el) => {
-      el.addEventListener('click', (e) => e.stopPropagation());
+  getSortedCodes() {
+    const items = this.items(), order = this.sortDesc ? -1 : 1, pp = this.volumeUnit === 'PP';
+    return Object.keys(items).sort((a, b) => {
+      const x = items[a], y = items[b];
+      if (this.sortField !== 'total_pp') return order * ((Number(x[this.sortField]) || 0) - (Number(y[this.sortField]) || 0));
+      const hasA = store.getItemMeta(a).pp > 0, hasB = store.getItemMeta(b).pp > 0;
+      if (pp && hasA !== hasB) return hasA ? -1 : 1; // Pieces do not compare with PP: last in both directions
+      return order * (pp && hasA ? x.total_pp - y.total_pp : x.total_units - y.total_units);
     });
   }
 
-  renderExpandedTradeDrawer(code, it, meta) {
-    const sparkMap = (this.data && this.data.sparklines_7d) || {};
-    const spark = sparkMap[code] || {};
-    const sparkSvg = renderSparklineSvg({
-      labels: spark.labels, seriesA: spark.vwap || [],
-      colorA: '#38bdf8',
-    });
+  emptyText() { return 'No trade data available.'; }
 
-    const profile = it.price_profile || [];
-
-    const PROFILE_COMPACT_LIMIT = 12;
-    const isFullProf = this.showFullProfile.has(code);
-    let visibleProfile = profile;
-    if (!isFullProf && profile.length > PROFILE_COMPACT_LIMIT) {
-      const topByVol = [...profile]
-        .sort((a, b) => (Number(b.units) || 0) - (Number(a.units) || 0))
-        .slice(0, PROFILE_COMPACT_LIMIT);
-      visibleProfile = topByVol.sort((a, b) => (Number(a.price) || 0) - (Number(b.price) || 0));
-    }
-
-    const maxShare = Math.max(1, ...profile.map((r) => Number(r.share_pct) || 0));
-    const profileRowsHtml = visibleProfile
-      .map((lvl) => {
-        const isPoc =
-          it.poc_price > 0 && Math.abs(lvl.price - it.poc_price) < 0.0005;
-        const barW = Math.min(100, Math.max(2, Math.round((lvl.share_pct / maxShare) * 100)));
-        return `
-          <tr class="ladder-row">
-            <td class="text-pp" style="font-weight:600">
-              <div class="vp-price-cell">
-                <span class="nowrap">${formatPrice(lvl.price)} ₿</span>
-                ${isPoc ? `<span class="poc-badge" title="Point of Control — Highest Traded Volume Level">★ POC</span>` : ''}
-              </div>
-            </td>
-            <td class="text-right">${formatInt(lvl.units)}</td>
-            <td class="text-right text-btc nowrap">${formatMoney(lvl.money)} ₿</td>
-            <td class="text-right dom-fill-cell">
-              <div class="dom-fill-bar ${isPoc ? 'sell-bar' : 'buy-bar'}" style="width:${barW}%;background:${isPoc ? 'rgba(245,158,11,0.22)' : 'rgba(56,189,248,0.14)'}"></div>
-              <span style="position:relative;z-index:2">${formatPct(lvl.share_pct, 1)}</span>
-            </td>
-          </tr>
-        `;
-      })
-      .join('');
-
-    const profileExpandBtnHtml =
-      profile.length > PROFILE_COMPACT_LIMIT
-        ? `
-          <button
-            type="button"
-            class="ladder-expand-btn"
-            data-toggle-profile="${escapeHtml(code)}"
-          >
-            ${
-              isFullProf
-                ? `▲ Collapse to Top ${PROFILE_COMPACT_LIMIT} price tiers`
-                : `▼ Show all ${profile.length} price tiers (+${profile.length - visibleProfile.length} more)`
-            }
-          </button>
-        `
-        : '';
-
-    const encCode = encodeURIComponent(code);
-    const encWin = encodeURIComponent(this.activeWindow);
-    const crossLinksHtml = `
-      <div class="drawer-cross-links">
-        ${store.watchButton(code)}
-        ${meta.pp > 0 ? `<a href="#profitability?item=${encCode}" class="drawer-quick-link" data-stop-prop="1">Profitability ↗</a>` : ''}
-        <a href="#market/orderbook?item=${encCode}" class="drawer-quick-link" data-stop-prop="1">Order Book ↗</a>
-        <a href="#analytics/signals?item=${encCode}" class="drawer-quick-link" data-stop-prop="1">Analytics ↗</a>
-        ${meta.pp > 0 ? `<a href="#companies/items?item=${encCode}" class="drawer-quick-link" data-stop-prop="1">Companies ↗</a>` : ''}
-      </div>
-    `;
-    const lbLinksBarHtml = `
-      <div class="ob-concentration-bar">
-        <span class="text-muted">Trader Leaderboards (${escapeHtml(this.activeWindow.toUpperCase())})</span>
-        <div class="drawer-cross-links" style="margin-top:0">
-          <a href="#market/leaderboards?mode=trade_buyers&item=${encCode}&window=${encWin}" class="drawer-quick-link" data-stop-prop="1">Top Buyers ↗</a>
-          <a href="#market/leaderboards?mode=trade_sellers&item=${encCode}&window=${encWin}" class="drawer-quick-link" data-stop-prop="1">Top Sellers ↗</a>
-        </div>
-      </div>
-    `;
-
-    return `
-      <tr class="drawer-row">
-        <td colspan="4">
-          <div class="drawer-container">
-            <div class="drawer-top-strip">
-              <div class="drawer-meta-info">
-                <div class="drawer-meta-title">
-                  <span>${escapeHtml(meta.name)} — ${escapeHtml(this.activeWindow.toUpperCase())} Trades</span>
-                  <span class="pp-badge">VWAP: ${formatPrice(it.vwap)} ₿</span>
-                  <span class="pp-badge">POC: ${formatPrice(it.poc_price)} ₿</span>
-                </div>
-                <div class="drawer-meta-subtitle">
-                  Range: <span class="nowrap">${formatPrice(it.min_price)} – ${formatPrice(it.max_price)} ₿</span> •
-                  Volume: <span class="nowrap">${
-                    meta.pp > 1
-                      ? `${formatInt(it.total_pp)} PP (${formatInt(it.total_units)} pcs)`
-                      : meta.pp === 1
-                      ? `${formatInt(it.total_pp)} PP`
-                      : `${formatInt(it.total_units)} pcs`
-                  }</span> •
-                  Turnover: <span class="nowrap">${formatMoney(it.total_money)} ₿</span> across ${formatInt(it.tx_count)} trades
-                </div>
-                <div class="signal-times">
-                  Market share ${pct(it.market_share_pct)} · Current Mid vs VWAP ${delta(it.mid_vs_vwap_pct)} / <span class="nowrap">POC ${delta(it.mid_vs_poc_pct)}</span>
-                  <br>Top 3 by value · Buyers ${pct(it.top3_buyers_money_share_pct)} · Sellers ${pct(it.top3_sellers_money_share_pct)}
-                  ${it.active_participants_24h ? `<br>Active · ${formatInt(it.active_participants_24h.buyers)} buyers · ${formatInt(it.active_participants_24h.sellers)} sellers · ${formatInt(it.active_participants_24h.unique)} unique`:''}
-                </div>
-              </div>
-
-              <div class="sparkline-box" title="7d VWAP Price Trend">
-                <div class="sparkline-labels">
-                  <span class="text-pp">VWAP: ${formatPrice(it.vwap)} ₿</span>
-                  <span class="text-btc">7D trend</span>
-                </div>
-                <div class="sparkline-canvas-wrap">
-                  ${sparkSvg}${spark.span_hours < 164 ? `<small>${spark.span_hours}h available</small>` : ''}
-                </div>
-              </div>
-            </div>
-
-            ${lbLinksBarHtml}
-
-            <!-- Full-Width Volume Profile -->
-            <div class="orderbook-column">
-              <div class="ob-col-header">
-                <span class="ob-col-title text-secondary">Volume Profile</span>
-                <span class="ob-col-summary nowrap">POC: <strong class="text-btc">${formatPrice(it.poc_price)} ₿</strong></span>
-              </div>
-              <table class="ladder-table vp-table">
-                <thead>
-                  <tr>
-                    <th style="text-align:left">Price (₿)</th>
-                    <th style="text-align:right">Qty</th>
-                    <th style="text-align:right">Value ₿</th>
-                    <th style="text-align:right">Share %</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${
-                    profileRowsHtml ||
-                    `<tr><td colspan="4" class="text-center text-muted" style="padding:14px">No volume profile data</td></tr>`
-                  }
-                </tbody>
-              </table>
-              ${profileExpandBtnHtml}
-            </div>
-            ${crossLinksHtml}
-          </div>
-        </td>
-      </tr>
-    `;
+  renderCells(code, it) {
+    const meta = store.getItemMeta(code), pp = this.volumeUnit === 'PP' && meta.pp > 0;
+    return `${this.itemCell(code)}
+      <td class="text-right"><span class="metric-primary text-buy nowrap">${pp ? `${formatCompact(it.total_pp)} PP` : `${formatCompact(it.total_units)} pcs`}</span>
+        ${pp && meta.pp > 1 ? `<span class="metric-sub nowrap">${formatInt(it.total_units)}<span class="unit"> pcs</span></span>` : ''}</td>
+      <td class="text-right"><span class="metric-primary text-btc">${formatCompact(it.total_money)} ₿</span>
+        ${this.comparison(it) || `<span class="metric-sub nowrap">${formatInt(it.tx_count)}<span class="unit"> trades</span></span>`}</td>
+      <td class="text-right"><span class="metric-primary text-pp">${formatPrice(it.vwap)} ₿</span>
+        <span class="metric-sub nowrap"><span class="unit">POC </span>${formatPrice(it.poc_price)}</span></td>`;
   }
 
-  bindEvents() {
-    this.mountEl.querySelectorAll('[data-window]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.activeWindow = btn.dataset.window;
-        renderKeepingFocus(this.mountEl, btn, () => this.render());
-        this.syncUrl();
-      });
-    });
+  links(code) {
+    const board = mode => `#market/leaderboards?mode=${mode}&item=${encodeURIComponent(code)}&window=${this.activeWindow}`;
+    return `${this.itemLinks(code, ['signal', 'book', 'profit'])}<a href="${board('trade_buyers')}">Top buyers</a><a href="${board('trade_sellers')}">Top sellers</a>`;
+  }
 
-    this.mountEl.querySelectorAll('th.sortable').forEach((th) => {
-      th.addEventListener('click', () => {
-        const field = th.dataset.sort;
-        if (this.sortField === field) {
-          this.sortDesc = !this.sortDesc;
-        } else {
-          this.sortField = field;
-          this.sortDesc = true;
-        }
-        renderKeepingFocus(this.mountEl, th, () => this.render());
-      });
-    });
+  renderDetails(code, it) {
+    const fact = (label, value, tone = '') => `<p><span>${label}</span><b class="${tone}">${value}</b></p>`;
+    const people = side => {
+      const count = it.active_participants_24h?.[side], held = it[`top3_${side}_money_share_pct`];
+      return [count != null && formatInt(count), Number.isFinite(held) && `top 3 hold ${held}%`].filter(Boolean).join(' · ') || '—';
+    };
+    const profile = it.price_profile || [], full = this.showFullProfile.has(code) && profile.length > 1;
+    const more = Math.min(MAX_PRICES, profile.length);
+    return `<div class="fact-grid">
+        ${fact('Average price (VWAP)', `${formatPrice(it.vwap)} ₿`, 'text-pp')}
+        ${fact('Price now', Number.isFinite(it.mid_vs_vwap_pct) ? `${delta(it.mid_vs_vwap_pct)} to average` : '—')}
+        ${fact('Range', `${formatPrice(it.min_price)} – ${formatPrice(it.max_price)}`)}
+        ${fact('Share of market', pct(it.market_share_pct))}
+        ${fact('Buyers', people('buyers'))}${fact('Sellers', people('sellers'))}</div>
+      <div><div class="caption"><span>Where it traded</span>${profile.length > 1 ? `<button type="button" class="quiet" data-toggle-profile="${escapeHtml(code)}" aria-expanded="${full}">${
+        full ? 'Show the chart' : more < profile.length ? `${more} largest of ${formatInt(profile.length)} prices` : `All ${profile.length} prices`}</button>` : ''}</div>
+      ${!profile.length ? '<p class="text-muted">No prices for this period.</p>' : full ? this.renderPrices(profile) : this.renderBins(profile)}</div>`;
+  }
 
-    this.mountEl.querySelector('[data-volume-unit]').onclick = (event) => {
+  renderBins(profile) {
+    const bins = priceBins(profile), top = Math.max(...bins.map(b => b.share));
+    return `<div class="bars">${bins.map(b => `<span>${binLabel(b)}</span><i class="${b.share === top ? 'top' : ''}" style="width:${Math.max(0.6, (b.share / top) * 100).toFixed(1)}%"></i>
+      <span>${b.share > 0 && b.share < 1 ? '&lt;1' : b.share.toFixed(0)}%</span>`).join('')}</div>`;
+  }
+
+  renderPrices(profile) {
+    const rows = [...profile].sort((a, b) => b.units - a.units).slice(0, MAX_PRICES), top = rows[0];
+    const total = profile.reduce((sum, r) => sum + r.units, 0);
+    return `<table class="fact-table prices"><thead><tr><th>Price ₿</th><th>Pieces</th><th>Value ₿</th><th>Share</th></tr></thead><tbody>${
+      rows.sort((a, b) => b.price - a.price).map(r => `<tr class="${r === top ? 'top' : ''}"><td>${formatPrice(r.price)}</td><td>${formatInt(r.units)}</td><td>${formatMoney(r.money)}</td><td>${
+        r.units / total < 0.001 ? '&lt;0.1' : ((r.units / total) * 100).toFixed(1)}%</td></tr>`).join('')}</tbody></table>`;
+  }
+
+  onClick(target) {
+    if (super.onClick(target)) return true;
+    const period = target.closest('[data-window]'), unit = target.closest('[data-volume-unit]'), prices = target.closest('[data-toggle-profile]');
+    if (period) {
+      this.activeWindow = period.dataset.window;
+      renderKeepingFocus(this.mountEl, period, () => keepPlace(this.mountEl, () => this.render(true)));
+      this.syncUrl();
+    } else if (unit) {
       this.volumeUnit = this.volumeUnit === 'PP' ? 'pcs' : 'PP';
-      renderKeepingFocus(this.mountEl, event.currentTarget, () => this.render());
-    };
-    const jumpBtn = this.mountEl.querySelector('[data-action="jump-history"]');
-    if (jumpBtn) {
-      jumpBtn.addEventListener('click', () => {
-        const target = this.mountEl.querySelector('#trades-history-mount');
-        if (this.chartWidget) target.querySelector('.chart-panel').scrollIntoView({block:'start'});
-        else this.loadChart();
-      });
-    }
+      renderKeepingFocus(this.mountEl, unit, () => keepPlace(this.mountEl, () => this.render(true)));
+    } else if (prices) {
+      const code = prices.dataset.toggleProfile;
+      if (!this.showFullProfile.delete(code)) this.showFullProfile.add(code);
+      renderKeepingFocus(this.mountEl, prices, () => this.renderTableRows());
+    } else if (target.closest('[data-action="jump-history"]')) this.showHistory();
+    else return false;
+    return true;
   }
 
-  setupLazyChart() {
-    const chartMount = this.mountEl.querySelector('#trades-history-mount');
-    if (!chartMount) return;
+  async showHistory() {
+    const mount = this.mountEl.querySelector(`#${this.historyId}`);
+    if (!this.chartWidget) await this.loadChart();
+    if (mount.isConnected) (mount.querySelector('.chart-panel') || mount).scrollIntoView({ block: 'start' });
+  }
 
-    let pending;
-    const load = async () => {
-      try {
-        const histData = await store.fetchSlice('trades_history.json');
-        if (!chartMount.isConnected) return;
-        this.chartWidget = new HistoryChartWidget({
-          mountEl: chartMount,
-          title: 'Market Transactions History',
-          state: this.chartState ||= {},
-          metrics: [
-            {
-              key: 'hourly_money',
-              label: 'Turnover (₿)',
-              yFormatter: (v) => `${formatBtcShort(v)} ₿`,
-              itemFormatter: (v) => `${formatBtcShort(v)}`,
-            },
-            {
-              key: 'hourly_pp',
-              label: 'Volume (PP)',
-              yFormatter: (v) => formatCompact(v),
-              itemFormatter: (v) => formatCompact(v),
-            },
-            {
-              key: 'hourly_units',
-              label: 'Volume (pcs)',
-              yFormatter: v => formatCompact(v),
-            },
-            {
-              key: 'hourly_vwap',
-              label: 'VWAP (₿)',
-              yFormatter: (v) => (Number(v) === 0 ? '0 ₿' : `${formatPrice(v)} ₿`),
-              itemFormatter: (v) => formatPrice(v),
-            },
-            {
-              key: 'hourly_tx',
-              label: 'Trades',
-              yFormatter: (v) => formatCompact(v),
-              itemFormatter: (v) => formatCompact(v),
-            },
-          ],
-          defaultMetric: 'hourly_money',
-          includeCases: true,
-          yFormatter: (v) => formatCompact(v),
-        });
-        this.chartWidget.setData(histData);
-      } catch {
-        if (!chartMount.isConnected) return;
-        this.chartWidget?.destroy();
-        this.chartWidget = null;
-        chartMount.innerHTML = '<button class="action" type="button">Retry history</button>';
-        chartMount.firstChild.onclick = ensure;
-        return false;
-      }
-      return true;
-    };
-    const ensure = () => pending ||= load().then(ok => {
-      if (!ok) pending=null;
-      return ok;
-    });
-    this.cancelObserver = observeOnce(chartMount, ensure);
-    this.loadChart = async () => {
-      await ensure();
-      if (chartMount.isConnected) (chartMount.querySelector('.chart-panel') || chartMount).scrollIntoView({block:'start'});
+  chartOptions() {
+    const compact = v => formatCompact(v);
+    return {
+      title: 'Market Transactions History',
+      metrics: [
+        { key: 'hourly_money', label: 'Turnover (₿)', yFormatter: v => `${formatBtcShort(v)} ₿`, itemFormatter: v => formatBtcShort(v) },
+        { key: 'hourly_pp', label: 'Volume (PP)', yFormatter: compact, itemFormatter: compact },
+        { key: 'hourly_units', label: 'Volume (pcs)', yFormatter: compact },
+        { key: 'hourly_vwap', label: 'VWAP (₿)', yFormatter: v => (Number(v) === 0 ? '0 ₿' : `${formatPrice(v)} ₿`), itemFormatter: v => formatPrice(v) },
+        { key: 'hourly_tx', label: 'Trades', yFormatter: compact, itemFormatter: compact },
+      ],
+      defaultMetric: 'hourly_money',
+      includeCases: true,
+      yFormatter: compact,
     };
   }
 }

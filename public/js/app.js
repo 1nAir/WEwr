@@ -51,7 +51,7 @@ export class WealthrateApp {
 
   async start() {
     document.addEventListener('keydown', e => {
-      if (['Enter',' '].includes(e.key) && e.target.matches('th[tabindex],tr.item-row[tabindex]')) {
+      if (['Enter',' '].includes(e.key) && e.target.matches('th[tabindex],tr.item-row[tabindex],tr[data-lb-item]')) {
         e.preventDefault();
         e.target.click();
       }
@@ -83,6 +83,7 @@ export class WealthrateApp {
       if (items.has(code)) items.delete(code);
       else items.add(code);
       store.save({favorites: [...items]});
+      this.views[this.routeKey].onPreferences?.();
     }, true);
     await this.handleRouteChange();
   }
@@ -156,6 +157,7 @@ export class WealthrateApp {
         // The file may have been replaced while another screen was open.
         const latest = store.cache.get(file);
         if (latest && view.data !== latest) await view.refresh(latest);
+        view.resume?.(params);
         if (seq !== this._routeSeq) return;
       }
       if (key === 'leaderboards') {
@@ -285,7 +287,7 @@ export class WealthrateApp {
     document.querySelectorAll('[data-watch]').forEach(el => {
       const on = store.prefs.favorites.includes(decodeURIComponent(el.dataset.watch));
       el.setAttribute('aria-pressed', String(on));
-      el.textContent = (on ? '★ Watching ' : '☆ Watch ') + store.getItemMeta(decodeURIComponent(el.dataset.watch)).name;
+      el.textContent = on ? '★ Watching' : '☆ Watch';
     });
     if (section === 'favorites') this.views.favorites.updateFreshness();
   }

@@ -31,6 +31,8 @@ export class AnalyticsView {
     this.filter = 'all'; // 'all' | 'strong' | 'changed' | 'mine' | 'hot'
     this.sortField = 'score_24h'; // 'score_24h' | 'score_6h' | 'vol_spike_x'
     this.sortDesc = true;
+    const [field, desc] = store.prefs.sort?.signals || [];
+    if (['score_24h', 'score_6h', 'vol_spike_x'].includes(field)) Object.assign(this, { sortField: field, sortDesc: desc !== false });
     this.expandedItems = new Set();
     this.reasons = new Set(); // Items with "Why this signal" open
     this.historyChart = null;
@@ -47,6 +49,7 @@ export class AnalyticsView {
     this.pendingJump = null;
     this.data = await store.fetchSlice('analytics.json', forceRefresh);
     this.historyData = null;
+    if (this.data.items?.[store.state.item]) this.chartState.item = store.state.item;
     this.render();
     this.loadHistory();
   }
@@ -78,6 +81,15 @@ export class AnalyticsView {
     }
   }
 
+  /** Back on this screen: the item may have been chosen on another one. A link says for itself what to open. */
+  resume(params) {
+    const code = store.state.item;
+    if (params?.size || !this.data?.items?.[code] || code === this.chartState.item) return;
+    this.selectItem(code);
+    if (!this.wide.matches) this.expandedItems.add(code);
+    this.refreshTable();
+  }
+
   jump() {
     if (!this.pendingJump || !this.historyChart || !this.historyData) return;
     this.historyChart.jump({ ...this.pendingJump, period: this.chartState.period });
@@ -91,7 +103,7 @@ export class AnalyticsView {
     const horizon = params.get('horizon');
     if (['6h', '24h'].includes(horizon)) {
       // selectItem() would rewrite the address and lose the signal time.
-      this.chartState.item = code;
+      this.chartState.item = store.state.item = code;
       this.showSelected();
       this.pendingJump = { item: code, horizon, ts: Number(params.get('ts')) };
       this.jump();
@@ -108,7 +120,7 @@ export class AnalyticsView {
   /** The chart follows the last opened item. */
   selectItem(code) {
     this.pendingJump = null;
-    this.chartState.item = code;
+    this.chartState.item = store.state.item = code;
     this.showSelected();
     if (!this.historyChart) return;
     if (this.historyChart.period !== this.chartState.period) this.historyChart.setPeriod(this.chartState.period);
@@ -268,6 +280,7 @@ export class AnalyticsView {
     this.mountEl.querySelectorAll('th.sortable').forEach(th => th.addEventListener('click', () => {
       this.sortDesc = this.sortField !== th.dataset.sort || !this.sortDesc;
       this.sortField = th.dataset.sort;
+      store.saveSort('signals', this.sortField, this.sortDesc);
       this.refreshTable();
     }));
     this.refreshTable();
@@ -287,6 +300,8 @@ export class AnalyticsView {
       item: this.chartState.item || topItem,
       onHistory: data => { this.historyData = data; },
       onStateChange: state => {
+        // Not the first item the chart opens by itself
+        if (this.chartState.item && state.item && state.item !== this.chartState.item) store.state.item = state.item;
         Object.assign(this.chartState, state);
         this.showSelected();
       },

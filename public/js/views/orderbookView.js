@@ -8,38 +8,36 @@ import {
   formatPct,
   formatSpreadPct,
   escapeHtml,
-  renderItemName,
 } from '../utils/format.js';
-import { observeOnce, renderKeepingFocus, keepPlace, refreshHistory } from '../utils/dom.js';
-import { renderSparklineSvg } from '../components/sparkline.js';
-import { HistoryChartWidget } from '../components/historyChart.js';
+import { renderKeepingFocus } from '../utils/dom.js';
+import { ItemTableView } from '../components/itemTable.js';
 
 const COMPACT_TIER_LIMIT = 8;
 const BUY_PRESSURE_HALF_LIFE = 0.01;
 
 /**
- * View Module: Market Subtab 1 — Unified Order Book (Buy & Sell Depth Combined).
- * - Buy Pressure (%) measures exponentially distance-weighted Order Book Imbalance (H=1%).
- * - Buy Demand column is sorted & measured primarily by Money on market (₿).
- * - Sell Supply column is sorted & measured primarily by Production Points (PP) on market.
- * - Price ladders render cumulative market volume shading across each row and inline
- *   Buyout / Sellout simulator cards directly below the clicked price tier.
+ * Market → Order Book.
+ * - Buy Pressure (%) is the distance-weighted order book imbalance (H=1%).
+ * - The Buy column counts ₿, the Sell column counts PP (pieces for items without PP).
+ * - A click on a price in the ladder shows what a trade down to it, or up to it, gives.
  */
-export class OrderBookView {
-  constructor(mountEl) {
-    this.mountEl = mountEl;
-    this.data = null;
-    this.sortField = 'sell_pp'; // 'buy_pressure' | 'spread' | 'buy_btc' | 'sell_pp'
-    this.sortDesc = true;
-    this.expandedItems = new Set();
+export class OrderBookView extends ItemTableView {
+  rowAttr = 'ob-row';
+  listWidth = 500;
+  sortKey = 'orderbook';
+  sortFields = ['buy_pressure', 'spread', 'buy_btc', 'sell_pp'];
+  historyFile = 'orderbook_history.json';
+  historyId = 'orderbook-history-mount';
+  tableClass = 'ob-table';
 
-    // Per-item UI state inside expanded drawers
+  constructor(mountEl) {
+    super(mountEl);
+    this.restoreSort('sell_pp');
     this.mobileBookMode = new Map(); // code -> 'buy' | 'sell' | 'both'
     this.showFullBuyLadder = new Set();
     this.showFullSellLadder = new Set();
     this.buySimSelection = new Map(); // code -> tierIndex
     this.sellSimSelection = new Map(); // code -> tierIndex
-    this.chartWidget = null;
   }
 
   async init(forceRefresh = false) {
@@ -60,68 +58,17 @@ export class OrderBookView {
       }
     }
     this.data = data;
-    keepPlace(this.mountEl, () => this.renderTableRows());
-    this.stopHistory?.();
-    this.stopHistory = refreshHistory(store, 'orderbook_history.json',
-      this.mountEl.querySelector('#orderbook-history-mount'), history => this.chartWidget?.refreshData(history));
+    this.redraw();
+    this.refreshChart();
   }
 
-  focusItem(code) {
-    if (!code || !this.data?.items?.[code]) return;
-    this.expandedItems.add(code);
-    this.renderTableRows();
-    const row = this.mountEl?.querySelector(`[data-ob-row="${CSS.escape(code)}"]`);
-    if (row) {
-      row.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-  }
-
-  render() {
-    this.cancelObserver?.();
-    this.stopHistory?.();
-    this.chartWidget?.destroy();
-    this.chartWidget = null;
-    if (!this.mountEl || !this.data) return;
-
-    this.mountEl.innerHTML = `
-      <div class="table-card">
-        <table class="terminal-table ob-table">
-          <thead>
-            <tr>
-              <th tabindex="0" aria-sort="${this.sortField === 'buy_pressure' ? (this.sortDesc ? 'descending' : 'ascending') : 'none'}" class="sortable ${this.sortField === 'buy_pressure' ? 'sorted' : ''}" data-sort="buy_pressure" style="text-align:left" title="Sort by Buy Pressure (%)">
-                <span class="desktop-only">Item · </span>Pressure
-                ${this.renderSortArrow('buy_pressure')}
-              </th>
-              <th tabindex="0" aria-sort="${this.sortField === 'spread' ? (this.sortDesc ? 'descending' : 'ascending') : 'none'}" class="sortable ${this.sortField === 'spread' ? 'sorted' : ''}" data-sort="spread" style="text-align:right" title="Sort by Spread (%)">
-                Spread ${this.renderSortArrow('spread')}
-              </th>
-              <th tabindex="0" aria-sort="${this.sortField === 'buy_btc' ? (this.sortDesc ? 'descending' : 'ascending') : 'none'}" class="sortable ${this.sortField === 'buy_btc' ? 'sorted' : ''}" data-sort="buy_btc" style="text-align:right">
-                Buy (₿)
-                ${this.renderSortArrow('buy_btc')}
-              </th>
-              <th tabindex="0" aria-sort="${this.sortField === 'sell_pp' ? (this.sortDesc ? 'descending' : 'ascending') : 'none'}" class="sortable ${this.sortField === 'sell_pp' ? 'sorted' : ''}" data-sort="sell_pp" style="text-align:right">
-                Sell (PP)
-                ${this.renderSortArrow('sell_pp')}
-              </th>
-            </tr>
-          </thead>
-          <tbody data-role="tbody"></tbody>
-        </table>
-      </div>
-
-      <div id="orderbook-history-mount">
-        <div class="skeleton-loader">Scroll to load Order Book Depth History Chart...</div>
-      </div>
-    `;
-
-    this.renderTableRows();
-    this.bindToolbarEvents();
-    this.setupLazyChart();
-  }
-
-  renderSortArrow(field) {
-    if (this.sortField !== field) return '';
-    return `<span class="sort-arrow">${this.sortDesc ? '↓' : '↑'}</span>`;
+  columns() {
+    return [
+      { label: '<span class="desktop-only">Item · </span>Pressure', field: 'buy_pressure', width: this.mobile.matches ? 30 : 36, align: 'left', title: 'Buy Pressure: the share of bids near the best price' },
+      { label: 'Spread', field: 'spread', width: this.mobile.matches ? 26 : 23, title: 'Between the best bid and the best ask' },
+      { label: 'Buy<span class="unit"> (₿)</span>', field: 'buy_btc', width: 21, title: 'Money in buy orders' },
+      { label: 'Sell<span class="unit"> (PP)</span>', field: 'sell_pp', width: this.mobile.matches ? 23 : 20, title: 'Goods in sell orders' },
+    ];
   }
 
   /**
@@ -160,7 +107,7 @@ export class OrderBookView {
     }
     return {
       main: formatCompact(pp),
-      subHtml: `~${escapeHtml(formatBtcShort(btc))} ₿<span class="desktop-only"> • ${escapeHtml(formatCompact(units))} pcs</span>`,
+      subHtml: `~${escapeHtml(formatBtcShort(btc))} ₿<span class="desktop-only full-only"> • ${escapeHtml(formatCompact(units))} pcs</span>`,
     };
   }
 
@@ -262,208 +209,43 @@ export class OrderBookView {
     };
   }
 
-  renderTableRows() {
-    const tbody = this.mountEl.querySelector('[data-role="tbody"]');
-    if (!tbody) return;
-
-    const itemsMap = this.data.items || {};
-    const codes = this.getSortedCodes();
-
-    if (!codes.length) {
-      tbody.innerHTML = `
-        <tr>
-          <td colspan="4" class="text-center text-muted" style="padding:28px">
-            No items available.
-          </td>
-        </tr>
-      `;
-      return;
-    }
-
-    const rowsHtml = [];
-    for (const code of codes) {
-      const it = itemsMap[code];
-      const meta = store.getItemMeta(code);
-      const isExpanded = this.expandedItems.has(code);
-
-      const buyDisp = this.formatBuyDisplay(it.buy, meta.pp);
-      const sellDisp = this.formatSellDisplay(it.sell, meta.pp);
-
-      const { buyWeighted, sellWeighted, pct: buyPressurePct } =
-        this.computeBuyPressure(it);
-      const hasSpread = it.best_bid > 0 && it.best_ask > 0;
-      const spreadLabel = formatSpreadPct(it.best_bid, it.best_ask, it.spread_pct);
-      const spreadBtc = it.spread_btc < 0 ? '0.000' : formatPrice(it.spread_btc);
-      const spreadQualityClass = it.spread_pct > 5.0 ? 'spread-wide' : 'spread-normal';
-
-      rowsHtml.push(`
-        <tr tabindex="0" aria-expanded="${isExpanded}" class="item-row ${isExpanded ? 'expanded' : ''}" data-ob-row="${escapeHtml(code)}">
-          <td>
-            <div class="product-cell">
-              <span class="expand-caret">▶</span>
-              <img src="assets/${escapeHtml(code)}.webp" alt="" class="item-icon" loading="lazy" />
-              <div class="item-title-group">
-                <div class="item-name-line">
-                  ${renderItemName(meta)}
-                </div>
-                <div class="liquidity-group">
-                  <div class="liquidity-bar-track" title="Buy Pressure: ${buyPressurePct}% Buy (${formatCompact(buyWeighted)} ₿ eff.) / ${100 - buyPressurePct}% Sell (${formatCompact(sellWeighted)} ₿ eff.)">
-                    <div class="liquidity-bar-buy" style="width:${buyPressurePct}%"></div>
-                    <div class="liquidity-bar-sell"></div>
-                  </div>
-                  <span class="liquidity-pct ${buyPressurePct >= 50 ? 'text-buy' : 'text-sell'}" title="Buy Pressure">${buyPressurePct}%</span>
-                </div>
-              </div>
-            </div>
-          </td>
-          <td class="text-right">
-            ${hasSpread ? `
-              <span class="metric-primary ${spreadQualityClass}" title="Spread: ${spreadLabel} (${spreadBtc} ₿)">
-                ${spreadLabel}
-                <span class="desktop-only text-muted mono" style="font-size:max(11px,0.7rem);font-weight:normal">(${spreadBtc} ₿)</span>
-              </span>
-              <span class="metric-sub mono ob-bid-ask-line nowrap" title="Best Bid: ${formatPrice(it.best_bid)} ₿ / Best Ask: ${formatPrice(it.best_ask)} ₿">
-                <span class="text-buy">${formatPrice(it.best_bid)}</span><span class="text-muted">·</span><span class="text-sell">${formatPrice(it.best_ask)}</span>
-              </span>
-            ` : `
-              <span class="metric-primary text-muted">—</span>
-              <span class="metric-sub text-muted">—</span>
-            `}
-          </td>
-          <td class="text-right">
-            <span class="metric-primary text-buy nowrap">${escapeHtml(buyDisp.main)}</span>
-            <span class="metric-sub nowrap">${escapeHtml(buyDisp.sub)}</span>
-          </td>
-          <td class="text-right">
-            <span class="metric-primary text-sell nowrap">${escapeHtml(sellDisp.main).replace(' pcs', '<small> pcs</small>')}</span>
-            <span class="metric-sub">${sellDisp.subHtml}</span>
-          </td>
-        </tr>
-      `);
-
-      if (isExpanded) {
-        rowsHtml.push(this.renderExpandedOrderBook(code, it, meta));
-      }
-    }
-
-    tbody.innerHTML = rowsHtml.join('');
-    this.bindRowAndDrawerEvents(tbody);
+  renderCells(code, it) {
+    const meta = store.getItemMeta(code), buy = this.formatBuyDisplay(it.buy, meta.pp), sell = this.formatSellDisplay(it.sell, meta.pp);
+    const { pct } = this.computeBuyPressure(it);
+    const spread = it.best_bid > 0 && it.best_ask > 0;
+    return `${this.itemCell(code, `<div class="liquidity-group" title="Buy Pressure ${pct}%">
+        <div class="liquidity-bar-track"><div class="liquidity-bar-buy" style="width:${pct}%"></div><div class="liquidity-bar-sell"></div></div>
+        <span class="liquidity-pct ${pct >= 50 ? 'text-buy' : 'text-sell'}">${pct}%</span></div>`)}
+      <td class="text-right">${spread ? `
+        <span class="metric-primary ${it.spread_pct > 5 ? 'spread-wide' : 'spread-normal'}">${formatSpreadPct(it.best_bid, it.best_ask, it.spread_pct)}</span>
+        <span class="metric-sub mono ob-bid-ask-line nowrap"><span class="text-buy">${formatPrice(it.best_bid)}</span><span class="text-muted">·</span><span class="text-sell">${formatPrice(it.best_ask)}</span></span>`
+        : '<span class="metric-primary text-muted">—</span>'}</td>
+      <td class="text-right"><span class="metric-primary text-buy nowrap">${escapeHtml(buy.main)}</span><span class="metric-sub nowrap">${escapeHtml(buy.sub)}</span></td>
+      <td class="text-right"><span class="metric-primary text-sell nowrap">${escapeHtml(sell.main).replace(' pcs', '<small> pcs</small>')}</span><span class="metric-sub">${sell.subHtml}</span></td>`;
   }
 
-  renderExpandedOrderBook(code, it, meta) {
-    const mobileMode = this.mobileBookMode.get(code) || 'buy';
-    const spark = it.sparkline_7d || {};
-    const sparkSvg = renderSparklineSvg({
-      labels: spark.labels,
-      seriesA: meta.pp>0 && spark.buy_pp?.length ? spark.buy_pp : spark.buy_units || [],
-      seriesB: meta.pp>0 && spark.sell_pp?.length ? spark.sell_pp : spark.sell_units || [],
-      colorA: '#10b981',
-      colorB: '#f43f5e',
-    });
+  links(code) { return this.itemLinks(code, ['signal', 'trades', 'profit', 'companies']); }
 
-    const buyBookHtml = this.renderBookSideColumn({
-      code,
-      side: 'buy',
-      sideData: it.buy,
-      bestPrice: it.best_bid,
-      ppPerUnit: meta.pp,
-    });
+  sideTitle(code, it) {
+    return `${super.sideTitle(code)}<span class="side-price">Bid <span class="text-buy">${formatPrice(it.best_bid)}</span> · Ask <span class="text-sell">${formatPrice(it.best_ask)}</span> · ${formatSpreadPct(it.best_bid, it.best_ask, it.spread_pct)}</span>`;
+  }
 
-    const sellBookHtml = this.renderBookSideColumn({
-      code,
-      side: 'sell',
-      sideData: it.sell,
-      bestPrice: it.best_ask,
-      ppPerUnit: meta.pp,
-    });
+  /** The ladders are long, so on a phone the links go first. */
+  renderDrawer(code, it) {
+    return `<div class="side-links">${this.links(code)}</div>${this.renderDetails(code, it)}`;
+  }
 
-    const splitBookHtml =
-      mobileMode === 'both' ? this.renderMobileSplitTBook(code, it) : '';
-
-    const sellMainLabel =
-      meta.pp > 0
-        ? `${formatInt(it.sell?.total_pp)} PP`
-        : `${formatInt(it.sell?.total_units)} pcs`;
-    const sellCompactLabel =
-      meta.pp > 0
-        ? `${formatCompact(it.sell?.total_pp)} PP`
-        : `${formatCompact(it.sell?.total_units)} pcs`;
-    const buyMobileShort = `${formatBtcShort(it.buy?.total_money_btc)} ₿`;
-    const sellMobileShort =
-      meta.pp > 0
-        ? formatCompact(it.sell?.total_pp)
-        : formatCompact(it.sell?.total_units);
-
-    const encCode = encodeURIComponent(code);
-    const crossLinksHtml = `
-      <div class="drawer-cross-links">
-        ${store.watchButton(code)}
-        ${meta.pp > 0 ? `<a href="#profitability?item=${encCode}" class="drawer-quick-link" data-stop-prop="1">Profitability ↗</a>` : ''}
-        <a href="#market/trades?item=${encCode}" class="drawer-quick-link" data-stop-prop="1">Trades ↗</a>
-        <a href="#analytics/signals?item=${encCode}" class="drawer-quick-link" data-stop-prop="1">Analytics ↗</a>
-        ${meta.pp > 0 ? `<a href="#companies/items?item=${encCode}" class="drawer-quick-link" data-stop-prop="1">Companies ↗</a>` : ''}
-      </div>
-    `;
-
-    return `
-      <tr class="drawer-row">
-        <td colspan="4">
-          <div class="drawer-container" data-drawer-code="${escapeHtml(code)}">
-            <!-- Top Summary & 7d Depth Sparkline -->
-            <div class="drawer-top-strip">
-              <div class="drawer-meta-info">
-                <div class="drawer-meta-title">
-                  <span>${escapeHtml(meta.name)} Order Book</span>
-                  <span class="pp-badge">Bid: ${formatPrice(it.best_bid)} ₿</span>
-                  <span class="pp-badge">Ask: ${formatPrice(it.best_ask)} ₿</span>
-                  <span class="pp-badge">Spread: ${formatSpreadPct(it.best_bid, it.best_ask, it.spread_pct)}</span>
-                </div>
-                <div class="drawer-meta-subtitle">
-                  Buy: <span class="text-buy nowrap">${formatMoney(it.buy?.total_money_btc)} ₿</span> (<span class="nowrap">${meta.pp > 0 ? `${formatInt(it.buy?.total_pp)} PP` : `${formatInt(it.buy?.total_units)} pcs`}</span>) •
-                  Sell: <span class="text-sell nowrap">${sellMainLabel}</span> (<span class="nowrap">~${formatMoney(it.sell?.total_value_btc)} ₿</span>)
-                </div>
-              </div>
-
-              <div class="sparkline-box" title="7-Day Order Book Depth Trend (Green: Buy, Coral: Sell)">
-                <div class="sparkline-labels">
-                  <span class="text-buy">Buy: ${formatBtcShort(it.buy?.total_money_btc)} ₿</span>
-                  <span class="text-sell">Sell: ${sellCompactLabel}</span>
-                </div>
-                <div class="sparkline-canvas-wrap">
-                  ${sparkSvg}${spark.span_hours < 164 ? `<small>${spark.span_hours}h available</small>` : ''}
-                </div>
-              </div>
-            </div>
-
-            <!-- Mobile Segmented Switcher [ Buy | Sell | Split ] -->
-            <div class="mobile-book-switcher">
-              <button type="button" class="book-switch-btn ${mobileMode === 'buy' ? 'active' : ''}" data-switch-code="${escapeHtml(code)}" data-mode="buy">
-                🟢 Buy (${escapeHtml(buyMobileShort)})
-              </button>
-              <button type="button" class="book-switch-btn ${mobileMode === 'sell' ? 'active' : ''}" data-switch-code="${escapeHtml(code)}" data-mode="sell">
-                🔴 Sell (${escapeHtml(sellMobileShort)})
-              </button>
-              <button type="button" class="book-switch-btn ${mobileMode === 'both' ? 'active' : ''}" data-switch-code="${escapeHtml(code)}" data-mode="both">
-                ⚡ Split
-              </button>
-            </div>
-
-            ${
-              mobileMode === 'both'
-                ? `<div class="mobile-only">${splitBookHtml}</div>`
-                : ''
-            }
-
-            <!-- Desktop Side-by-Side / Mobile Selected Column -->
-            <div class="orderbook-dual-grid ${mobileMode === 'both' ? 'desktop-only' : ''}" data-mobile-mode="${escapeHtml(mobileMode)}">
-              ${buyBookHtml}
-              ${sellBookHtml}
-            </div>
-            ${crossLinksHtml}
-          </div>
-        </td>
-      </tr>
-    `;
+  renderDetails(code, it) {
+    const pp = store.getItemMeta(code).pp, mode = this.mobileBookMode.get(code) || 'buy';
+    const column = (side, bestPrice) => this.renderBookSideColumn({ code, side, sideData: it[side], bestPrice, ppPerUnit: pp });
+    const button = (key, label) => `<button type="button" class="book-switch-btn ${mode === key ? 'active' : ''}" aria-pressed="${mode === key}"
+      data-switch-code="${escapeHtml(code)}" data-mode="${key}">${label}</button>`;
+    return `<div class="mobile-book-switcher">
+        ${button('buy', `Buy (${formatBtcShort(it.buy?.total_money_btc)} ₿)`)}
+        ${button('sell', `Sell (${formatCompact(pp > 0 ? it.sell?.total_pp : it.sell?.total_units)})`)}
+        ${button('both', 'Split')}</div>
+      ${mode === 'both' ? `<div class="mobile-only">${this.renderMobileSplitTBook(code, it)}</div>` : ''}
+      <div class="orderbook-dual-grid ${mode === 'both' ? 'desktop-only' : ''}" data-mobile-mode="${mode}">${column('buy', it.best_bid)}${column('sell', it.best_ask)}</div>`;
   }
 
   renderBookSideColumn({ code, side, sideData, bestPrice, ppPerUnit }) {
@@ -548,13 +330,13 @@ export class OrderBookView {
       // Cumulative market volume fill gradient across the full row
       const fillRgba = isBuy
         ? 'rgba(16, 185, 129, 0.18)'
-        : 'rgba(56, 189, 248, 0.18)';
+        : 'rgba(244, 63, 94, 0.2)';
       const rowBgStyle = isSwept
         ? ''
         : `style="background: linear-gradient(to right, ${fillRgba} ${depthPct}%, transparent ${depthPct}%);"`;
 
       const checkmarkHtml = isSwept
-        ? `<span class="sim-checkmark ${isBuy ? 'text-buy' : 'text-pp'}">✓</span>`
+        ? `<span class="sim-checkmark ${isBuy ? 'text-buy' : 'text-sell'}">✓</span>`
         : '';
 
       ladderRowsParts.push(`
@@ -567,10 +349,10 @@ export class OrderBookView {
           title="Click to simulate ${isBuy ? 'selling down to' : 'buying up to'} ${formatPrice(row.p)} ₿ (Cumulative: ${depthPct}% of book)"
         >
           <td class="${isBuy ? 'text-buy' : 'text-sell'}" style="font-weight:600">
-            ${checkmarkHtml}${formatPrice(row.p)} ₿
+            ${checkmarkHtml}${formatPrice(row.p)}
           </td>
           <td class="text-right">${formatInt(qty)}</td>
-          <td class="text-right text-secondary">${formatMoney(tierMoney)} ₿</td>
+          <td class="text-right text-secondary">${formatMoney(tierMoney)}</td>
         </tr>
       `);
 
@@ -586,7 +368,7 @@ export class OrderBookView {
               <div class="depth-buyout-card ${isBuy ? 'card-buy' : 'card-sell'}">
                 <div class="depth-buyout-card-header">
                   <div class="depth-buyout-card-title">
-                    <strong>${isBuy ? '⚡ Sell to bids down to' : '🛒 Buy from asks up to'} ${formatPrice(row.p)} ₿:</strong>
+                    <strong>${isBuy ? 'Sell to bids down to' : 'Buy from asks up to'} ${formatPrice(row.p)} ₿:</strong>
                     <span class="text-muted mono" style="font-size:max(11px,0.7rem)"><span class="nowrap">Avg: ${formatPrice(avgExec)} ₿</span> · <span class="nowrap">Slip ${bestPrice ? (Math.abs(avgExec/bestPrice-1)*100).toFixed(2)+'%' : '—'}</span></span>
                   </div>
                   <button
@@ -594,20 +376,20 @@ export class OrderBookView {
                     class="depth-buyout-close-btn"
                     data-reset-sim="${escapeHtml(code)}"
                     data-side="${side}"
-                  >✕ Dismiss</button>
+                  >✕ Clear</button>
                 </div>
                 <div class="depth-buyout-stats-grid">
                   <div class="depth-buyout-stat-box">
-                    <div class="depth-buyout-stat-label">${isBuy ? 'Received' : 'Total Cost'}</div>
+                    <div class="depth-buyout-stat-label">${isBuy ? 'You get' : 'You pay'}</div>
                     <div class="depth-buyout-stat-val text-btc">${formatMoney(runningCumMoney)} ₿</div>
                   </div>
                   <div class="depth-buyout-stat-box">
-                    <div class="depth-buyout-stat-label">${isBuy ? 'Units Sold' : 'Units Bought'}</div>
+                    <div class="depth-buyout-stat-label">${isBuy ? 'You sell' : 'You buy'}</div>
                     <div class="depth-buyout-stat-val text-buy">${formatInt(runningCumQty)}</div>
                     ${ppPerUnit > 1 ? `<div class="depth-buyout-stat-sub">(${formatCompact(runningCumQty * ppPerUnit)} PP)</div>` : ''}
                   </div>
                   <div class="depth-buyout-stat-box">
-                    <div class="depth-buyout-stat-label">${isBuy ? 'Demand Cleared' : 'Market Share'}</div>
+                    <div class="depth-buyout-stat-label">${isBuy ? 'Of all bids' : 'Of all asks'}</div>
                     <div class="depth-buyout-stat-val text-pp">${formatPct(sharePct, 1)}</div>
                   </div>
                 </div>
@@ -629,16 +411,15 @@ export class OrderBookView {
       ladderRowsParts.push(`
         <tr class="depth-ladder-grouped-row">
           <td style="font-weight:700;color:var(--color-btc-bright)">
-            <span>${isBuy ? '&lt;' : '≥'} ${formatPrice(thresholdPrice)} ₿</span>
+            <span>${isBuy ? '&lt;' : '≥'} ${formatPrice(thresholdPrice)}</span>
             <span class="depth-grouped-badge" title="Grouped ${outlierTiers.length} extreme price tiers">${badgeLabel}</span>
           </td>
           <td class="text-right" style="font-weight:700">${formatInt(groupedQty)}</td>
-          <td class="text-right text-secondary" style="font-weight:600"><span title="${isBuy ? 'Total bids' : 'Floor of quantity × 2 × best ask. Listed value '+formatMoney(outlierTiers.reduce((n,t)=>n+t.p*t.q,0))+' ₿'}">${isBuy?formatMoney(groupedCost):'≥ '+formatInt(Math.floor(groupedCost))} ₿</span></td>
+          <td class="text-right text-secondary" style="font-weight:600"><span title="${isBuy ? 'Total bids' : 'Floor of quantity × 2 × best ask. Listed value '+formatMoney(outlierTiers.reduce((n,t)=>n+t.p*t.q,0))+' ₿'}">${isBuy?formatMoney(groupedCost):'≥ '+formatInt(Math.floor(groupedCost))}</span></td>
         </tr>
       `);
     }
 
-    const hiddenCount = normalTiers.length - visibleTiers.length;
     const expandBtnHtml =
       normalTiers.length > COMPACT_TIER_LIMIT
         ? `
@@ -650,8 +431,8 @@ export class OrderBookView {
           >
             ${
               isFull
-                ? `▲ Collapse to Top ${COMPACT_TIER_LIMIT} price tiers`
-                : `▼ Show all ${normalTiers.length} price tiers (+${hiddenCount} more)`
+                ? `▲ Show the top ${COMPACT_TIER_LIMIT} prices`
+                : `▼ Show all ${normalTiers.length} prices`
             }
           </button>
         `
@@ -667,7 +448,7 @@ export class OrderBookView {
       <div class="orderbook-column ${isBuy ? 'buy-col' : 'sell-col'}">
         <div class="ob-col-header">
           <div class="ob-col-title ${isBuy ? 'text-buy' : 'text-sell'}">
-            <span>${isBuy ? '🟢 Buy Depth (Bids)' : '🔴 Sell Depth (Asks)'}</span>
+            <span>${isBuy ? 'Buy orders' : 'Sell orders'}</span>
           </div>
           <div class="ob-col-summary">
             ${colSummaryText}
@@ -675,16 +456,16 @@ export class OrderBookView {
         </div>
 
         <div class="ob-concentration-bar">
-          <span class="text-muted">Top-3 Share: <strong class="text-secondary mono">${formatPct(sideData?.top3_share_pct, 1)}</strong></span>
-          <a href="${lbHref}" class="drawer-quick-link" data-stop-prop="1">Top ${isBuy ? 'Buyers' : 'Sellers'} ↗</a>
+          <span class="text-muted">Top 3 hold <strong class="text-secondary mono">${formatPct(sideData?.top3_share_pct, 1)}</strong></span>
+          <a href="${lbHref}">Who is ${isBuy ? 'buying' : 'selling'}</a>
         </div>
 
         <table class="ladder-table">
           <thead>
             <tr>
-              <th style="text-align:left;width:44%">${isBuy ? 'Bid Price ↓' : 'Ask Price ↑'}</th>
+              <th style="text-align:left;width:44%">${isBuy ? 'Bid ₿' : 'Ask ₿'}</th>
               <th style="text-align:right;width:26%">Quantity</th>
-              <th style="text-align:right;width:30%">Total (₿)</th>
+              <th style="text-align:right;width:30%">Total ₿</th>
             </tr>
           </thead>
           <tbody>
@@ -742,7 +523,7 @@ export class OrderBookView {
     }
 
     return `
-      <small>Qty per price · bars show cumulative depth · choose Buy or Sell to simulate</small>
+      <small>Bars add up the pieces. Choose Buy or Sell to try a trade.</small>
       <table class="split-t-book">
         <thead>
           <tr>
@@ -759,161 +540,49 @@ export class OrderBookView {
     `;
   }
 
-  bindToolbarEvents() {
-    this.mountEl.querySelectorAll('th.sortable').forEach((th) => {
-      th.addEventListener('click', () => {
-        const field = th.dataset.sort;
-        if (this.sortField === field) {
-          this.sortDesc = !this.sortDesc;
-        } else {
-          this.sortField = field;
-          this.sortDesc = true;
-        }
-        renderKeepingFocus(this.mountEl, th, () => this.render());
-      });
-    });
+  onClick(target) {
+    if (super.onClick(target)) return true;
+    const mode = target.closest('[data-switch-code]'), ladder = target.closest('[data-toggle-ladder]');
+    const tier = target.closest('[data-ladder-tier]'), reset = target.closest('[data-reset-sim]');
+    if (mode) this.mobileBookMode.set(mode.dataset.switchCode, mode.dataset.mode);
+    else if (ladder) {
+      const code = ladder.dataset.toggleLadder, open = ladder.dataset.side === 'buy' ? this.showFullBuyLadder : this.showFullSellLadder;
+      if (!open.delete(code)) open.add(code);
+    } else if (tier) {
+      const code = tier.dataset.ladderCode, index = Number(tier.dataset.ladderTier);
+      const picks = tier.dataset.ladderSide === 'buy' ? this.buySimSelection : this.sellSimSelection;
+      if (picks.get(code) === index) picks.delete(code);
+      else picks.set(code, index);
+    } else if (reset) (reset.dataset.side === 'buy' ? this.buySimSelection : this.sellSimSelection).delete(reset.dataset.resetSim);
+    else return false;
+    renderKeepingFocus(this.mountEl, mode || ladder || tier || reset, () => this.renderTableRows());
+    return true;
   }
 
-  bindRowAndDrawerEvents(tbody) {
-    tbody.querySelectorAll('[data-ob-row]').forEach((row) => {
-      row.addEventListener('click', () => {
-        const code = row.dataset.obRow;
-        if (this.expandedItems.has(code)) {
-          this.expandedItems.delete(code);
-        } else {
-          this.expandedItems.add(code);
-        }
-        renderKeepingFocus(tbody, row, () => this.renderTableRows());
-      });
-    });
-
-    tbody.querySelectorAll('[data-switch-code]').forEach((btn) => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const code = btn.dataset.switchCode;
-        const mode = btn.dataset.mode;
-        this.mobileBookMode.set(code, mode);
-        renderKeepingFocus(tbody, btn, () => this.renderTableRows());
-      });
-    });
-
-    tbody.querySelectorAll('[data-toggle-ladder]').forEach((btn) => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const code = btn.dataset.toggleLadder;
-        const side = btn.dataset.side;
-        const targetSet =
-          side === 'buy' ? this.showFullBuyLadder : this.showFullSellLadder;
-        if (targetSet.has(code)) {
-          targetSet.delete(code);
-        } else {
-          targetSet.add(code);
-        }
-        renderKeepingFocus(tbody, btn, () => this.renderTableRows());
-      });
-    });
-
-    tbody.querySelectorAll('[data-ladder-tier]').forEach((tr) => {
-      tr.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const code = tr.dataset.ladderCode;
-        const side = tr.dataset.ladderSide;
-        const idx = Number(tr.dataset.ladderTier);
-        const map = side === 'buy' ? this.buySimSelection : this.sellSimSelection;
-        if (map.get(code) === idx) {
-          map.delete(code);
-        } else {
-          map.set(code, idx);
-        }
-        this.renderTableRows();
-      });
-    });
-
-    tbody.querySelectorAll('[data-reset-sim]').forEach((btn) => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const code = btn.dataset.resetSim;
-        const side = btn.dataset.side;
-        if (side === 'buy') this.buySimSelection.delete(code);
-        else this.sellSimSelection.delete(code);
-        this.renderTableRows();
-      });
-    });
-
-    tbody.querySelectorAll('[data-stop-prop]').forEach((el) => {
-      el.addEventListener('click', (e) => e.stopPropagation());
-    });
-  }
-
-  setupLazyChart() {
-    const chartMount = this.mountEl.querySelector('#orderbook-history-mount');
-    if (!chartMount) return;
-
-    const load = async () => {
-      try {
-        const histData = await store.fetchSlice('orderbook_history.json');
-        if (!chartMount.isConnected) return;
-        this.chartWidget = new HistoryChartWidget({
-          mountEl: chartMount,
-          title: 'Order Book History',
-          state: this.chartState ||= {},
-          metrics: [
-            {
-              key: 'buy_pressure_pct',
-              label: 'Buy Pressure (%)',
-              presetSort: 'extreme50',
-              getSeries: (seriesObj) =>
-                seriesObj.buy_pressure_pct || seriesObj.liquidity_pct || [],
-              yMin: 0,
-              yMax: 100,
-              refLine: 50,
-              yFormatter: (v) => `${Math.round(Number(v))}%`,
-              itemFormatter: (v) => `${Number(v).toFixed(1)}%`,
-            },
-            {
-              key: 'buy_money_btc',
-              label: 'Buy Demand (₿)',
-              presetSort: 'top',
-              yFormatter: (v) => `${formatCompact(v)} ₿`,
-              itemFormatter: (v) => formatCompact(v),
-            },
-            {
-              key: 'total_pp',
-              label: 'Sell (PP)',
-              presetSort: 'top',
-            },
-            {
-              key: 'total_units',
-              label: 'Sell (pcs)',
-              presetSort: 'top',
-            },
-            {
-              key: 'spread_pct',
-              label: 'Spread (%)',
-              yFormatter: v => v.toFixed(2)+'%',
-              itemFormatter: v => v.toFixed(2)+'%',
-            },
-          ],
-          defaultMetric: 'buy_pressure_pct',
-          includeCases: true,
-          yFormatter: (v) => formatCompact(v),
-        });
-        this.chartWidget.setData(histData);
-      } catch {
-        if (!chartMount.isConnected) return;
-        this.chartWidget?.destroy();
-        this.chartWidget = null;
-        chartMount.innerHTML = '<button class="action" type="button">Retry history</button>';
-        chartMount.firstChild.onclick = ensure;
-        return false;
-      }
-      return true;
+  chartOptions() {
+    const percent = v => `${v.toFixed(2)}%`;
+    return {
+      title: 'Order Book History',
+      metrics: [
+        {
+          key: 'buy_pressure_pct',
+          label: 'Buy Pressure (%)',
+          presetSort: 'extreme50',
+          getSeries: series => series.buy_pressure_pct || series.liquidity_pct || [],
+          yMin: 0,
+          yMax: 100,
+          refLine: 50,
+          yFormatter: v => `${Math.round(Number(v))}%`,
+          itemFormatter: v => `${Number(v).toFixed(1)}%`,
+        },
+        { key: 'buy_money_btc', label: 'Buy Demand (₿)', presetSort: 'top', yFormatter: v => `${formatCompact(v)} ₿`, itemFormatter: v => formatCompact(v) },
+        { key: 'total_pp', label: 'Sell (PP)', presetSort: 'top' },
+        { key: 'total_units', label: 'Sell (pcs)', presetSort: 'top' },
+        { key: 'spread_pct', label: 'Spread (%)', yFormatter: percent, itemFormatter: percent },
+      ],
+      defaultMetric: 'buy_pressure_pct',
+      includeCases: true,
+      yFormatter: v => formatCompact(v),
     };
-    let pending;
-    const ensure = () => pending ||= load().then(ok => {
-      if (!ok) pending=null;
-      return ok;
-    });
-    this.cancelObserver = observeOnce(chartMount, ensure);
   }
 }

@@ -243,28 +243,6 @@
   box-shadow: 0 1px 6px rgba(0, 0, 0, 0.3);
 }
 
-.pill-indicator {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-.pill-indicator.both {
-  background: linear-gradient(135deg, var(--color-buy) 50%, var(--color-sell) 50%);
-}
-.pill-indicator.btc { background: var(--color-btc); }
-.pill-indicator.pp { background: var(--color-pp); }
-.pill-indicator.analytics { background: var(--accent-primary-hover); }
-
-.pill-badge {
-  font-family: var(--font-mono);
-  font-size: max(11px,0.68rem);
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--text-muted);
-}
-
 /* Footer */
 .terminal-footer {
   max-width: var(--max-width);
@@ -394,14 +372,6 @@
     font-size: max(11px,0.72rem);
   }
 
-  .pill-indicator {
-    width: 5px;
-    height: 5px;
-  }
-
-  .pill-badge {
-    display: none;
-  }
 }
 
 @media (max-width: 600px) {
