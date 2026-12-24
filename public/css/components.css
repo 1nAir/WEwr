@@ -2223,9 +2223,9 @@
     height: 22px;
   }
 
-  .prof-table thead th:nth-child(1) { width: 32%; }
-  .prof-table thead th:nth-child(3) { width: 28%; }
-  .prof-table thead th:nth-child(4) { width: 20%; }
+  .prof-table thead th:nth-child(1) { width: 31%; }
+  .prof-table thead th:nth-child(3) { width: 27%; }
+  .prof-table thead th:nth-child(4) { width: 22%; }
   .prof-table thead th:nth-child(5) { width: 20%; }
 
   /* Order Book mobile: give SPREAD room so multi-digit bid↔ask never wraps to 3 lines */
