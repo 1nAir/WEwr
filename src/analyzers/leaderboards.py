@@ -221,6 +221,18 @@ class MarketLeaderboardAnalyzer:
                         seller_totals[sid]["by_item"][it]["units"] += qty
                         seller_totals[sid]["by_item"][it]["money"] += mny
                         seller_totals[sid]["by_item"][it]["pp"] += pp_val
+                for totals, prices in (
+                    (buyer_totals, trade_buyer_orders),
+                    (seller_totals, trade_seller_orders),
+                ):
+                    for eid, items in prices.items():
+                        for it, tiers in items.items():
+                            totals[eid]["by_item"][it]["orders"] = [
+                                {"price": p, "quantity": q}
+                                for p, q in sorted(
+                                    tiers.items(), key=lambda kv: kv[1], reverse=True
+                                )
+                            ]
             else:
                 def _accumulate_day_players(day_players: dict[str, Any]) -> None:
                     for eid, pdata in day_players.items():
@@ -465,7 +477,6 @@ class MarketLeaderboardAnalyzer:
             by_item_map: dict[str, Any] | None = None,
             allowed_items: set[str] | None = None,
             is_buyer: bool = False,
-            is_seller: bool = False,
         ) -> dict[str, Any]:
             meta = resolver.get_info(eid)
             breakdown = []
@@ -477,40 +488,6 @@ class MarketLeaderboardAnalyzer:
                     pp = int(idata.get("pp", 0))
                     orders = idata.get("orders", [])
                     avg_p = round(m / u, 3) if u > 0 and m > 0 else 0.0
-                    if not orders:
-                        tier_map: dict[float, int] = defaultdict(int)
-                        if (
-                            is_buyer
-                            and eid in trade_buyer_orders
-                            and icode in trade_buyer_orders[eid]
-                        ):
-                            for p, q in trade_buyer_orders[eid][icode].items():
-                                tier_map[round(p, 3)] += int(q)
-                        elif (
-                            is_seller
-                            and eid in trade_seller_orders
-                            and icode in trade_seller_orders[eid]
-                        ):
-                            for p, q in trade_seller_orders[eid][icode].items():
-                                tier_map[round(p, 3)] += int(q)
-
-                        known_q = sum(tier_map.values())
-                        if u > known_q:
-                            rem_q = u - known_q
-                            known_m = sum(p * q for p, q in tier_map.items())
-                            rem_m = max(0.0, m - known_m)
-                            rem_p = round(rem_m / rem_q, 3) if rem_q > 0 and rem_m > 0 else avg_p
-                            if rem_p > 0:
-                                tier_map[rem_p] += rem_q
-
-                        orders = [
-                            {"price": p, "quantity": q}
-                            for p, q in sorted(
-                                tier_map.items(),
-                                key=lambda kv: kv[1],
-                                reverse=True,
-                            )
-                        ]
                     if u > 0 or m > 0 or pp > 0:
                         breakdown.append(
                             {
@@ -522,7 +499,7 @@ class MarketLeaderboardAnalyzer:
                                 "pp": pp,
                                 "money": m,
                                 "avg_price": avg_p,
-                                "orders": orders if orders else [],
+                                "orders": orders,
                             }
                         )
                 if is_buyer:
@@ -552,7 +529,6 @@ class MarketLeaderboardAnalyzer:
                         depth_sellers_units[eid],
                         depth_sellers_by_item[eid],
                         allowed_items=global_items,
-                        is_seller=True,
                     )
                     for eid, pp_val in sorted(
                         depth_sellers_pp.items(), key=lambda kv: kv[1], reverse=True
@@ -631,7 +607,6 @@ class MarketLeaderboardAnalyzer:
                     d["pp"],
                     d["by_item"],
                     allowed_items=all_commodity_items,
-                    is_seller=True,
                 )
                 for eid, d in top_s_money
                 if d["money"] > 0
@@ -644,7 +619,6 @@ class MarketLeaderboardAnalyzer:
                     round(d["money"], 2),
                     d["by_item"],
                     allowed_items=global_items,
-                    is_seller=True,
                 )
                 for eid, d in top_s_pp
                 if d["pp"] > 0
@@ -669,7 +643,6 @@ class MarketLeaderboardAnalyzer:
                         u_val,
                         depth_sellers_by_item[eid],
                         allowed_items=unman_items,
-                        is_seller=True,
                     )
                     for eid, u_val in sorted(
                         unman_sellers_units.items(), key=lambda kv: kv[1], reverse=True
@@ -737,7 +710,6 @@ class MarketLeaderboardAnalyzer:
                     d["units"],
                     d["by_item"],
                     allowed_items=unman_items,
-                    is_seller=True,
                 )
                 for eid, d in sorted(
                     unman_s.items(), key=lambda kv: kv[1]["money"], reverse=True
@@ -752,7 +724,6 @@ class MarketLeaderboardAnalyzer:
                     round(d["money"], 2),
                     d["by_item"],
                     allowed_items=unman_items,
-                    is_seller=True,
                 )
                 for eid, d in sorted(
                     unman_s.items(), key=lambda kv: kv[1]["units"], reverse=True
@@ -831,7 +802,6 @@ class MarketLeaderboardAnalyzer:
                         d["units"],
                         {code: d},
                         allowed_items={code},
-                        is_seller=True,
                     )
                     for eid, d in sorted(
                         it_sellers, key=lambda kv: kv[1]["money"], reverse=True
@@ -845,7 +815,6 @@ class MarketLeaderboardAnalyzer:
                         round(d["money"], 2),
                         {code: d},
                         allowed_items={code},
-                        is_seller=True,
                     )
                     for eid, d in sorted(
                         it_sellers, key=lambda kv: kv[1]["units"], reverse=True
@@ -890,7 +859,6 @@ class MarketLeaderboardAnalyzer:
                             }
                         },
                         allowed_items={code},
-                        is_seller=True,
                     )
                 )
 
@@ -933,5 +901,47 @@ class MarketLeaderboardAnalyzer:
             "by_item": by_item_leaderboards,
             "global_pp": global_pp_leaderboards,
             "unmanufactured": unman_leaderboards,
+            "daily": self._daily_breakdown(
+                days_data,
+                (by_item_leaderboards, global_pp_leaderboards, unman_leaderboards),
+            ),
         }
+
+    @staticmethod
+    def _daily_breakdown(
+        days_data: dict[str, Any], boards: tuple[dict[str, Any], ...]
+    ) -> dict[str, Any]:
+        """
+        Day-by-day totals for everyone on a 7d, 30d or All board. Single trade prices
+        are kept for 24 hours only, so a longer period is explained by its days.
+        Row: [index in `days`, units, money].
+        """
+        wanted: set[tuple[str, str, str]] = set()
+        by_item, *total_boards = boards
+        for board in [*by_item.values(), *total_boards]:
+            for period, lists in board["trades"].items():
+                if period == "24h":
+                    continue
+                for name, entries in lists.items():
+                    side = "buy" if name.startswith("top_buyers") else "sell"
+                    wanted.update(
+                        (entry["id"], side, row["item"])
+                        for entry in entries
+                        if entry.get("id")
+                        for row in entry["by_item"]
+                    )
+
+        days = sorted(days_data)
+        participants: dict[str, Any] = {}
+        for eid, side, code in sorted(wanted):
+            rows = []
+            for index, day in enumerate(days):
+                item = (
+                    days_data[day].get(eid, {}).get(side, {}).get("by_item", {}).get(code)
+                )
+                if item and item.get("units", 0) > 0:
+                    rows.append([index, int(item["units"]), round(item["money"], 3)])
+            if rows:
+                participants.setdefault(eid, {}).setdefault(side, {})[code] = rows
+        return {"days": days, "participants": participants}
 

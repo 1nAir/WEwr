@@ -2587,8 +2587,9 @@ class Storage:
             compact=True,
         )
 
-        # 5. Build leaderboards.json
+        # 5. Build leaderboards.json and the day-by-day file that loads with an open row
         fe_leaderboards = dict(leaderboards)
+        daily = fe_leaderboards.pop("daily", None)
         if isinstance(fe_leaderboards.get("by_item"), dict):
             fe_leaderboards["by_item"] = {
                 c: v
@@ -2596,6 +2597,12 @@ class Storage:
                 if c in allowed_market_items
             }
         Storage._write_json(config.FE_LEADERBOARDS_FILE, fe_leaderboards, compact=True)
+        if daily:
+            Storage._write_json(
+                config.FE_LEADERBOARD_DAYS_FILE,
+                {"timestamp": fe_leaderboards.get("timestamp"), **daily},
+                compact=True,
+            )
 
         # 6. Build companies.json & companies_history.json
         comp_labels = comp_hist.get("labels", [])

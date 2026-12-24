@@ -224,7 +224,7 @@ class ResearchReplayTests(unittest.TestCase):
         ):
             clock.now.return_value = t
             traders.return_value.get_info.return_value = {}
-            leaders.return_value.get_info.return_value = {}
+            leaders.return_value.get_info.side_effect = lambda person: {"id": person}
             snap, daily = MarketTradesAnalyzer(None).sync_trades()
             with patch.object(Storage, "load_latest_trades", return_value=(snap, None)):
                 ranking = MarketLeaderboardAnalyzer(None).build_leaderboards({}, daily)
@@ -238,3 +238,19 @@ class ResearchReplayTests(unittest.TestCase):
                 total,
             )
         self.assertEqual(ranking["periods_info"]["7d"]["end_date"], "2026-12-20")
+        # Trade prices exist for 24 hours only. A longer period gets its days, not a made-up price
+        boards = ranking["by_item"]["lead"]["trades"]
+        self.assertEqual(
+            boards["24h"]["top_buyers"][0]["by_item"][0]["orders"],
+            [{"price": 5.0, "quantity": 4}],
+        )
+        for key in ("7d", "30d", "all"):
+            for name, entries in boards[key].items():
+                self.assertEqual(entries[0]["by_item"][0]["orders"], [], (key, name))
+        daily = ranking["daily"]
+        self.assertEqual(daily["days"][-1], "2026-12-21")
+        self.assertEqual(set(daily["participants"]), {"user", "other"})
+        for person, side in (("user", "buy"), ("other", "sell")):
+            rows = daily["participants"][person][side]["lead"]
+            self.assertEqual(rows, [[i, 2, 10.0] for i in range(9)])
+            self.assertEqual(list(daily["participants"][person]), [side])
