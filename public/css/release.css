@@ -501,6 +501,7 @@ summary::-webkit-details-marker { display:none; }
 .side-links a:hover, .side-links .watch:hover { background:none; color:var(--text-primary); text-decoration:underline; }
 .side-links .watch[aria-pressed=true] { color:var(--color-btc-bright); }
 .item-row { scroll-margin-block:calc(var(--header-bottom,65px) + 48px) 8px; }
+#profitability-mount > [data-role=history],#companies-mount > [data-role=history] { margin-top:12px; } /* The market tabs have this gap already */
 .side { min-width:0; }
 .side[hidden] { display:none; }
 @media (min-width:1200px) {
@@ -537,7 +538,7 @@ summary::-webkit-details-marker { display:none; }
   .side > :not(.chart-expanded) .multi-note { grid-area:2/1/3/5; place-self:start end; z-index:1; }
   .side > :not(.chart-expanded) .multi-plot { grid-area:2/1/3/5; align-self:stretch; height:auto; min-height:300px; }
   .side > :not(.chart-expanded) .multi-plot.is-ranked { height:auto; min-height:calc(var(--rows)*14px + 40px); }
-  .has-details [data-action=jump-history] { display:none; }
+  .history-in-tab [data-action=jump-history] { display:none; }
   .side-head { position:sticky; top:-10px; z-index:3; display:flex; flex-wrap:wrap; align-items:center; gap:0 10px; margin:-10px -14px 0; padding:8px 46px 4px 14px; background:var(--bg-surface); }
   .side-head img { width:26px; height:26px; object-fit:contain; }
   .side-head > b { font-size:16px; }
