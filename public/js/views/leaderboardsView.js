@@ -10,7 +10,7 @@ import {
   formatDateRange,
   formatDateShort,
 } from '../utils/format.js';
-import { keepPlace } from '../utils/dom.js';
+import { keepPlace, renderKeepingFocus, syncParams } from '../utils/dom.js';
 import { renderEntityInline, renderTierPills } from '../components/entityBadge.js';
 
 const CANONICAL_LINE_ORDER = [
@@ -66,7 +66,25 @@ export class LeaderboardsView {
     keepPlace(this.mountEl, () => this.render());
   }
 
+  /** The address names the board on screen, so F5 and a shared link open the same one. */
+  syncUrl() {
+    const trades = this.isTradesMetric(), plain = this.scope === 'all' && this.metric === 'live_sell';
+    syncParams({
+      mode: plain ? null : this.metric,
+      item: plain ? null : this.scope === 'all' ? 'all' : this.selectedItem,
+      window: trades ? this.window : null,
+    });
+  }
+
+  /** A click on a filter or a row: redraw, keep the keyboard focus, name the board in the address. */
+  update(control) {
+    renderKeepingFocus(this.mountEl, control, () => this.render());
+    this.syncUrl();
+  }
+
   applyDeepLink({ item = null, mode = null, window: winKey = null } = {}) {
+    const board = () => [this.metric, this.window, this.scope, this.selectedItem].join();
+    const before = board();
     if (mode && ['live_sell', 'live_buy', 'trade_buyers', 'trade_sellers'].includes(mode)) {
       this.metric = mode;
     }
@@ -79,6 +97,7 @@ export class LeaderboardsView {
       this.scope = 'item';
       this.selectedItem = item;
     }
+    if (board() === before) return;
     this.mobileItemsOpen = false;
     this.expandedRows.clear();
     if (this.data) this.render();
@@ -323,7 +342,7 @@ export class LeaderboardsView {
 
   renderTopItemsPreview(entry) {
     const breakdown = entry.by_item || [];
-    if (!breakdown.length) return '<span class="text-muted mono" style="font-size:0.74rem">—</span>';
+    if (!breakdown.length) return '<span class="text-muted mono" style="font-size:max(11px,0.74rem)">—</span>';
 
     const usePp = this.metric === 'live_sell';
     const scored = breakdown
@@ -447,9 +466,9 @@ export class LeaderboardsView {
             <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
               <div style="display:flex;align-items:center;gap:6px">
                 <img src="assets/${escapeHtml(code)}.webp" alt="" style="width:22px;height:22px;object-fit:contain" />
-                <strong style="font-size:0.82rem">${renderItemName(meta)}</strong>
+                <strong style="font-size:max(11px,0.82rem)">${renderItemName(meta)}</strong>
               </div>
-              ${b.avg_price > 0 ? `<span class="text-muted mono nowrap" style="font-size:0.7rem">~${formatPrice(b.avg_price)} ₿</span>` : ''}
+              ${b.avg_price > 0 ? `<span class="text-muted mono nowrap" style="font-size:max(11px,0.7rem)">~${formatPrice(b.avg_price)} ₿</span>` : ''}
             </div>
             <div class="mono lb-commodity-stats">
               <span class="lb-commodity-vol">
@@ -486,7 +505,7 @@ export class LeaderboardsView {
     this.mountEl.querySelectorAll('[data-toggle-lb-items]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.mobileItemsOpen = !this.mobileItemsOpen;
-        this.render();
+        this.update(btn);
       });
     });
 
@@ -495,7 +514,7 @@ export class LeaderboardsView {
         this.scope = btn.dataset.scope;
         this.mobileItemsOpen = false;
         this.expandedRows.clear();
-        this.render();
+        this.update(btn);
       });
     });
 
@@ -505,7 +524,7 @@ export class LeaderboardsView {
         this.selectedItem = btn.dataset.selectItem;
         this.mobileItemsOpen = false;
         this.expandedRows.clear();
-        this.render();
+        this.update(btn);
       });
     });
 
@@ -513,7 +532,7 @@ export class LeaderboardsView {
       btn.addEventListener('click', () => {
         this.metric = btn.dataset.lbMetric;
         this.expandedRows.clear();
-        this.render();
+        this.update(btn);
       });
     });
 
@@ -521,7 +540,7 @@ export class LeaderboardsView {
       btn.addEventListener('click', () => {
         this.window = btn.dataset.lbWindow;
         this.expandedRows.clear();
-        this.render();
+        this.update(btn);
       });
     });
 
@@ -533,7 +552,7 @@ export class LeaderboardsView {
         } else {
           this.expandedRows.add(key);
         }
-        this.render();
+        this.update(row);
       });
     });
   }

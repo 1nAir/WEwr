@@ -89,7 +89,7 @@ export class OrderBookView {
           <thead>
             <tr>
               <th tabindex="0" aria-sort="${this.sortField === 'buy_pressure' ? (this.sortDesc ? 'descending' : 'ascending') : 'none'}" class="sortable ${this.sortField === 'buy_pressure' ? 'sorted' : ''}" data-sort="buy_pressure" style="text-align:left" title="Sort by Buy Pressure (%)">
-                Item · Pressure
+                <span class="desktop-only">Item · </span>Pressure
                 ${this.renderSortArrow('buy_pressure')}
               </th>
               <th tabindex="0" aria-sort="${this.sortField === 'spread' ? (this.sortDesc ? 'descending' : 'ascending') : 'none'}" class="sortable ${this.sortField === 'spread' ? 'sorted' : ''}" data-sort="spread" style="text-align:right" title="Sort by Spread (%)">
@@ -195,6 +195,8 @@ export class OrderBookView {
           cmp = (Number(itA.buy?.total_units) || 0) - (Number(itB.buy?.total_units) || 0);
         }
       } else if (this.sortField === 'sell_pp') {
+        // Pieces do not compare with PP: last in both directions
+        if ((metaA.pp > 0) !== (metaB.pp > 0)) return metaA.pp > 0 ? -1 : 1;
         const ppA = Number(itA.sell?.total_pp || 0);
         const ppB = Number(itB.sell?.total_pp || 0);
         cmp = ppA - ppB;
@@ -318,7 +320,7 @@ export class OrderBookView {
             ${hasSpread ? `
               <span class="metric-primary ${spreadQualityClass}" title="Spread: ${spreadLabel} (${spreadBtc} ₿)">
                 ${spreadLabel}
-                <span class="desktop-only text-muted mono" style="font-size:0.7rem;font-weight:normal">(${spreadBtc} ₿)</span>
+                <span class="desktop-only text-muted mono" style="font-size:max(11px,0.7rem);font-weight:normal">(${spreadBtc} ₿)</span>
               </span>
               <span class="metric-sub mono ob-bid-ask-line nowrap" title="Best Bid: ${formatPrice(it.best_bid)} ₿ / Best Ask: ${formatPrice(it.best_ask)} ₿">
                 <span class="text-buy">${formatPrice(it.best_bid)}</span><span class="text-muted">·</span><span class="text-sell">${formatPrice(it.best_ask)}</span>
@@ -333,7 +335,7 @@ export class OrderBookView {
             <span class="metric-sub nowrap">${escapeHtml(buyDisp.sub)}</span>
           </td>
           <td class="text-right">
-            <span class="metric-primary text-sell nowrap">${escapeHtml(sellDisp.main)}</span>
+            <span class="metric-primary text-sell nowrap">${escapeHtml(sellDisp.main).replace(' pcs', '<small> pcs</small>')}</span>
             <span class="metric-sub">${sellDisp.subHtml}</span>
           </td>
         </tr>
@@ -585,7 +587,7 @@ export class OrderBookView {
                 <div class="depth-buyout-card-header">
                   <div class="depth-buyout-card-title">
                     <strong>${isBuy ? '⚡ Sell to bids down to' : '🛒 Buy from asks up to'} ${formatPrice(row.p)} ₿:</strong>
-                    <span class="text-muted mono" style="font-size:0.7rem"><span class="nowrap">Avg: ${formatPrice(avgExec)} ₿</span> · <span class="nowrap">Slip ${bestPrice ? (Math.abs(avgExec/bestPrice-1)*100).toFixed(2)+'%' : '—'}</span></span>
+                    <span class="text-muted mono" style="font-size:max(11px,0.7rem)"><span class="nowrap">Avg: ${formatPrice(avgExec)} ₿</span> · <span class="nowrap">Slip ${bestPrice ? (Math.abs(avgExec/bestPrice-1)*100).toFixed(2)+'%' : '—'}</span></span>
                   </div>
                   <button
                     type="button"

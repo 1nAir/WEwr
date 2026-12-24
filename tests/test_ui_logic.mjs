@@ -336,4 +336,36 @@ try {
   store.prefs.favorites = favorites;
 }
 
+// Leaderboards keep the board in the address, a link to the same board keeps open rows
+{
+  const { LeaderboardsView } = await import('../public/js/views/leaderboardsView.js');
+  const { OrderBookView } = await import('../public/js/views/orderbookView.js');
+  const meta = store.meta, keepHistory = globalThis.history;
+  globalThis.location = { hash: '#market/leaderboards' };
+  globalThis.history = { replaceState: (a, b, hash) => { location.hash = hash; } };
+  store.meta = { items: { iron: { pp: 1 }, steel: { pp: 10 }, case: { pp: 0 } } };
+  const view = Object.assign(Object.create(LeaderboardsView.prototype),
+    { metric: 'live_sell', scope: 'all', selectedItem: 'steel', window: '24h', expandedRows: new Set(['row']) });
+  view.syncUrl();
+  assert.equal(location.hash, '#market/leaderboards', 'The default board needs no parameters');
+  Object.assign(view, { metric: 'trade_buyers', scope: 'item', selectedItem: 'iron', window: '7d' });
+  view.syncUrl();
+  assert.equal(location.hash, '#market/leaderboards?mode=trade_buyers&item=iron&window=7d');
+  view.applyDeepLink({ mode: 'trade_buyers', item: 'iron', window: '7d' });
+  assert.equal(view.expandedRows.size, 1);
+  view.applyDeepLink({ mode: 'live_sell', item: 'all' });
+  assert.deepEqual([view.metric, view.scope, view.expandedRows.size], ['live_sell', 'all', 0]);
+  view.syncUrl();
+  assert.equal(location.hash, '#market/leaderboards');
+
+  const sell = (total_pp, total_units) => ({ sell: { total_pp, total_units } });
+  const book = Object.assign(Object.create(OrderBookView.prototype),
+    { data: { items: { case: sell(0, 9), iron: sell(5, 5), steel: sell(20, 2) } }, sortField: 'sell_pp' });
+  for (const [sortDesc, codes] of [[true, 'steel,iron,case'], [false, 'iron,steel,case']]) {
+    assert.equal(Object.assign(book, { sortDesc }).getSortedCodes().join(), codes, 'Items without PP stay last');
+  }
+  store.meta = meta;
+  globalThis.history = keepHistory;
+}
+
 console.log('Series, freshness and slice replacement passed');

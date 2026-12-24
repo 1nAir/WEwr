@@ -48,7 +48,7 @@ function getTradedPctColors(pct) {
   const dist = Math.min(10, Math.abs(n - 100));
   const t = dist / 10; // 1.0 outside [90..110], 0.0 at 100%
   const barScale = 0.45 + 0.55 * t;
-  const textScale = 0.55 + 0.45 * t;
+  const textScale = 0.75 + 0.25 * t; // Still readable at 100%
 
   const barRgb = baseBar.map((c) => Math.round(c * barScale)).join(', ');
   const textRgb = baseText.map((c) => Math.round(c * textScale)).join(', ');

@@ -58,6 +58,9 @@ export class WealthrateApp {
     });
     this.bindGlobalNavigation();
     this.bindUtilityActions();
+    // Table headers stick right under the page header, whatever its height.
+    const header = document.querySelector('.terminal-header');
+    new ResizeObserver(() => document.documentElement.style.setProperty('--header-bottom', header.offsetHeight + 'px')).observe(header);
 
     window.addEventListener('hashchange', () => this.handleRouteChange());
     window.addEventListener('preferences', () => this.updateTimestampDisplay());
@@ -161,6 +164,7 @@ export class WealthrateApp {
       else if (target && Object.hasOwn(store.meta.items,target) && subtab !== 'countries') {
         view.focusItem?.(target, params);
       }
+      if (!params.size) view.syncUrl?.();
       if (key === 'events' && view.returnTo) {
         const {y, href} = view.returnTo;
         view.returnTo = null;

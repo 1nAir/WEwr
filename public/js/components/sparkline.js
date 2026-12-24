@@ -16,7 +16,7 @@ export function renderSparklineSvg({
 
   const allVals = [...cleanA, ...cleanB];
   if (allVals.length < 2) {
-    return `<div class="text-muted mono" style="font-size:0.7rem">Collecting 7d trend...</div>`;
+    return `<div class="text-muted mono" style="font-size:max(11px,0.7rem)">Collecting 7d trend...</div>`;
   }
 
   let minVal = Math.min(...allVals);

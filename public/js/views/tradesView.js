@@ -12,7 +12,7 @@ import {
   delta,
   pct,
 } from '../utils/format.js';
-import { observeOnce, renderKeepingFocus, keepPlace, refreshHistory } from '../utils/dom.js';
+import { observeOnce, renderKeepingFocus, keepPlace, refreshHistory, syncParams } from '../utils/dom.js';
 import { renderSparklineSvg } from '../components/sparkline.js';
 import { HistoryChartWidget } from '../components/historyChart.js';
 
@@ -43,6 +43,11 @@ export class TradesView {
     keepPlace(this.mountEl, () => this.render(true));
     this.stopHistory = refreshHistory(store, 'trades_history.json',
       this.mountEl.querySelector('#trades-history-mount'), history => this.chartWidget?.refreshData(history));
+  }
+
+  /** F5 and a shared link open the same period. */
+  syncUrl() {
+    syncParams({ window: this.activeWindow === '24h' ? null : this.activeWindow });
   }
 
   focusItem(code, windowKey = null) {
@@ -251,9 +256,9 @@ export class TradesView {
         const pp = this.volumeUnit === 'PP';
         if (pp) {
           const hasA = store.getItemMeta(a).pp>0, hasB = store.getItemMeta(b).pp>0;
-          if (hasA !== hasB) return hasA ? -1 : 1;
+          if (hasA !== hasB) return hasA ? -1 : 1; // Pieces do not compare with PP: last in both directions
         }
-        cmp = pp ? itA.total_pp-itB.total_pp : itA.total_units-itB.total_units;
+        cmp = pp && store.getItemMeta(a).pp>0 ? itA.total_pp-itB.total_pp : itA.total_units-itB.total_units;
       } else {
         cmp = (Number(itA[this.sortField]) || 0) - (Number(itB[this.sortField]) || 0);
       }
@@ -508,6 +513,7 @@ export class TradesView {
       btn.addEventListener('click', () => {
         this.activeWindow = btn.dataset.window;
         renderKeepingFocus(this.mountEl, btn, () => this.render());
+        this.syncUrl();
       });
     });
 
