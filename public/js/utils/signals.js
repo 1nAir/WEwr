@@ -2,7 +2,7 @@
  * Signal history without the DOM: phases, navigation, chart range and the text of a result.
  * A mark is [ts, kind, tier, mid]. Kinds: 0 Regular, 1 Strong, 2 level change, 3 faded.
  */
-import { shortAge, tierWord } from './series.js';
+import { linePath, shortAge, tierWord } from './series.js';
 
 const dt = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 export const stamp = t => t ? dt.format(t * 1000) : '—';
@@ -37,6 +37,26 @@ export function zonesOf(times, tiers, gaps = new Set()) {
     else out.push([times[i], times[i], t]);
   }
   return out;
+}
+
+const STRENGTH = { 2: '#34d399', 1: '#1f7f63', '-1': '#9b4152', '-2': '#fb7185' };
+let hillCount = 0;
+
+/**
+ * SVG of the score as hills up and down from `middle`. The colour is the level at that time:
+ * grey without a signal, dim for a regular one, bright for a strong one.
+ */
+export function signalHills(times, scores, zones, { x, middle, half, reach, gaps }) {
+  const top = Math.max(1.5, ...scores.filter(Number.isFinite).map(Math.abs));
+  const { segments } = linePath(times, scores, x, () => 0, reach, gaps);
+  const at = (i, sign) => `${x(times[i]).toFixed(1)} ${(middle - half * Math.max(0, scores[i] * sign) * sign / top).toFixed(1)}`;
+  const area = sign => segments.filter(s => s.length > 1).map(s =>
+    `M${x(times[s[0]]).toFixed(1)} ${middle}L${s.map(i => at(i, sign)).join('L')}L${x(times[s.at(-1)]).toFixed(1)} ${middle}Z`).join('');
+  const id = `signal-hills-${++hillCount}`, first = times[0], last = times.at(-1);
+  // A level holds until the next sample, ten minutes later
+  const rect = (from, to, color, opacity = 1) => `<rect x="${x(from).toFixed(1)}" width="${Math.max(0.6, x(to) - x(from)).toFixed(1)}" y="${middle - half}" height="${2 * half}" fill="${color}" opacity="${opacity}"/>`;
+  return `<clipPath id="${id}"><path d="${area(1)}${area(-1)}"/></clipPath><g clip-path="url(#${id})">${rect(first, last, '#64748b', 0.42)}${
+    zones.filter(z => STRENGTH[z[2]] && z[1] >= first).map(z => rect(Math.max(first, z[0]), Math.min(last, z[1] + 600), STRENGTH[z[2]])).join('')}</g>`;
 }
 
 export const phaseAt = (phases, t) => phases.find(p => t >= p.from && t <= p.to + 600) || null;

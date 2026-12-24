@@ -71,8 +71,8 @@ export const GUIDE_CONTENT = {
       <div><strong>Find a player</strong> — every top 25 with this name, across all items. Press a place to open that board.</div>
     </div>
   `,
-  favorites: `<p>Each card shows the price, its change over the chosen range and how both signals lean. Open a card for the chart, buy pressure and the time needed to clear the walls. Bid is what buyers offer now, Ask is what sellers want. Your choice of items stays on this device.</p>`,
-  signals: `<p>Arrows show where the order book and production lean. One arrow is a regular signal, two are strong. The time next to them is how long that level has held. 6h is for timing an order, 24h for the day ahead. Vol 1h compares the last hour with the daily average. Open an item to see why.</p>
+  favorites: `<p>Each card shows the price, its change over the chosen range and how both signals lean. The hills below the price are the 24h signal: grey is no signal, dim colour is regular, bright is strong. Open a card for the chart, buy pressure and the time needed to clear the walls. Bid is what buyers offer now, Ask is what sellers want. Your choice of items stays on this device.</p>`,
+  signals: `<p>Arrows show where the order book and production lean. One arrow is a regular signal, two are strong. On the chart the hills below the price show the same: grey is no signal, dim colour is regular, bright is strong. The time next to them is how long that level has held. 6h is for timing an order, 24h for the day ahead. Vol 1h compares the last hour with the daily average. Open an item to see why.</p>
     <details class="guide-formulas"><summary>Formulas</summary>
       <div><strong>24h signal</strong>: Buy Pressure against its last 72 hours, 24h order flow, distance from the 7-day average, 3-day production change and relative margin.</div>
       <div><strong>6h signal</strong>: Buy Pressure (<code>H = 1%</code>), Depth balance (<code>H = 1%</code> minus <code>H = 5%</code>), Buy Pressure against its last 72 hours and 6h order flow.</div>

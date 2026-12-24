@@ -509,4 +509,19 @@ try {
   assert.equal(exactText('2.000 ₿', 2), '2.000 ₿');
 }
 
+{
+  // Hills: grey everywhere, dim for a regular signal, bright for a strong one, and no hole between two levels
+  const { signalHills, zonesOf } = await import('../public/js/utils/signals.js');
+  const times = [0, 600, 1200, 1800, 2400, 3000], tiers = [0, 1, 2, 2, 0, -1];
+  const draw = (scores, levels) => signalHills(times, scores, zonesOf(times, levels), { x: t => t / 10, middle: 10, half: 10, reach: 1800 });
+  const svg = draw([0.1, 0.8, 1.5, 3, 0.2, -1], tiers);
+  const rects = [...svg.matchAll(/<rect x="([\d.]+)" width="([\d.]+)" .*?fill="(.*?)"/g)].map(m => [Number(m[1]), Number(m[2]), m[3]]);
+  assert.deepEqual(rects, [[0, 300, '#64748b'], [60, 60, '#1f7f63'], [120, 120, '#34d399'], [300, 0.6, '#9b4152']]);
+  assert.match(svg, /180\.0 0\.0/, 'The highest score reaches the top');
+  assert.doesNotMatch(svg, /NaN/);
+  assert.doesNotMatch(draw([null, 0.8, null, null, null, null], [null, 1, null, null, null, null]), /NaN/);
+  const id = s => /clipPath id="(.*?)"/.exec(s)[1];
+  assert.notEqual(id(svg), id(draw([1, 1, 1, 1, 1, 1], tiers)), 'Charts on one page must not share a clip');
+}
+
 console.log('Series, freshness and slice replacement passed');
