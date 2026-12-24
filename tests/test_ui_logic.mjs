@@ -563,3 +563,14 @@ try {
 }
 
 console.log('Series, freshness and slice replacement passed');
+
+// The chart of one item: the last day only, nothing without two points
+{
+  const { ownPoints } = await import('../public/js/components/ownHistory.js');
+  const labels = [0, 3600, 90000, 93600], history = { labels, items: { iron: { min_pp: [1, 2, null, 4], max_pp: [2, 3, 4, 5] }, wood: { min_pp: [1, null, null, 2], max_pp: [] } } };
+  assert.deepEqual(ownPoints(history, 'iron', ['min_pp', 'max_pp']), { times: [90000, 93600], rows: [[null, 4], [4, 5]] });
+  assert.equal(ownPoints(history, 'wood', ['min_pp', 'max_pp']), null, 'One point is not a line');
+  assert.equal(ownPoints(history, 'steel', ['min_pp']), null);
+  assert.equal(ownPoints({ labels: [], items: {} }, 'iron', ['min_pp']), null);
+  assert.equal(ownPoints(null, 'iron', ['min_pp']), null);
+}

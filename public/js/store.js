@@ -19,7 +19,7 @@ const REMOTE_DATA_BASE =
 class DataStore {
   constructor() {
     this.cache = new Map();
-    this.prefs = { favorites: [], chartPrefs: {}, last_seen_events_ts: null, sort: {}, mineOnly: false, detailsClosed: false, sideTab: 'details', pp: null };
+    this.prefs = { favorites: [], chartPrefs: {}, last_seen_events_ts: null, sort: {}, mineOnly: false, detailsClosed: false, sideTab: 'details', historyPeriod: null, pp: null };
     try {
       const saved = JSON.parse(localStorage.getItem('wealthrate_prefs_v1'));
       if (Array.isArray(saved?.favorites)) this.prefs.favorites = [...new Set(saved.favorites)];
@@ -31,6 +31,7 @@ class DataStore {
       this.prefs.mineOnly = saved?.mineOnly === true;
       this.prefs.detailsClosed = saved?.detailsClosed === true;
       if (saved?.sideTab === 'history') this.prefs.sideTab = 'history';
+      if (typeof saved?.historyPeriod === 'string') this.prefs.historyPeriod = saved.historyPeriod;
       if (Number.isSafeInteger(saved?.pp) && saved.pp > 0) this.prefs.pp = saved.pp;
     } catch { this.sessionOnly=true; }
     this.inflight = new Map();
@@ -185,7 +186,7 @@ class DataStore {
   watchButton(code) {
     const watching = this.prefs.favorites.includes(code);
     return `<button type="button" class="drawer-quick-link watch" data-watch="${encodeURIComponent(code)}" aria-pressed="${watching}"
-      aria-label="Watch ${escapeHtml(this.getItemMeta(code).name)}" data-stop-prop="1">${watching ? '★ Watching' : '☆ Watch'}</button>`;
+      aria-label="Watch ${escapeHtml(this.getItemMeta(code).name)}" data-stop-prop="1">${watching ? '★' : '☆'} Watch</button>`;
   }
 
   async ensureMeta(forceRefresh = false) {

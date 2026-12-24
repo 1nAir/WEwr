@@ -167,6 +167,7 @@ export class ItemTableView {
     this.unwatched = null;
     if (this.selected && !this.wide.matches) this.openRows().add(this.selected);
     if (this.shown !== this.signature()) this.redraw();
+    this.chartWidget?.syncPeriod();
   }
 
   signature() { return JSON.stringify([this.current, this.mineOnly(), store.prefs.favorites, store.prefs.sideTab]); }

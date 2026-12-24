@@ -62,7 +62,7 @@ export class AnalyticsView {
       this.mountEl.querySelector('#analytics-history-chart-mount'), history => {
         this.historyData = history;
         this.mountHistoryChart();
-      }, data.timestamp);
+      }, { minTs: data.timestamp });
   }
 
   async loadHistory() {

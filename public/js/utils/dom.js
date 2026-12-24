@@ -98,10 +98,10 @@ export function keepPlace(root, render) {
 }
 
 /**
- * Keeps a history file in step with its screen: at once when the chart is near,
+ * Keeps a history file in step with its screen: at once when the chart is near or `now` is set,
  * otherwise on the way to it. Returns a function that cancels the wait.
  */
-export function refreshHistory(store, file, mount, apply, minTs = 0) {
+export function refreshHistory(store, file, mount, apply, { minTs = 0, now = false } = {}) {
   const known = store.cache.get(file);
   if (!known || !mount) return () => {};
   const shown = sliceTime(file, known);
@@ -114,7 +114,7 @@ export function refreshHistory(store, file, mount, apply, minTs = 0) {
       if (await userIsBusy.settled(live)) apply(data);
     } else if (++tries < 3) timer = setTimeout(load, 150000); // The CDN still has the old file
   };
-  if (nearViewport(mount)) load();
+  if (now || nearViewport(mount)) load();
   else {
     store.cache.delete(file);
     cancel = observeOnce(mount, load) || cancel;
