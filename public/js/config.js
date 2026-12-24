@@ -68,6 +68,7 @@ export const GUIDE_CONTENT = {
       <div><strong class="text-pp">Selling now / Buying now</strong> — 25 participants with the largest active orders.</div>
       <div><strong class="text-btc">Top buyers / Top sellers</strong> — 25 participants with the largest completed trades in the chosen period.</div>
       <div>Open a participant to see their items. Active orders and the last 24 hours show every price, the amber bar is the largest. Longer periods show pieces and the average price by day.</div>
+      <div><strong>Find a player</strong> — every top 25 with this name, across all items. Press a place to open that board.</div>
     </div>
   `,
   favorites: `<p>Each card shows the price, its change over the chosen range and how both signals lean. Open a card for the chart, buy pressure and the time needed to clear the walls. Bid is what buyers offer now, Ask is what sellers want. Your choice of items stays on this device.</p>`,

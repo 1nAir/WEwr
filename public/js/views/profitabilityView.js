@@ -124,6 +124,12 @@ export class ProfitabilityView extends ItemTableView {
     return `${n > 0 ? '+' : ''}${n.toFixed(decimals)}${suffix}`;
   }
 
+  renderHotVolume(f24) {
+    if (!f24?.is_hot_anomaly) return '';
+    const value = Number(f24.vol_spike_x) || 0, times = `${value.toFixed(value < 10 ? 1 : 0)}×`;
+    return `<span class="hot-vol-pill" title="Abnormal 1h volume spike: ${times} normal hourly rate">🔥 ${times}</span>`;
+  }
+
   renderForecast24hBadge(f24, compactMobile = false) {
     if (!f24 || f24.score === null || f24.score === undefined) return '';
     const t = this.getTierMeta(f24.tier);
@@ -136,10 +142,6 @@ export class ProfitabilityView extends ItemTableView {
       `3d ΔPP/hr: ${this.formatSigned(f24.pp_chg_72h_pct, 1, '%')}`,
       `Rel Margin: ${this.formatSigned(f24.rel_max_pp_pct, 1, '%')}`,
     ];
-    const hotHtml = f24.is_hot_anomaly
-      ? `<span class="hot-vol-pill" title="Abnormal 1h volume spike: ${Number(f24.vol_spike_x || 0).toFixed(1)}× normal hourly rate">🔥 ${Number(f24.vol_spike_x || 0).toFixed(1)}×</span>`
-      : '';
-
     return `
       <div class="prof-forecast-line">
         <span class="forecast-badge ${t.cls}" title="${escapeHtml(tipParts.join(' • '))}">
@@ -147,7 +149,7 @@ export class ProfitabilityView extends ItemTableView {
           <span class="forecast-arrows">${t.arrows}</span>
           ${compactMobile ? '' : `<span class="forecast-word">${t.short}</span>`}
         </span>
-        ${hotHtml}
+        ${compactMobile ? '' : this.renderHotVolume(f24)}
       </div>
     `;
   }
@@ -255,7 +257,8 @@ export class ProfitabilityView extends ItemTableView {
       ${mobile ? '' : `<td>${this.renderForecast24hBadge(it.forecast_24h, false)}</td>`}
       <td class="text-right"><div class="bid-ask-inline mono">
         <span class="text-buy" title="Average of the 3 best buy orders">${formatPrice(it.bid)}</span><span class="text-muted">/</span>
-        <span class="text-sell" title="Average of the 3 best sell orders">${formatPrice(it.ask)}</span></div></td>
+        <span class="text-sell" title="Average of the 3 best sell orders">${formatPrice(it.ask)}</span></div>
+        ${mobile ? this.renderHotVolume(it.forecast_24h) : ''}</td>
       ${profit('min', 'text-pp')}${profit('max', 'text-buy')}
       ${!mobile && store.prefs.pp ? `<td class="text-right"><span class="metric-primary ${it.min_pp >= 0 ? 'text-btc' : 'text-sell'}">${this.perDay(it, 'min')}</span></td>` : ''}`;
   }
@@ -279,6 +282,7 @@ export class ProfitabilityView extends ItemTableView {
         ${day ? line(`Profit ${signed(profit)} ÷ ${it.pp} PP`, `<span class="${profit >= 0 ? 'text-btc' : 'text-sell'}">${day} ₿/day</span>`) : line(`Profit for ${it.pp} PP`, signed(profit))}</div>`;
     };
     return `<div class="fact-cards">${recipe('Right now', 'min', it.bid, 'ask_price', 'text-pp')}${recipe('With own orders', 'max', it.ask, 'bid_price', 'text-buy')}</div>
+      <p class="fact-note">Bid and Ask here are the average of the 3 best orders.</p>
       ${this.renderForecast24hDrawerSection(code, it.forecast_24h)}`;
   }
 

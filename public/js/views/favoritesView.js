@@ -39,7 +39,7 @@ export class FavoritesView {
     this.data = await store.fetchSlice('summary.json');
     this.codes = Object.keys(this.data.items);
     this.selected = new Set(store.prefs.favorites.filter(c => this.codes.includes(c)));
-    this.editing = false;
+    this.editing = !this.selected.size; // Nothing to show yet, so start from the list
     this.render();
     this.seen();
   }
@@ -96,6 +96,7 @@ export class FavoritesView {
       const on = this.selected.has(pick);
       button.setAttribute('aria-pressed', String(on));
       button.querySelector('span').textContent = on ? '★' : '☆';
+      this.root.querySelector('[data-edit]').hidden = !this.selected.size;
     } else if (retry != null) this.history();
     else if (hours || horizon) {
       if (hours) this.hours = Number(hours);
@@ -188,17 +189,16 @@ export class FavoritesView {
   }
 
   render() {
-    const empty = !this.selected.size;
+    const empty = !this.selected.size, picking = this.editing || empty;
     this.root.innerHTML = `<section class="watchlist">
       <div class="watch-top"><h2>My Market</h2>
-        ${this.editing || empty ? '' : this.segments('hours', RANGES, this.hours, 'Range')}
-        ${empty && !this.editing ? '' : `<button type="button" class="action" data-edit>${this.editing ? 'Done' : 'Edit'}</button>`}</div>
+        ${picking ? '' : this.segments('hours', RANGES, this.hours, 'Range')}
+        <button type="button" class="action" data-edit ${empty ? 'hidden' : ''}>${picking ? 'Done' : 'Edit'}</button></div>
       <div class="sources"></div><small role="status" data-storage></small>
-      ${this.editing ? `<p class="text-muted">Choose items to watch on this device.</p><div class="pick-grid">
+      ${picking ? `<p class="pick-note">Pick the items you trade. Their prices, forecasts and new signals will be here, and <b>★ Mine</b> will show only them in the tables. Saved on this device.</p><div class="pick-grid">
         ${this.codes.map(c => `<button type="button" class="action" data-pick="${escapeHtml(c)}" aria-pressed="${this.selected.has(c)}">
           <span>${this.selected.has(c) ? '★' : '☆'}</span><img src="assets/${encodeURIComponent(c)}.webp" width="21" height="21" alt="">
           ${escapeHtml(store.getItemMeta(c).name)}</button>`).join('')}</div>`
-    : empty ? '<div class="watch-empty"><button type="button" class="action" data-edit>Choose items</button></div>'
       : `<div class="watch-status" role="status"></div>
         <div class="market-cards">${[...this.selected].map(code => this.row(code)).join('')}</div>
         <a class="watch-events" href="#analytics/events">All signal changes for my items</a>`}</section>`;

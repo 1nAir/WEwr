@@ -19,7 +19,7 @@ export function priceBins(profile) {
   const index = price => Math.floor(price / step + 1e-6), first = index(low), last = index(high);
   const single = step < 0.00101;
   const bins = Array.from({ length: last - first + 1 }, (_, i) => ({ from: (first + i) * step, to: (first + i + (single ? 0 : 1)) * step, step, share: 0 }));
-  const below = { to: first * step, step, share: 0 }, above = { from: (last + (single ? 0 : 1)) * step, step, share: 0 };
+  const below = { to: first * step, step, share: 0 }, above = { from: (last + 1) * step, step, share: 0 };
   for (const r of rows) {
     const i = index(r.price) - first;
     (i < 0 ? below : bins[i] || above).share += (r.units / total) * 100;
@@ -27,11 +27,16 @@ export function priceBins(profile) {
   return [above, ...bins.reverse(), below].filter(b => b.share > 0 || (b.from != null && b.to != null));
 }
 
-/** "8.38–8.40": as many digits as the step needs. A single price keeps all three. */
+/**
+ * "8.38–8.39": as many digits as the step needs, up to the last price inside, so neighbours never share a price.
+ * A single price keeps all three digits.
+ */
 export function binLabel({ from, to, step }) {
-  const digits = !step ? 3 : Math.min(3, Math.max(step >= 1 ? 0 : 2, -Math.floor(Math.log10(step) + 1e-6)));
+  let digits = !step ? 3 : Math.min(3, Math.max(step >= 1 ? 0 : 2, -Math.floor(Math.log10(step) + 1e-6)));
+  // A step of one last digit would leave "8.38–8.38"
+  if (from !== to && digits < 3 && step < 1.5 * 10 ** -digits) digits++;
   const text = n => n.toFixed(digits);
   if (from == null) return `under ${text(to)}`;
-  if (to == null) return `over ${text(from)}`;
-  return from === to ? text(from) : `${text(from)}–${text(to)}`;
+  if (to == null) return `${text(from)}+`;
+  return from === to ? text(from) : `${text(from)}–${text(to - 10 ** -digits)}`;
 }

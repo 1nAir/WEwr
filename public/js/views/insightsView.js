@@ -149,7 +149,7 @@ export class InsightsView {
       ${first ? `<time title="${date(e.ts)}">${day(e.ts) ? `<small>${day(e.ts)}</small>` : ''}${clock(e.ts)}</time><img src="assets/${encodeURIComponent(e.item)}.webp" alt="" width="20" height="20" loading="lazy"><strong>${name(e.item)}</strong>`
     : '<i></i><i></i><i></i>'}<span>${text}</span></a>`;
     const tone = n => n > 0 ? 'text-buy' : n < 0 ? 'text-sell' : '';
-    const change = c => (important ? (c.to_tier ? `<b class="${tone(c.to_tier)}">${tierWord(c.to_tier)}</b>` : '<b>Strong signal ended</b>')
+    const change = c => (important ? (c.to_tier ? `<b class="${tone(c.to_tier)}">${tierWord(c.to_tier)}</b>` : '<b>Strong<span class="desktop-only"> signal</span> ended</b>')
       : `<b><span class="${tone(c.from_tier)}">${tierWord(c.from_tier)}</span> → <span class="${tone(c.to_tier)}">${tierWord(c.to_tier)}</span></b>`) + ` <small>${c.horizon}</small>`;
     const entry = e => {
       const lines = e.changes.map(c => [c.horizon, change(c)]);
