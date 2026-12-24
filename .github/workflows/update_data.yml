@@ -34,7 +34,8 @@ jobs:
         sparse-checkout-cone-mode: false
         sparse-checkout: |
           /data_store/
-          /public/data/
+          /public/
+          /vercel.json
           !/data_store/research_daily/**
           /data_store/research_daily/manifest.json
           /data_store/research_daily/*/${{ steps.days.outputs.today }}.json.gz

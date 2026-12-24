@@ -398,19 +398,30 @@ def sync_revisions(root, keep=4):
             old_file.unlink()
 
 
+def sync_site(src, dest):
+    """Vercel deploys the data branch, so it always holds the whole site from main."""
+    for old in dest.iterdir():
+        if old.is_dir() and old.name != "data":
+            shutil.rmtree(old)
+        elif old.is_file():
+            old.unlink()
+    shutil.copytree(src, dest, dirs_exist_ok=True)
+    shutil.copyfile(src.parent / "vercel.json", dest.parent / "vercel.json")
+
+
 def publish(job):
     dest = Path("data_branch/data_store")
     for attempt in range(3):
         base = git("rev-parse", "HEAD")
         validate_exports(Path("public/data"))
         stage(Path("data_store"), dest, job)
-        shutil.copytree("public/data", "data_branch/public/data", dirs_exist_ok=True)
+        sync_site(Path("public"), Path("data_branch/public"))
         sync_revisions(Path("data_branch/public/data"))
-        git("add", "--sparse", "-A", "--", "data_store", "public/data")
+        git("add", "--sparse", "-A", "--", "data_store", "public", "vercel.json")
         if not git("diff", "--cached", "--name-only"):
             return
         files = git(
-            "ls-files", "--stage", "--", "data_store", "public/data"
+            "ls-files", "--stage", "--", "data_store", "public"
         ).splitlines()
         # A sparse checkout omits older research files. Count the full index.
         sizes = subprocess.check_output(
