@@ -466,7 +466,7 @@ summary::-webkit-details-marker { display:none; }
 .is-stacked .multi-row small { display:block; min-width:0; font-size:11px; }
 .is-stacked .multi-canvas { position:relative; inset:auto; height:226px; }
 .chart-expanded .is-stacked .multi-canvas { flex:1 1 226px; }
-@media (max-width:350px) { .is-stacked .multi-rail { grid-template-columns:repeat(2,minmax(0,1fr)); } .is-stacked .multi-row img { display:block; } }
+@media (max-width:389px) { .is-stacked .multi-rail { grid-template-columns:repeat(2,minmax(0,1fr)); } .is-stacked .multi-row img { display:block; } }
 /* Phone on its side, full screen: the controls in one row, the plot takes the rest of the window */
 @media (max-height:500px) and (orientation:landscape) {
   .chart-expanded:has(.multi-chart) { padding-block:4px; }

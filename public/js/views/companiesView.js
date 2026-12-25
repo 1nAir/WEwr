@@ -382,7 +382,7 @@ export class CompaniesView extends ItemTableView {
     return {
       title: 'Companies History — By Items',
       metrics: [
-        { key: 'traded_pct', label: 'Traded (%)', yFormatter: v => `${Math.round(Number(v))}%`, itemFormatter: v => `${Number(v).toFixed(1)}%` },
+        { key: 'traded_pct', label: 'Traded (%)', yFormatter: v => `${Math.round(Number(v))}%`, itemFormatter: v => `${Number(v).toFixed(v >= 99.95 ? 0 : 1)}%` },
         { key: 'pp_hr', label: 'Output (PP/hr)', log: true, yFormatter: v => `${formatBtcShort(v)} PP`, itemFormatter: v => formatBtcShort(v) },
         { key: 'companies', label: 'Companies', log: true, yFormatter: v => formatCompact(v), itemFormatter: v => (Number(v) >= 10000 ? formatCompact(v) : formatInt(v)) },
         { key: 'wages_hr', label: 'Wages (₿/hr)', log: true, yFormatter: v => `${formatBtcShort(v)} ₿`, itemFormatter: v => formatBtcShort(v) },
