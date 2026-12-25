@@ -2278,6 +2278,8 @@ class Storage:
         head = signal_paths.header(forecast_log)
         journal = forecast_log.get("signal") or {}
         if not journal or journal["labels"][-1] != head["snapshot_ts"]:
+            logger.warning("Signals: no reading for %s, the files of the site stay as they are", head["snapshot_ts"])
+            print("::warning::Signal files were not updated, there is no reading for the newest prices")
             return {}
         try:
             feed = signal_feed.build(forecast_log, history, head)

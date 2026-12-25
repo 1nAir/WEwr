@@ -30,6 +30,7 @@ export function totals(list) {
   const any = done.filter(s => s.known_moments > 0);
   return {
     n: done.length,
+    from: done.length ? Math.min(...done.map(s => s.start)) : null,
     open: list.filter(s => s.result === 'open').length,
     lost: list.filter(s => s.result === 'lost').length,
     with: right, against: wrong, still,
@@ -38,7 +39,7 @@ export function totals(list) {
     trip: part(closed, s => s.trip > 0, 'usual_trip'),
     average: closed.length ? [mean(closed.map(s => s.own)), mean(closed.map(s => s.trip))] : null,
     any: any.length ? { n: any.length, share: 100 * mean(any.map(s => s.with_moments / s.known_moments)), usual: usual(any, 'usual_with') } : null,
-    levels: [3, 2, 1].map(level => ({ level, ...part(done.filter(s => s.level === level), s => s.result === 'with', 'usual_with') })).filter(x => x.n),
+    levels: [2, 1].map(level => ({ level, ...part(done.filter(s => s.level === level), s => s.result === 'with', 'usual_with') })).filter(x => x.n),
     rooms: [2, 1, 0].map(room => ({ room, ...part(closed.filter(s => s.room === room), s => s.trip > 0, 'usual_trip_room') })).filter(x => x.n),
   };
 }
@@ -47,7 +48,7 @@ export function totals(list) {
 export const singleStep = mid => mid > 0 && 0.001 / mid >= 0.005;
 
 /**
- * Changes of signals as { item, ts, start, kind, from, to }, arrows are from -3 to 3.
+ * Changes of signals as { item, ts, start, kind, from, to }, arrows are from -2 to 2.
  * A turn closes one signal and begins another with the same update, so it becomes one line.
  */
 export function tidyEvents(events) {
@@ -63,7 +64,5 @@ export function tidyEvents(events) {
   return out.filter((_, i) => !merged.has(events[i]));
 }
 
-const strong = n => Math.abs(n) >= 2;
-/** Signals of medium and high strength when they begin, grow or end, and volume spikes. */
-export const important = e => e.kind === 'volume' || (['new', 'stronger', 'turned'].includes(e.kind) && strong(e.to)) ||
-  (['closed', 'turned'].includes(e.kind) && strong(e.from));
+/** Signals when they begin, become strong or end, and volume spikes. */
+export const important = e => ['volume', 'new', 'stronger', 'turned', 'closed'].includes(e.kind);

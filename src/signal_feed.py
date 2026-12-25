@@ -19,7 +19,6 @@ STEP = 7200  # ... at every second hour
 ENOUGH, ENOUGH_ROOM = 20, 10  # Windows
 RAW_DAYS, ARCHIVE_STEP = 31, 10800
 CHART_GAP = 1800
-STRONG = 2  # Medium and high strength is worth a mark on the star
 
 # One signal in signals_history.json and in signal_results.json, one value for each name. The files name them too
 CHART_FIELDS = (
@@ -218,12 +217,6 @@ def judge(item, arrows, episode, shift):
     return out
 
 
-def level_at_first(ts, arrows, episode):
-    """When the signal first became medium or high, or None."""
-    i, lit, _, side = episode
-    return next((ts[j] for j in range(i, lit + 1) if arrows[j] * side >= STRONG), None)
-
-
 def changes(ts, arrows, episode, signal, since):
     """What happened to one signal, one entry for each update where something did. start tells signals apart."""
     i, lit, end, side = episode
@@ -322,12 +315,13 @@ def build(log_data, history, head):
         news = []
         for episode, signal in zip(found, signals):
             news += changes(ts, arrows, episode, signal, day)
-            newest[code] = level_at_first(ts, arrows, episode) or newest.get(code, 0)
+        if found:
+            newest[code] = ts[found[-1][0]]
         events += [{"item": code, **change} for change in news]
         drawn = line.get(now // BLOCK)
         last = signals[-1] if signals and signals[-1]["end"] is None else None
         ended = next((s for s in reversed(signals) if s["end"]), None)
-        quiet = bool(last) and not arrows[-1]
+        quiet, likely = bool(last) and not arrows[-1], row["p"][-1]
         current[code] = {
             "side": last["side"] if last else 0,
             "level": abs(arrows[-1] or 0),
@@ -339,6 +333,8 @@ def build(log_data, history, head):
             "news": [change for change in news if change["ts"] > now - 3600],
             "score": plain(relative(len(ts) - 1), 2),
             "stays": plain(drawn[1] / drawn[0], 2) if drawn and drawn[0] else None,
+            # Percent, only while the score is large enough for an arrow
+            "chance": None if likely is None else likely // 10,
             "why": {
                 name: plain(v / drawn[0], 2) if drawn and drawn[0] else None
                 for name, v in (journal["why"].get(code) or {}).items()
@@ -350,7 +346,7 @@ def build(log_data, history, head):
         "results": results,
         "events": events,
         "now": current,
-        "newest": {code: t for code, t in newest.items() if t},
+        "newest": newest,
     }
 
 

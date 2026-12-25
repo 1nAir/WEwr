@@ -1090,22 +1090,16 @@ a.entity-name-link:hover {
   white-space: nowrap;
 }
 
-.level-badge.level-3 {
+.level-badge.level-2 {
   background: rgba(16, 185, 129, 0.22);
   border-color: rgba(52, 211, 153, 0.55);
   color: #34d399;
 }
 
-.level-badge.level-2 {
+.level-badge.level-1 {
   background: rgba(16, 185, 129, 0.14);
   border-color: rgba(16, 185, 129, 0.4);
   color: #5fd6ac;
-}
-
-.level-badge.level-1 {
-  background: rgba(16, 185, 129, 0.08);
-  border-color: rgba(16, 185, 129, 0.24);
-  color: #7cc7ab;
 }
 
 .level-badge.level-0 {
@@ -1115,18 +1109,12 @@ a.entity-name-link:hover {
 }
 
 .level-badge.level--1 {
-  background: rgba(244, 63, 94, 0.08);
-  border-color: rgba(244, 63, 94, 0.24);
-  color: #dba0aa;
-}
-
-.level-badge.level--2 {
   background: rgba(244, 63, 94, 0.14);
   border-color: rgba(244, 63, 94, 0.4);
   color: #f98c9d;
 }
 
-.level-badge.level--3 {
+.level-badge.level--2 {
   background: rgba(244, 63, 94, 0.22);
   border-color: rgba(251, 113, 133, 0.55);
   color: #fb7185;

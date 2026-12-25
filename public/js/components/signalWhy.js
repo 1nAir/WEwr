@@ -18,6 +18,14 @@ const FACTORS = {
 const FULL = 0.5; // This share fills the whole half of a bar
 const signed = n => (n >= 0.005 ? '+' : n <= -0.005 ? '−' : '') + Math.abs(n).toFixed(2);
 
+/** The file has a chance only for a score that is large enough. If there is still no arrow, the chance was too small. */
+function rule(s) {
+  if (!s.level && Number.isFinite(s.chance)) {
+    return `Large enough for an arrow, but the chance of a 0.5% move within 6 hours is only ${s.chance}%. An arrow needs 20%.`;
+  }
+  return `An arrow lights up beyond ±1.00${Number.isFinite(s.stays) ? ` and stays on beyond ±${s.stays.toFixed(2)}` : ''}.`;
+}
+
 /** The score of a signal and the bars that add up to it. Empty when the file does not have them. */
 export function signalWhy(s) {
   const parts = Object.entries(s?.why || {}).filter(([name, value]) => FACTORS[name] && Number.isFinite(value));
@@ -31,6 +39,5 @@ export function signalWhy(s) {
       <div class="factor-bar-contrib mono ${tone(shown)}">${signed(shown)}</div>
       <div class="factor-popover" role="tooltip">${escapeHtml(tip)}</div></div>`;
   }).join('');
-  return `<p class="why-score">Score <b class="${tone(s.score)}">${signed(s.score)}</b>. An arrow lights up beyond ±1.00${
-    Number.isFinite(s.stays) ? ` and stays on beyond ±${s.stays.toFixed(2)}` : ''}.</p><div class="factor-bars-list">${bars}</div>`;
+  return `<p class="why-score">Score <b class="${tone(s.score)}">${signed(s.score)}</b>. ${rule(s)}</p><div class="factor-bars-list">${bars}</div>`;
 }

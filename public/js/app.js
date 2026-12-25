@@ -124,7 +124,7 @@ export class WealthrateApp {
     document.title = `${fresh ? `(${fresh}) ` : ''}${item}${TITLES[this.routeKey]} | Wealthrate`;
   }
 
-  /** Watched items with a signal of medium or high strength that came after the last look at My Market or Events. */
+  /** Watched items with a signal that came after the last look at My Market or Events. */
   newSignals() {
     const { favorites, last_seen_events_ts: seen } = store.prefs, newest = store.meta?.last_signal_ts_by_item;
     return favorites.filter(code => newest?.[code] > seen).length;

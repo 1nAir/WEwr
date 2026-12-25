@@ -21,7 +21,7 @@ export function signalsOf(data, code) {
   if (!seen.has(list)) {
     seen.set(list, list.filter(row => Array.isArray(row) && row.length === names.length)
       .map(row => Object.fromEntries(names.map((name, i) => [name, row[i]])))
-      .filter(s => integer(s.start) && Math.abs(s.side) === 1 && [1, 2, 3].includes(s.level)));
+      .filter(s => integer(s.start) && Math.abs(s.side) === 1 && [1, 2].includes(s.level)));
   }
   return seen.get(list);
 }
@@ -32,8 +32,8 @@ export function signalsOf(data, code) {
 export function signalNow(v) {
   if (v === null) return { side: 0, level: 0 };
   if (Array.isArray(v)) v = { side: v[0], level: v[1], started: v[2], lit: v[3], best: v[4] };
-  if (!object(v) || ![-1, 0, 1].includes(v.side) || ![0, 1, 2, 3].includes(v.level)) return null;
-  return !v.side || (integer(v.started) && integer(v.lit) && [1, 2, 3].includes(v.best)) ? v : null;
+  if (!object(v) || ![-1, 0, 1].includes(v.side) || ![0, 1, 2].includes(v.level)) return null;
+  return !v.side || (integer(v.started) && integer(v.lit) && [1, 2].includes(v.best)) ? v : null;
 }
 /** Room to profit of one item now, from analytics.json. */
 export const roomNow = r => object(r) && Number.isFinite(r.spread_pct) && Number.isFinite(r.move_24h) && [0, 1, 2].includes(r.level_24h) ? r : null;
@@ -47,6 +47,7 @@ export function validSlice(filename,d) {
   if (!object(d)) return false;
   const key=filename.split('/').pop().replace(/_\d+\.json$/,'').replace(/\.json$/,'');
   if (key in versions && (d.schema_version!==versions[key] || !integer(d.snapshot_ts) || !d.model_version || d.coverage_end_ts!==d.snapshot_ts || !integer(d.coverage_start_ts) || d.coverage_start_ts>d.snapshot_ts)) return false;
+  if (key in NEEDED && !integer(d.live_from)) return false;
   if (key==='meta') return items(d.items) && object(d.timestamps);
   if (key==='leaderboards') return object(d.by_item) && object(d.periods_info);
   if (key==='leaderboard_days') return Array.isArray(d.days) && object(d.participants);

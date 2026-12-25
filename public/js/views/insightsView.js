@@ -16,7 +16,7 @@ const option = (key, label) => `<option value="${escapeHtml(key)}">${label}</opt
 const GROUPS = { all_items: 'All items', raw: 'Raw materials', craft: 'Craft', cases: 'Cases & Scraps' };
 const SIDES = { both: 'Up and down', up: 'Only up', down: 'Only down' };
 const PERIODS = { '7d': '7D', '30d': '30D', all: 'All dates' };
-const LEVELS = ['Any', 'Low', 'Medium', 'High'];
+const LEVELS = ['Any', 'Regular', 'Strong'];
 const START = { item: 'all_items', period: '30d', side: 'both', strength: '0' };
 const pick = (label, field, options) => `<label>${label}<select name="${field}">${options}</select></label>`;
 const plural = n => `${n} ${n === 1 ? 'signal' : 'signals'}`;
@@ -109,19 +109,19 @@ export class InsightsView {
     const favorite = k => store.prefs.favorites.includes(k), mine = keys.filter(favorite);
     const title = escapeHtml(GROUPS[item] || store.getItemMeta(item).name);
     const periods = { ...PERIODS, new: `New, from ${shortDay(data.live_from)}` };
-    const changed = [item !== START.item && title, side !== START.side && SIDES[side], strength !== START.strength && `${LEVELS[strength]} strength`,
+    const changed = [item !== START.item && title, side !== START.side && SIDES[side], strength !== START.strength && LEVELS[strength],
       period !== START.period && periods[period]].filter(Boolean);
     const bar = (label, value, cls = 'with') => `<div class="way-bar ${cls}"><div><span>${label}</span><b>${Math.round(value.share)}%</b>
         ${value.usual === null ? '' : `<small>usually ${Math.round(value.usual)}%</small>`}</div>
       <div class="way-track"><i style="width:${value.share}%"></i>${value.usual === null ? '' : `<u style="left:${value.usual}%"></u>`}</div></div>`;
     const section = (heading, note, body) => body ? `<h3>${heading}</h3>${note ? `<p>${note}</p>` : ''}${body}` : '';
-    const counted = list.some(s => s.start < data.live_from) ? `<p class="way-before">Signals from before ${shortDay(data.live_from)} were counted afterwards, and the formula was chosen on those very days. Expect a little less from new signals.</p>` : '';
+    const counted = n && sum.from < data.live_from ? `<p class="way-before">Signals from before ${shortDay(data.live_from)} were counted afterwards, and the formula was chosen on those very days. Expect a little less from new signals.</p>` : '';
     const mid = keys.includes(item) ? latestMid(data, item) : null;
     const panel = (id, label, body) => `<details data-panel="${id}" ${open.includes(id) ? 'open' : ''}><summary>${label}</summary>${body}</details>`;
     const share = (label, value) => `<div class="perf-row"><span>${label}</span><span>${Math.round(value.share * value.n / 100)} of ${value.n} · ${value.share.toFixed(1)}%</span></div>`;
     return `<section class="review-panel way">
       <h2>Do signals work?</h2>
-      <p>${changed.length ? `${title} · ` : ''}${n ? `${days(Math.min(...list.map(s => s.start)), data.snapshot_ts)} · ` : ''}${plural(n)}${n && n < 30 ? ' <span class="sample">Small sample</span>' : ''}</p>
+      <p>${changed.length ? `${title} · ` : ''}${n ? `${days(sum.from, data.snapshot_ts)} · ` : ''}${plural(n)}${n && n < 30 ? ' <span class="sample">Small sample</span>' : ''}</p>
       ${n ? `${counted}
         <div class="way-main">${bar('Went with the arrow', sum.with)}${bar('Went against it', sum.against, 'against')}${bar('Did not move in 12 hours', sum.still, '')}</div>
         ${sum.right === null ? '' : `<p class="way-right">When the price moved, the arrow was right <b>${Math.round(sum.right)}%</b> of the time.</p>`}

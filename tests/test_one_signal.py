@@ -263,30 +263,32 @@ class Model(unittest.TestCase):
 
     def test_arrows_follow_the_lines_and_the_strength(self):
         journal = self.journal
-        seen = set()
+        seen, too_small = set(), 0
         for group, codes in GROUPS.items():
             lines = dict(zip(journal["lines"]["block"], journal["lines"][group]))
             for code in codes:
-                row, side, arrows = journal["items"][code], 0, 0
+                row, arrows = journal["items"][code], 0
                 self.assertEqual({len(v) for v in row.values()}, {len(journal["labels"])})
                 for t, s, now, p in zip(journal["labels"], row["s"], row["t"], row["p"]):
-                    line = lines[t // 7200]
-                    if s is None or not line:
-                        side = 0
-                    elif abs(s) >= line[0]:
-                        side = 1 if s > 0 else -1
-                    elif not (side * s > 0 and abs(s) >= line[1]):
-                        side = 0
-                    self.assertEqual((now > 0) - (now < 0), side)
+                    line, lit, side = lines[t // 7200], (arrows > 0) - (arrows < 0), 0
+                    if s is not None and line:
+                        if abs(s) >= line[0]:
+                            side = 1 if s > 0 else -1
+                        elif lit * s > 0 and abs(s) >= line[1]:
+                            side = lit
                     self.assertEqual(p is None, not side)
+                    level = 0
                     if side:
-                        level = 1 + (p >= 200) + (p >= 400)
-                        if level < abs(arrows) and arrows * side > 0 and p >= (200, 400)[abs(arrows) - 2] - 50:
-                            level = abs(arrows)
-                        self.assertEqual(abs(now), level)
-                        seen.add(now)
+                        stays = side == lit
+                        strong = p >= (350 if stays and abs(arrows) == 2 else 400)
+                        # A small chance keeps the arrow from lighting up, but never puts it out
+                        level = 2 if strong else int(stays or p >= 200)
+                        too_small += not level
+                    self.assertEqual(now, side * level)
+                    seen.add(now)
                     arrows = now
         self.assertGreater(len(seen), 3)
+        self.assertGreater(too_small, 0)
 
     def test_lines_look_only_at_scores_before_them(self):
         journal = self.journal
@@ -369,10 +371,10 @@ class RealMove(unittest.TestCase):
             self.assertGreater(model.chance(group, **{**base, "pressure": 80}), normal)
             self.assertLess(model.chance(group, **{**base, "order": 2.0}), normal)
             self.assertEqual(model.chance(group, **{**base, "side": -1, "pressure": 45}), normal)
-        self.assertEqual([model.level(p) for p in (0, 199, 200, 399, 400, 999)], [1, 1, 2, 2, 3, 3])
-        # A level is left only well below its border
-        self.assertEqual([model.level(p, 3) for p in (360, 349, 160)], [3, 2, 1])
-        self.assertEqual([model.level(p, 2) for p in (150, 149, 400)], [2, 1, 3])
+        self.assertEqual([model.level(p) for p in (0, 199, 200, 399, 400, 999)], [0, 0, 1, 1, 2, 2])
+        # A signal that is on stays on, a strong one turns regular only well below its border
+        self.assertEqual([model.level(p, 1) for p in (0, 199, 399, 400)], [1, 1, 1, 2])
+        self.assertEqual([model.level(p, 2) for p in (350, 349, 0)], [2, 1, 1])
 
 
 def log_for(arrows, prices, spread=0.002, code="steel", step=600):
@@ -382,7 +384,7 @@ def log_for(arrows, prices, spread=0.002, code="steel", step=600):
     zero = [0] * len(arrows)
     items = {
         c: {"s": [0.5 * a for a in (arrows if c == code else zero)], "t": arrows if c == code else zero,
-            "p": [abs(a) * 200 - 100 if a else None for a in (arrows if c == code else zero)]}
+            "p": [{1: 250, 2: 450}.get(abs(a or 0)) for a in (arrows if c == code else zero)]}
         for c in config.ALL_MARKET_ITEMS
     }
     blocks = sorted({t // 7200 for t in ts[n:]})
@@ -414,7 +416,7 @@ class Feed(unittest.TestCase):
         self.assertEqual(found((0, 3), (1, 4), (0, 17), (2, 3), (0, 30)), [[3, 26, 44, 1]])  # A pause under three hours
         self.assertEqual(found((0, 3), (1, 4), (0, 18), (2, 3)), [[3, 6, 24, 1], [25, 27, None, 1]])
         self.assertEqual(found((0, 3), (1, 4), (-2, 5)), [[3, 6, 7, 1], [7, 11, None, -1]])  # A turn
-        self.assertEqual(found((0, 3), (3, 1), (0, 10)), [[3, 3, None, 1]])  # Still waiting
+        self.assertEqual(found((0, 3), (2, 1), (0, 10)), [[3, 3, None, 1]])  # Still waiting
         self.assertEqual(found((None, 3), (1, 2), (None, 2), (1, 1)), [[3, 7, None, 1]])
 
     def test_a_signal_that_worked(self):
@@ -468,7 +470,7 @@ class Feed(unittest.TestCase):
             prices.append(None if i % 401 == 3 else round(price, 3))
         arrows = [0] * 1400
         for a in range(20, 1300, 97):
-            arrows[a : a + 25] = [rnd.choice((-3, -2, -1, 1, 2, 3))] * 25
+            arrows[a : a + 25] = [rnd.choice((-2, -1, 1, 2))] * 25
         log_data, history = log_for(arrows, prices, 0.008)
         out = feed.build(log_data, history, {"snapshot_ts": 0})
         ts = history["labels"]
@@ -507,28 +509,38 @@ class Feed(unittest.TestCase):
             self.assertAlmostEqual(r["usual_trip"], 100 * paid / n, delta=0.06)
 
     def test_events_tell_the_whole_story(self):
-        # Low, then high, a pause, back as medium, off, closed. Then a turn
-        arrows = [0, 1, 1, 3, 3, 0, 0, 2, 2] + [0] * 18 + [2, -1, -1]
+        # Regular, then strong, a pause, back as regular, strong again, regular, off, closed. Then a turn
+        arrows = [0, 1, 1, 2, 2, 0, 0, 1, 1, 2, 2, 1] + [0] * 18 + [2, -1, -1]
         out, _, _ = built(arrows, [1.0] * 1200 + [1.0] * len(arrows))
         ts = out["chart"]["labels"]
         told = [(ts.index(e["ts"]), e["kind"], e["side"] * e["level"], e["from"]) for e in reversed(out["events"])]
         self.assertEqual(told, [
-            (1, "new", 1, 0), (3, "stronger", 3, 1), (5, "quiet", 0, 3), (7, "back", 2, 0), (9, "quiet", 0, 2),
-            (26, "closed", 0, 3), (27, "new", 2, 0), (28, "new", -1, 0), (28, "closed", 0, 2),
+            (1, "new", 1, 0), (3, "stronger", 2, 1), (5, "quiet", 0, 2), (7, "back", 1, 0), (9, "level", 2, 1),
+            (11, "level", 1, 2), (12, "quiet", 0, 1), (29, "closed", 0, 2), (30, "new", 2, 0), (31, "new", -1, 0),
+            (31, "closed", 0, 2),
         ])
         self.assertEqual([e["turned"] for e in out["events"] if e["kind"] == "closed"], [True, False])
         # A link to an event opens its own signal, also when two of them share one update
-        self.assertEqual([ts.index(e["start"]) for e in reversed(out["events"])], [1, 1, 1, 1, 1, 1, 27, 28, 27])
-        # The star counts the moment when a signal first became medium or high
-        self.assertEqual(out["newest"], {"steel": ts[27]})
+        self.assertEqual([ts.index(e["start"]) for e in reversed(out["events"])], [1] * 8 + [30, 31, 30])
+        # The star counts signals by their start
+        self.assertEqual(out["newest"], {"steel": ts[31]})
         now = out["now"]["steel"]
-        self.assertEqual((now["side"], now["level"], now["started"], now["closes"]), (-1, 1, ts[28], None))
-        self.assertEqual(now["ended"], [1, 2, ts[28]])
+        self.assertEqual((now["side"], now["level"], now["started"], now["closes"]), (-1, 1, ts[31], None))
+        self.assertEqual(now["ended"], [1, 2, ts[31]])
         self.assertEqual({e["kind"] for e in now["news"]}, {"new", "closed"})
         # The score and its reasons in units of the line where the arrow lights up
         self.assertEqual((now["score"], now["stays"], now["why"]), (-1.0, 0.8, {"own": 0.5}))
-        self.assertEqual(feed.brief(now), [-1, 1, ts[28], ts[29], 1])
+        self.assertEqual(feed.brief(now), [-1, 1, ts[31], ts[32], 1])
         self.assertIsNone(feed.brief(out["now"]["iron"]))
+
+    def test_a_large_score_with_a_small_chance_is_explained(self):
+        log_data, history = log_for([0] * 9, [1.0] * 1209)
+        row = log_data["signal"]["items"]["steel"]
+        row["s"][-1], row["p"][-1] = 0.7, 199
+        now = feed.build(log_data, history, {"snapshot_ts": history["labels"][-1]})["now"]
+        # Never rounded up to the 20% that an arrow needs
+        self.assertEqual((now["steel"]["side"], now["steel"]["score"], now["steel"]["chance"]), (0, 1.4, 19))
+        self.assertIsNone(now["iron"]["chance"])
 
     def test_a_quiet_signal_waits_for_three_hours(self):
         arrows = [0] * 3 + [2] * 5 + [0] * 4
@@ -588,7 +600,10 @@ class Feed(unittest.TestCase):
                 self.assertEqual(Storage.write_signals(*args), {})
             self.assertEqual(written, [])
             log_data["labels"][-1] += 600  # The signals are behind the prices
-            self.assertEqual(Storage.write_signals(*args), {})
+            with self.assertLogs(level="WARNING"), redirect_stdout(io.StringIO()) as told:
+                self.assertEqual(Storage.write_signals(*args), {})
+            self.assertIn("::warning::", told.getvalue())
+            self.assertEqual(written, [])
 
 
 class SameRules(unittest.TestCase):

@@ -14,16 +14,16 @@ const head=(ts,version='v1')=>({snapshot_ts:ts,model_version:version,coverage_st
 const names=['start','lit','end','side','level','best','result'];
 const chart=(signals,extra={})=>({schema_version:1,...head(stamp),live_from:stamp,labels:[stamp-600,stamp],gaps:[],signal_fields:names,
   items:{steel:{mid:[1,null],s:[0.5,1],t:[0,1],w:[1,2],mg:[],signals}},...extra});
-const one=[stamp-600,stamp,null,1,2,3,'open'];
+const one=[stamp-600,stamp,null,1,1,2,'open'];
 assert.ok(validSlice('signals_history.json',chart([])));
 assert.ok(validSlice('signals_history.json',chart([one])));
 assert.ok(validSlice('signals_history.json',chart([[...one,'x']],{signal_fields:[...names,'later']})));
 for (const broken of [chart([one.slice(1)]),chart([one],{signal_fields:names.slice(1)}),chart([one],{schema_version:2}),
   chart([one],{labels:[stamp,stamp]}),chart([one],{snapshot_ts:stamp+1}),chart([one],{items:{steel:{mid:[1],s:[1],t:[1],signals:[]}}}),
-  chart([one],{items:{steel:{mid:[1,1],s:[1,1],t:[1,1]}}})]) assert.equal(validSlice('signals_history.json',broken),false);
+  chart([one],{items:{steel:{mid:[1,1],s:[1,1],t:[1,1]}}}),chart([one],{live_from:null}),chart([one],{live_from:undefined})]) assert.equal(validSlice('signals_history.json',broken),false);
 const parsed=signalsOf(chart([one]),'steel');
-assert.deepEqual(parsed,[{start:stamp-600,lit:stamp,end:null,side:1,level:2,best:3,result:'open'}]);
-assert.deepEqual(signalsOf(chart([[stamp,stamp,null,0,2,3,'open'],[stamp,stamp,null,1,4,4,'open']]),'steel'),[],'Unknown sides and levels are left out');
+assert.deepEqual(parsed,[{start:stamp-600,lit:stamp,end:null,side:1,level:1,best:2,result:'open'}]);
+assert.deepEqual(signalsOf(chart([[stamp,stamp,null,0,1,2,'open'],[stamp,stamp,null,1,3,3,'open']]),'steel'),[],'Unknown sides and levels are left out');
 for (const nothing of [undefined,{},{items:{}},{items:{steel:{}}},{signal_fields:names,items:{steel:{}}}]) assert.deepEqual(signalsOf(nothing,'steel'),[]);
 
 // The signal now: a whole object, the short list of the summary, no signal and a file without signals
@@ -32,7 +32,7 @@ assert.equal(signalNow(now),now);
 assert.deepEqual(signalNow([-1,0,5,9,2]),now);
 assert.deepEqual(signalNow(null),{side:0,level:0});
 assert.equal(signalNow(undefined),null);
-for (const bad of [{...now,side:2},{...now,level:4},{...now,best:0},{...now,started:null},[1,2],'x',7]) assert.equal(signalNow(bad),null);
+for (const bad of [{...now,side:2},{...now,level:3},{...now,best:0},{...now,best:3},{...now,started:null},[1,2],'x',7]) assert.equal(signalNow(bad),null);
 const room={spread_pct:1,order:1000,move_24h:2,level_24h:2};
 assert.equal(roomNow(room),room);
 for (const bad of [null,undefined,{...room,move_24h:null},{...room,level_24h:3},{...room,spread_pct:undefined}]) assert.equal(roomNow(bad),null);
@@ -45,12 +45,13 @@ assert.equal(validSlice('watchlist_history.json',watch(stamp,{bp:[]})),false);
 
 // Results of a selection
 const fields=['start','end','side','level','result','moved','own','trip','room','with_moments','known_moments','usual_with','usual_against','usual_own','usual_trip','usual_trip_room'];
-const signal=(i,result='with')=>[stamp-DAY-i*600,stamp-DAY/2,1,1+i%3,result,stamp-DAY,0.5,-0.2,i%3,1,2,20,25,40,10,12];
+const signal=(i,result='with')=>[stamp-DAY-i*600,stamp-DAY/2,1,1+i%2,result,stamp-DAY,0.5,-0.2,i%3,1,2,20,25,40,10,12];
 const results=items=>({schema_version:1,...head(stamp),live_from:stamp-DAY/4,signal_fields:fields,groups:{raw:['iron'],craft:['steel'],cases:[]},latest_mid:{iron:0.1},items});
 const data=results({iron:[],steel:[signal(0),signal(1,'against'),signal(2,'still'),signal(3,'open'),signal(4,'lost')]});
 assert.ok(validSlice('signal_results.json',data));
 assert.equal(validSlice('signal_results.json',results({iron:[signal(0).slice(1)]})),false);
 assert.equal(validSlice('signal_results.json',{...data,signal_fields:['start']}),false);
+assert.equal(validSlice('signal_results.json',{...data,live_from:null}),false,'Its day is on the screen');
 const state={item:'all_items',period:'30d',side:'both',strength:'0'};
 const draw=(d,patch={})=>InsightsView.prototype.results.call({data:d,state:{...state,...patch}});
 let html=draw(data);
@@ -61,6 +62,8 @@ assert.match(html,/the arrow was right <b>50%<\/b>/);
 assert.match(html,/1 too new to judge · 1 without full data/);
 assert.match(html,/were counted afterwards/);
 assert.doesNotMatch(draw({...data,live_from:0}),/counted afterwards/,'Only live signals are left');
+const dates=d=>/<p>(.*?) · /.exec(draw(d))[1];
+assert.equal(dates(results({iron:[[stamp-9*DAY,...signal(0,'lost').slice(1)],signal(0)],steel:[]})),dates(results({iron:[signal(0)],steel:[]})),'From the first signal that was counted');
 for (const n of [0,1,29,30]) {
   html=draw(results({iron:Array.from({length:n},(_,i)=>signal(i)),steel:[signal(0)]}),{item:'iron'});
   assert.equal(html.includes('Small sample'),n>0 && n<30);

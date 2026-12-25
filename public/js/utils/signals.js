@@ -82,12 +82,12 @@ export function spreadText(mid, ticks) {
   return (pct > 0 && pct < 0.095 ? pct.toFixed(2) : pct.toFixed(1)) + '%';
 }
 
-const HILLS = { 3: '#34d399', 2: '#24906f', 1: '#1d5c4c', '-1': '#6b3442', '-2': '#b34d60', '-3': '#fb7185' };
+const HILLS = { 2: '#34d399', 1: '#1f7f63', '-1': '#9b4152', '-2': '#fb7185' };
 let hillCount = 0;
 
 /**
- * SVG of the score as hills up and down from `middle`. Grey without a signal, the brighter the colour the
- * stronger it is. The score is relative: a signal begins at 1, `line` draws this level.
+ * SVG of the score as hills up and down from `middle`. Grey without a signal, dim for a regular one, bright for
+ * a strong one. The score is relative: a signal begins at 1, `line` draws this level.
  */
 export function signalHills(times, scores, zones, { x, middle, half, reach, gaps, line = false }) {
   const top = Math.max(1.5, ...scores.filter(Number.isFinite).map(Math.abs));

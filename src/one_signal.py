@@ -2,9 +2,9 @@
 
 The score is an average of a few families of factors. A factor only looks back, is measured on the scale
 of its own group (raw materials, craft, cases) and is cut at three usual deviations, so nothing decides alone.
-The arrow lights up when the score is among the largest 12% of its group over the last 14 days and stays on
-while it is among the largest 25%. The strength is the chance of a real move to that side within six hours,
-its weights were fitted once on 5-25 December 2026.
+The arrow lights up when the score is among the largest 12% of its group over the last 14 days and the chance
+of a real move to that side within six hours is at least 20%. It stays on while the score is among the largest
+25%. A signal with a chance of 40% is strong. The weights of the chance were fitted once on 5-25 December 2026.
 
 A real move: the best Bid and the best Ask both shifted by half a percent to one side, for two updates in a row.
 
@@ -50,8 +50,8 @@ WEIGHTS = {
     "craft": (-2.249, 1.150, 0.609, -0.046, 0.289),
     "cases": (-3.423, 1.498, 0.071, -0.263, 0.480),
 }
-LEVELS = (200, 400)  # Per mille. Below is low, then medium, then high
-HELD = 50  # A level is left only when the chance is this much below its border, so the arrows do not flicker
+ENOUGH, STRONG = 200, 400  # Per mille. The arrow does not light up with a smaller chance, two arrows from the second
+HELD = 50  # A strong signal turns regular only when its chance is this much below, so the arrows do not flicker
 ALIVE_DAYS, ALIVE_WITHIN = 5, 3 * HOUR
 FIELDS = (
     "best_bid", "best_ask", "bp_h1", "bp_h5", "bp_top1", "buy_w2", "sell_w2", "buy_top1_btc", "sell_top1_btc",
@@ -60,11 +60,10 @@ FIELDS = (
 
 
 def level(per_mille, before=0):
-    """Number of arrows: 1 low, 2 medium, 3 high. before is their number one reading ago."""
-    now = 1 + bisect_right(LEVELS, per_mille)
-    if now < before and per_mille >= LEVELS[before - 2] - HELD:
-        return before
-    return now
+    """Number of arrows: 1 regular, 2 strong, 0 for a chance too small to begin with. before is their number one reading ago."""
+    if per_mille >= STRONG - (HELD if before == 2 else 0):
+        return 2
+    return 1 if before or per_mille >= ENOUGH else 0
 
 
 class Windows:
@@ -442,7 +441,7 @@ def update(log_data, history):
     for group, codes in GROUPS.items():
         rows = {}
         for code in codes:
-            # s: score, t: arrows from -3 to 3, p: chance of the strength
+            # s: score, t: arrows from -2 to 2, p: chance, also when it was too small for an arrow
             saved = (old.get("items") or {}).get(code) or {k: [None] * was for k in "stp"}
             fresh = found[code][0] if code in found else [nan] * len(ts)
             rows[code] = {

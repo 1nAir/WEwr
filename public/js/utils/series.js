@@ -83,12 +83,10 @@ export function shortAge(sec, lowerBound = false) {
 /** Colour of a number: green above zero, red below. */
 export const tone = n => n > 0 ? 'text-buy' : n < 0 ? 'text-sell' : 'text-muted';
 
-const STRENGTH = ['', 'low', 'medium', 'high'];
-
-/** A signal is a number from -3 to 3: ↑ low, ↑↑ medium and ↑↑↑ high strength, the same down. */
+/** A signal is a number from -2 to 2: ↑ regular, ↑↑ strong, the same down. */
 export const arrowText = n => n ? (n > 0 ? '↑' : '↓').repeat(Math.abs(n)) : '–';
 
-export const strengthText = n => !ok(n) ? '—' : n ? `${n > 0 ? 'Up' : 'Down'}, ${STRENGTH[Math.abs(n)]} strength` : 'No signal';
+export const strengthText = n => !ok(n) ? '—' : ({ 2: 'Strong up', 1: 'Up', '-1': 'Down', '-2': 'Strong down' })[n] || 'No signal';
 
 /** Mid can sit between two ticks, so it needs four digits. Bid and Ask keep three. */
 export const midText = m => ok(m) ? m.toFixed(4).replace(/0$/, '') : '—';

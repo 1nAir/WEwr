@@ -101,7 +101,7 @@ export class ProfitabilityView extends ItemTableView {
       const itemA = itemsMap[a];
       const itemB = itemsMap[b];
       if (this.sortField === 'signal') {
-        // High, medium, low, quiet, none. Missing ones stay last
+        // Strong, regular, quiet, none. Missing ones stay last
         const [x, y] = [itemA, itemB].map(it => { const s = signalNow(it.signal); return s ? s.level + (s.side ? 1 : 0) : null; });
         if ((x === null) !== (y === null)) return x === null ? 1 : -1;
         return (this.sortDesc ? y - x : x - y) || (itemB.min_pp || 0) - (itemA.min_pp || 0) || a.localeCompare(b);
