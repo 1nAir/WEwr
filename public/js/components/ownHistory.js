@@ -3,6 +3,7 @@ import { lineGap, linePath, niceTicks, priceDomain } from '../utils/series.js';
 
 const DAY = 86400, W = 1000, H = 100; // The drawing stretches to its box, the texts are outside of it
 const FRAME = 68, LOW = 96, HIGH = 190; // Everything around the plot, and the limits of its height, px
+const EDGE = 20, SIDES = 70; // Half of a time label, and the padding with the column of prices, px
 const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' });
 const date = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' });
 const moment = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -43,7 +44,8 @@ export function ownHistory(box, history, code, { title, lines, span = DAY, forma
   const [lo, hi] = priceDomain(rows.flat()), pad = (hi - lo) * 0.06, low = lo - pad, high = hi + pad;
   const x = t => (t - from) / (to - from) * W, y = v => (high - v) / (high - low) * H;
   const { ticks, digits } = niceTicks(lo, hi, 4);
-  const marks = buildLinearTimeTicks(from, to, box.clientWidth < 340 ? 4 : 6).filter(t => x(t.value) > 40 && x(t.value) < W - 40);
+  const edge = EDGE / Math.max(1, box.clientWidth - SIDES) * W;
+  const marks = buildLinearTimeTicks(from, to, box.clientWidth < 340 ? 4 : 6).filter(t => x(t.value) > edge && x(t.value) < W - edge);
   box.innerHTML = `<div class="own-head"><b>${title}</b><span class="own-values"></span>
       <button type="button" class="quiet" data-own-all>All items →</button></div>
     <div class="own-plot" role="img" aria-label="${title}"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">
