@@ -1050,7 +1050,16 @@ class Storage:
         use_prev_window = prev_ts is not None and 0 < (snap_ts - prev_ts) <= 3600
         window_start = prev_ts if use_prev_window else (snap_ts - 900)
 
-        # Group recent executed trades within (window_start, snap_ts] by itemCode
+        # Trades are collected some seconds before this snapshot. Those made in between arrive with the
+        # next scan, so each item continues from its last counted trade and not from the last snapshot.
+        old_marks = history.get("_trade_marks")
+        if not use_prev_window or not isinstance(old_marks, dict):
+            old_marks = {}
+        trade_marks: dict[str, float] = {
+            code: old_marks.get(code, window_start) for code in config.ALL_MARKET_ITEMS
+        }
+
+        # Group recent executed trades up to snap_ts by itemCode
         # Tuple: (tx_ts, price, money, qty, buyer_id, seller_id, is_org_buyer, is_org_seller)
         trades_by_item: dict[
             str, list[tuple[float, float, float, int, str | None, str | None, bool, bool]]
@@ -1073,8 +1082,9 @@ class Storage:
                 ).timestamp()
             except Exception:
                 continue
-            if tx_ts <= window_start or tx_ts > snap_ts:
+            if tx_ts <= old_marks.get(code, window_start) or tx_ts > snap_ts:
                 continue
+            trade_marks[code] = max(trade_marks[code], tx_ts)
             is_org_buyer = bool(
                 tx.get("buyerCountryId") or tx.get("buyerPartyId") or tx.get("buyerMuId")
             )
@@ -1185,6 +1195,7 @@ class Storage:
             battles_hist["funded_battles"].append(None)
             battles_hist["funded_hits_15m"].append(None)
 
+        history["_trade_marks"] = trade_marks
         items_map = history.setdefault("items", {})
         labels.append(snap_ts)
 
