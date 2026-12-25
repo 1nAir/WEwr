@@ -12,7 +12,8 @@ assert.equal(validSlice('analytics_history.json',{schema_version:999,labels:[],i
 const stamp=1700000000;
 const codes=Array.from({length:23},(_,i)=>'item'+i);
 const groups={raw:codes.slice(0,7),craft:codes.slice(7,20),cases:codes.slice(20)};
-const makeCell=n=>n?{c:[n,2,1],t:Array.from({length:12},()=>[1,0,0])}:{c:[0,1,0]};
+const twelve=row=>Array.from({length:12},()=>row);
+const makeCell=n=>n?{c:[n,2,1],t:twelve([1,0,0]),v:{c:[n,2,1],t:twelve([1,0,0]),u:twelve([0.5,0.1,0.2])}}:{c:[0,1,0],v:{c:[0,1,0]}};
 const makeSide=n=>({regular:makeCell(n),strong:makeCell(0)});
 const makeHorizon=n=>({bull:makeSide(n),bear:makeSide(0)});
 const items=Object.fromEntries(codes.map((c,i)=>[c,{'6h':makeHorizon(i+1),'24h':makeHorizon(1)}]));
@@ -21,7 +22,7 @@ const data={...block,schema_version:1,snapshot_ts:stamp,model_version:String(sta
   groups,thresholds:[1,2,3,4,5,6,7,8,10,12,15,20],periods:{'7d':block,'30d':block,all:block}};
 assert.ok(validSlice('analytics_which_way.json',data));
 const state={horizon:'6h',side:'both',threshold:4,item:'all_items',period:'30d',strength:'regular'};
-assert.deepEqual(aggregate(data,state,'regular'),{n:276,pending:69,missing:23,w:23,a:0,later:0});
+assert.deepEqual(aggregate(data,state,'regular'),{n:276,pending:69,missing:23,worked:23,right:0,against:0,flat:253});
 for(const n of [0,1,29,30]) {
   items.item0['6h'].bull.regular=makeCell(n);
   const html=InsightsView.prototype.results.call({data,state:{...state,item:'item0'}});

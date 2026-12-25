@@ -155,36 +155,44 @@ export function readPref(prefs, key, rules) {
 // 0.47% must not read as 0.5%, the level that decides the result
 const size = n => { const a = Math.abs(n); return (a && a < 0.095 ? a.toFixed(2) : a >= 0.45 && a < 0.5 ? (Math.floor(a * 100) / 100).toFixed(2) : a.toFixed(1)) + '%'; };
 const flat = n => Math.abs(n) < 0.005;
-const side = (n, what) => `${size(n)} ${n > 0 ? 'with' : 'against'} ${what}`;
-const spell = s => { const m = Math.floor(s / 60); return m < 60 ? m + 'm' : m < 1440 ? Math.floor(m / 60) + 'h' : `${Math.floor(m / 1440)}d ${Math.floor(m / 60) % 24}h`; };
+const spell = s => { const m = Math.floor(s / 60); return m < 60 ? m + 'm' : m < 1440 ? Math.floor(m / 60) + 'h' : `${Math.floor(m / 1440)}d ${Math.floor(m / 60) % 24}h`.replace(' 0h', ''); };
 
-/** Two plain sentences and a colour for one row of signal_performance.json. */
-export function describeSignal(row, horizon) {
-  const [t, kind, tier, , end, reason, , move, hi, , lo, , result, cross] = row;
-  const closes = t + parseInt(horizon, 10) * 3600;
-  const [outcome, tone] = kind === 'chg'
-    ? ['Signal strength changed. Results are tracked from the first signal', '']
-    : ({
-      with_only: ['Moved with the signal first', 'text-buy'],
-      with_then_against: ['With the signal first, then back against it', ''],
-      against_first: ['Moved against the signal first', 'text-sell'],
-      no_crossing: ['Stayed within ±0.5%', ''],
-      pending: [`Still open until ${stamp(closes)}`, ''],
-      missing: ['Price data has a gap in this window, so this signal is not counted', ''],
-    })[result] || ['Signal details unavailable', ''];
-  let path = '';
-  if (Number.isFinite(move) && Number.isFinite(hi) && Number.isFinite(lo)) {
-    const active = reason === 'active', capped = reason === 'horizon_cap';
-    // The result counts the whole window, these numbers only the time the signal was on
-    const lead = active ? `Active ${spell(end - t)} so far, now ` : `While active (${capped ? `the full ${horizon}` : spell(end - t)}): ended `;
-    path = lead + (flat(move) ? 'at the starting price. ' : side(move, 'the signal') + '. ');
-    path += flat(hi) && flat(lo) ? 'The price did not move.'
-      : flat(hi) ? `At worst ${size(lo)} against it, never with it.`
-        : flat(lo) ? `At best ${size(hi)} with it, never against it.`
-          : `At best ${size(hi)} with it, at worst ${size(lo)} against it.`;
+/** Fields of a verdict in signal_performance.json, moves in percent, a plus is with the signal. */
+export function verdictOf(row) {
+  const v = row[15];
+  if (!Array.isArray(v) || v.length !== 9) return null;
+  const [result, best, bestAt, before, net, worst, last, faded, until] = v;
+  return { result, best, bestAt, before, net, worst, last, faded, until };
+}
+
+/** Two plain sentences and a colour for one row of signal_performance.json with its verdict. */
+export function describeSignal(row, horizon, now = Infinity) {
+  const [t, kind, tier] = row, title = `${tierWord(tier)} · ${stamp(t)}`;
+  const say = (outcome, tone = '', path = '') => ({ title, outcome, tone, path });
+  if (kind === 'chg') return say('Signal strength changed. Results are tracked from the first signal');
+  const v = verdictOf(row);
+  if (!v) return say('The result appears after the next update');
+  if (v.result === 'missing') return say('Price data has a gap in this window, so this signal is not counted');
+  const up = tier > 0, ahead = up ? 'rose' : 'fell', back = up ? 'fell' : 'rose';
+  const [outcome, tone] = {
+    worked: [`Worked: price ${ahead} ${size(v.best)}, ${size(v.net ?? 0)} after the spread`, 'text-buy'],
+    right: [`Right direction, but less than the spread: price ${ahead} ${size(v.best)}`, 'text-soft'],
+    against: [`Did not work: price ${back} ${size(v.worst)}`, 'text-sell'],
+    flat: ['Price stayed within ±0.5%', ''],
+    open: [v.faded ? `Faded, judged until ${stamp(v.until)}` : 'Still on, too early to judge', ''],
+  }[v.result] || ['Signal details unavailable', ''];
+  const parts = [];
+  if (v.result === 'worked' || v.result === 'right') {
+    parts.push(`${up ? 'Highest' : 'Lowest'} after ${spell(v.bestAt - t)}.`);
+    if (v.before <= -0.5) parts.push(`Before that it ${back} ${size(v.before)}.`);
+  } else {
+    parts.push(flat(v.best) ? `It never ${up ? 'went up' : 'went down'}.` : `At best it ${ahead} ${size(v.best)}.`);
+    if (v.result === 'open' && !flat(v.worst)) parts.push(`At worst it ${back} ${size(v.worst)}.`);
   }
-  const late = cross && end && cross > end && kind !== 'chg' ? `Crossed 0.5% ${result === 'against_first' ? 'against' : 'with'} the signal after it ended, at ${stamp(cross)}.` : '';
-  return { title: `${tierWord(tier)} · ${stamp(t)}`, outcome, tone, path, late };
+  const place = flat(v.last) ? 'at the starting price' : `${size(v.last)} ${(v.last > 0) === up ? 'above' : 'below'} the start`;
+  if (!v.until) parts.push(`Now ${place}${v.result === 'worked' ? ', the signal is still on' : ''}.`);
+  else parts.push(v.until > now ? `Now ${place}.` : `${horizon} after the signal faded: ${place}.`);
+  return say(outcome, tone, parts.join(' '));
 }
 
 /** Rows to show for a mark. A fade can close a regular and a strong signal at once. */

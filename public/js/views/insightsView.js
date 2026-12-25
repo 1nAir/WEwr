@@ -2,6 +2,7 @@ import { store } from '../store.js';
 import { insightFiles, latestMid } from '../contracts.js';
 import { aggregate, importantEvents, singleStep, usually } from '../utils/insights.js';
 import { keepPlace } from '../utils/dom.js';
+import { itemMenu } from '../components/itemMenu.js';
 import { escapeHtml } from '../utils/format.js';
 import { tierWord } from '../utils/series.js';
 
@@ -12,7 +13,7 @@ const clock = ts => new Date(ts * 1000).toLocaleTimeString('en-GB', { hour: '2-d
 const shortDay = ts => new Date(ts * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 const name = code => escapeHtml(store.getItemMeta(code).name);
 const option = (key, label) => `<option value="${escapeHtml(key)}">${label}</option>`;
-const GROUPS = { all_items: 'All items', raw: 'Raw materials', craft: 'Craft', cases: 'Cases &amp; Scraps' };
+const GROUPS = { all_items: 'All items', raw: 'Raw materials', craft: 'Craft', cases: 'Cases & Scraps' };
 const SIDES = { both: 'Bull &amp; Bear', bull: 'Bull', bear: 'Bear' };
 const PERIODS = { '7d': '7D', '30d': '30D', all: 'All dates' };
 const pick = (label, field, options) => `<label>${label}<select name="${field}">${options}</select></label>`;
@@ -96,16 +97,16 @@ export class InsightsView {
     const block = data.periods[period], limit = `±${data.thresholds[threshold] / 10}%`;
     const keys = Object.keys(block.items).sort((a, b) => name(a).localeCompare(name(b)));
     const favorite = k => store.prefs.favorites.includes(k);
-    const options = list => list.map(k => option(k, name(k))).join('');
     const mine = keys.filter(favorite);
-    const { n, w, a, later, pending, missing } = aggregate(data, state, strength);
-    const usual = usually(data, state, strength);
-    const percent = v => (100 * v / n).toFixed(1) + '%';
-    const title = GROUPS[item] || name(item);
+    const sum = aggregate(data, state, strength), { n, pending, missing } = sum || { n: 0 };
+    const usual = sum && usually(data, state, strength);
+    const title = escapeHtml(GROUPS[item] || store.getItemMeta(item).name);
     const changed = [item !== 'all_items' && title, side !== 'both' && SIDES[side], String(threshold) !== '4' && limit, period !== '30d' && PERIODS[period]].filter(Boolean);
-    const bar = (label, count, share, cls) => `<div class="way-bar ${cls}"><div><span>${label}</span><b>${Math.round(100 * count / n)}%</b>
-        ${usual ? `<small>usually ${Math.round(share)}%</small>` : ''}</div>
-      <div class="way-track"><i style="width:${100 * count / n}%"></i>${usual ? `<u style="left:${share}%"></u>` : ''}</div></div>`;
+    const rows = [['worked', 'Enough to profit after the spread', 'with'], ['right', 'Right direction, but less than the spread', 'right'],
+      ['against', 'Only against the signal', 'against'], ['flat', `Stayed within ${limit}`, '']];
+    const bar = ([key, label, cls]) => `<div class="way-bar ${cls}"><div><span>${label}</span><b>${Math.round(100 * sum[key] / n)}%</b>
+        ${usual ? `<small>usually ${Math.round(usual[key])}%</small>` : ''}</div>
+      <div class="way-track"><i style="width:${100 * sum[key] / n}%"></i>${usual ? `<u style="left:${usual[key]}%"></u>` : ''}</div></div>`;
     const mid = keys.includes(item) ? latestMid(data, item) ?? store.cache.get('summary.json')?.items?.[item]?.mid : null;
     const panel = (id, label, body) => `<details data-panel="${id}" ${open.includes(id) ? 'open' : ''}><summary>${label}</summary>${body}</details>`;
     return `<section class="review-panel way">
@@ -113,24 +114,22 @@ export class InsightsView {
       <p>${title}${side === 'both' ? '' : ` · ${SIDES[side]} only`} · ${shortDay(block.coverage_start_ts)} – ${shortDay(block.coverage_end_ts)} · ${n} ${n === 1 ? 'signal' : 'signals'}${n && n < 30 ? ' <span class="sample">Small sample</span>' : ''}</p>
       <div class="way-top">${segments('horizon', [['6h', '6h'], ['24h', '24h']], horizon, 'Signal model')}
         ${segments('strength', [['regular', 'Regular'], ['strong', 'Strong']], strength, 'Signal strength')}</div>
-      ${n ? `${bar('Price moved with the signal first', w, usual?.w, 'with')}${bar('Price moved against it first', a, usual?.a, 'against')}${bar(`Stayed within ${limit}`, n - w - a, usual?.rest, '')}
+      ${n ? `${rows.map(bar).join('')}
         ${usual ? '<p class="way-key"><u></u>Usually: the same items at any time, signal or not</p>' : ''}
         ${singleStep(mid, data.thresholds[threshold] / 1000) ? `<p class="way-note">For low-priced items ${limit} is a single price step</p>` : ''}`
-    : '<p>No completed signals for this selection.</p><button type="button" class="action" data-broaden>Show all items and dates</button>'}
+    : !sum ? '<p>Results appear after the next update.</p>' : '<p>No completed signals for this selection.</p><button type="button" class="action" data-broaden>Show all items and dates</button>'}
       ${panel('filters', `Filters${changed.length ? ` <span>${changed.join(' · ')}</span>` : ''}`, `<div class="filter-grid">
-        ${pick('Item', 'item', Object.entries(GROUPS).map(([k, v]) => option(k, v)).join('') +
-          (mine.length ? `<optgroup label="★ Mine">${options(mine)}</optgroup>` : '') + `<optgroup label="Items">${options(keys.filter(k => !favorite(k)))}</optgroup>`)}
+        <div class="field">Item${itemMenu({ name: 'item', value: item, groups: [{ first: Object.entries(GROUPS) }, { title: '★ Mine', codes: mine },
+          { title: 'Items', codes: keys.filter(k => !favorite(k)) }] })}</div>
         ${pick('Dates', 'period', Object.entries(PERIODS).map(([k, v]) => option(k, v)).join(''))}
         ${pick('Direction', 'side', Object.entries(SIDES).map(([k, v]) => option(k, v)).join(''))}
         ${pick('Price move', 'threshold', data.thresholds.map((v, i) => option(String(i), `±${v / 10}%`)).join(''))}</div>`)}
       ${panel('how', 'How it is measured', `${n ? `<div class="way-facts">
-        <div class="perf-row"><span>With the signal first</span><span>${w} of ${n} · ${percent(w)}</span></div>
-        <div class="perf-row"><span>Against it first</span><span>${a} of ${n} · ${percent(a)}</span></div>
-        <div class="perf-row"><span>Within ${limit}</span><span>${n - w - a} of ${n} · ${percent(n - w - a)}</span></div>
-        <div class="perf-row"><span>No adverse crossing</span><span>${n - a - later} of ${n} · ${percent(n - a - later)}</span></div></div>` : ''}
-        <p>${pending} Pending · ${missing} Missing · Model since ${date(Number(data.model_version))}${block.retention_limited ? ' · Limited by retention' : ''}</p>
-        <p>Regular starts at one arrow, Strong at two arrows or the first upgrade in a run. Each has its own starting price and clock, so their windows may overlap. The window is ${horizon}.</p>
-        <p>Price is the middle of Bid and Ask at each snapshot. Unfinished signals and signals with a gap in price data are left out. Spread, fees and order size are not included, so this is not profit.</p>`)}</section>`;
+        ${rows.map(([key, label]) => `<div class="perf-row"><span>${label}</span><span>${sum[key]} of ${n} · ${(100 * sum[key] / n).toFixed(1)}%</span></div>`).join('')}</div>` : ''}
+        ${sum ? `<p>${pending} still open · ${missing} without full data · Model since ${date(Number(data.model_version))}${block.retention_limited ? ' · Limited by retention' : ''}</p>` : ''}
+        <p>While a signal is on, it repeats its forecast with every update. So it is judged from its start until ${horizon} after it faded. A move against it before that is not a failure yet, and a turn after a good move does not spoil the result.</p>
+        <p>“Enough to profit” means the price moved with the signal by ${limit.slice(1)} or more, held for two updates in a row, and you could buy at Ask and later sell at Bid for more, or sell and buy back for less. It shows that there was a chance, not that everyone caught the best moment. Order size and any fees are not included.</p>
+        <p>For cheap items one price step can be as large as the spread, so a profit there needs your own orders. Regular starts at one arrow, Strong at two arrows or the first upgrade. They are counted separately and may overlap.</p>`)}</section>`;
   }
 
   /** Lines on screen: one entry per item and snapshot, one line per model or volume spike. */
@@ -173,7 +172,8 @@ export class InsightsView {
       <div class="signal-filters" role="group" aria-label="Filter events">${pill('scope', 'all', 'All items')}${pill('scope', 'favorites', '★ Mine')}<i></i>${pill('kind', 'important', 'Important')}${pill('kind', 'every', 'Every change')}</div>
       <details data-panel="filters" ${open.includes('filters') ? 'open' : ''}><summary>Filters${changed.length ? ` <span>${changed.join(' · ')}</span>` : ''}</summary><div class="filter-grid">
         ${pick('Signal', 'horizon', option('all', '6h and 24h') + option('6h', '6h') + option('24h', '24h'))}
-        ${pick('Item', 'item', option('all_items', 'All items') + Object.keys(store.meta.items).sort((a, b) => name(a).localeCompare(name(b))).map(c => option(c, name(c))).join(''))}</div></details>
+        <div class="field">Item${itemMenu({ name: 'item', value: item, groups: [{ first: [['all_items', 'All items']],
+          codes: Object.keys(store.meta.items).sort((a, b) => name(a).localeCompare(name(b))) }] })}</div></div></details>
       ${list.length ? `<div class="table-card">${list.slice(0, this.limit).map(entry).join('')}</div>` : empty()}
       ${list.length > this.limit ? '<button type="button" class="action" data-more>Show more (+150)</button>' : ''}</section>`;
   }

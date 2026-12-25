@@ -1,11 +1,12 @@
 import { signalPlot } from './signalPlot.js';
 import { bindFullscreen } from './chartActions.js';
+import { itemMenu } from './itemMenu.js';
 import { store } from '../store.js';
 import { WIDE, refocus, syncParams } from '../utils/dom.js';
 import { escapeHtml } from '../utils/format.js';
 import { midText, tierArrow, tierWord } from '../utils/series.js';
 import {
-  PERIODS, describeSignal, findMark, periodFor, rowsFor, signalCounter, signalList, stamp, stepSignal,
+  PERIODS, describeSignal, findMark, periodFor, rowsFor, signalCounter, signalList, stamp, stepSignal, verdictOf,
 } from '../utils/signals.js';
 
 const tone = tier => tier > 0 ? 'text-buy' : tier < 0 ? 'text-sell' : 'text-muted';
@@ -138,9 +139,7 @@ export class ForecastHistoryChart {
       `<button type="button" data-fhc="${kind}-${value}" data-${kind}="${value}" aria-pressed="${on}">${label}</button>`;
     this.mountEl.innerHTML = `<div class="chart-panel sig-chart">
       <div class="sig-top">
-        <label class="item-pick"><img src="assets/${encodeURIComponent(this.item)}.webp" alt="" width="20" height="20">
-          <select data-fhc="item" name="signal_item" aria-label="Item">${codes.map(code =>
-            `<option value="${escapeHtml(code)}" ${code === this.item ? 'selected' : ''}>${escapeHtml(store.getItemMeta(code).name)}</option>`).join('')}</select></label>
+        ${itemMenu({ name: 'signal_item', value: this.item, groups: [{ codes }] })}
         <div class="segments" role="group" aria-label="Signal model">${['6h', '24h'].map(h => pill('horizon', h, h, h === this.horizon)).join('')}</div>
         <button type="button" class="action sig-full" data-fhc="full"></button>
       </div>
@@ -153,7 +152,7 @@ export class ForecastHistoryChart {
       </div>
       <div class="sig-result" aria-live="polite"></div></div>`;
     const find = q => this.mountEl.querySelector(q);
-    find('select').onchange = e => this.selectItem(e.target.value);
+    find('.item-menu').onchange = e => this.selectItem(e.target.value);
     this.mountEl.querySelectorAll('[data-horizon]').forEach(el => el.onclick = () => {
       if (el.dataset.horizon === this.horizon) return;
       this.forget();
@@ -238,7 +237,8 @@ export class ForecastHistoryChart {
         this.updateChart();
         if (!this.mark) return;
       }
-      rows = extra.items[item]?.[horizon] || [];
+      const verdicts = extra.verdicts?.[item]?.[horizon] || [];
+      rows = (extra.items[item]?.[horizon] || []).map((row, i) => [...row, verdicts[i]]);
     } catch (error) {
       if (!current()) return;
       const why = error?.code === 'SNAPSHOT_CHANGED' ? '<p>A newer snapshot is being published. Try again in a moment.</p>' : '';
@@ -252,20 +252,21 @@ export class ForecastHistoryChart {
   showResult(rows) {
     const line = (label, value) => `<div class="perf-row"><span>${label}</span><span>${value}</span></div>`;
     const body = rows.map(row => {
-      const [t, , , mid, , , , , , ht, , lt, , , parent] = row;
-      const { title, outcome, tone: color, path, late } = describeSignal(row, this.horizon);
+      const [t, , , mid, , , , , , , , , , , parent] = row, verdict = verdictOf(row);
+      const { title, outcome, tone: color, path } = describeSignal(row, this.horizon, this.historyData.labels.at(-1));
       return `<article><strong>${title}</strong><p class="sig-outcome ${color}">${outcome}</p>
-        ${path ? `<p>${path}</p>` : ''}${late ? `<p>${late}</p>` : ''}
+        ${path ? `<p>${path}</p>` : ''}
         <div class="sig-facts" ${this.details ? '' : 'hidden'}>${line('Issued', stamp(t))}${line('Price at start', midText(mid))}
           ${parent != null && parent !== t ? line('Series started', stamp(parent)) : ''}
-          ${ht ? line('Best moment', stamp(ht)) : ''}${lt ? line('Worst moment', stamp(lt)) : ''}</div></article>`;
+          ${verdict?.bestAt ? line('Best moment', stamp(verdict.bestAt)) : ''}${verdict?.faded ? line('Signal faded', stamp(verdict.faded)) : ''}
+          ${verdict?.until ? line('Judged until', stamp(verdict.until)) : ''}</div></article>`;
     }).join('') || '<p>Signal details unavailable</p>';
     const panel = this.renderResult(`<button type="button" class="action sig-close" data-fhc="close" aria-label="Close signal details">×</button>${body}
       <button type="button" class="sig-more" data-fhc="more" aria-expanded="${this.details}">Details</button>
       <div class="sig-facts" ${this.details ? '' : 'hidden'}>
         <div class="segments" role="group" aria-label="Signals to step through"><button type="button" data-all="" aria-pressed="${!this.all}">Strong</button>
           <button type="button" data-all="1" aria-pressed="${this.all}">All signals</button></div>
-        <small>Moves use the middle of Bid and Ask. The spread is not included.</small></div>`);
+        <small>Moves use the middle of Bid and Ask and count when they last for two updates. “After the spread” means a trade at market prices, without your own orders.</small></div>`);
     panel.querySelector('.sig-close').onclick = () => {
       this.forget();
       this.syncUrl();

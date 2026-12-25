@@ -4,7 +4,7 @@ from bisect import bisect_left, bisect_right
 from itertools import accumulate
 from math import isfinite
 
-from src import config
+from src import config, signal_verdicts
 
 LIMITS = (1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 15, 20)
 RAW = ["iron", "lead", "wood", "limestone", "grain", "coca", "petroleum"]
@@ -307,7 +307,7 @@ def build(log, history):
         periods={},
         latest_mid={},
     )
-    perf = dict(**header(log), threshold_tenths=5, items={})
+    perf = dict(**header(log), threshold_tenths=5, items={}, verdicts={})
     history.update(header(log, 2))
     if not ts:
         return ww, perf
@@ -340,7 +340,11 @@ def build(log, history):
         chart["mg"] = gaps(missing)
         chart["mid"] = [mids[j] / 2000 if mids[j] else None for j in selected]
         perf["items"][code] = {}
+        perf["verdicts"][code] = {}  # Same order as the records in items
         scans = {h: scan(log, code, h) for h in HOURS}
+        quotes = signal_verdicts.Quotes(
+            ts, v["best_bid"], v["best_ask"], mids, scans["24h"][3]
+        )
         fault_lists = {
             h: sorted(set(bad + missing + breaks)) + [len(ts)]
             for h, (_, _, bad, breaks, _) in scans.items()
@@ -357,14 +361,16 @@ def build(log, history):
                 for i, k, _ in events
             ]
             records = perf["items"][code][h] = []
+            verdicts = perf["verdicts"][code][h] = []
+            typical = signal_verdicts.usual(quotes, starts, seconds)
             periods = []
-            for p, cell in zip(ww["periods"].values(), common[h]):
+            for p, cell, windows in zip(ww["periods"].values(), common[h], typical):
                 dest = p["items"].setdefault(code, {})[h] = {
                     side: {"regular": bucket(), "strong": bucket()}
                     for side in ("bull", "bear")
                 }
                 dest["usual"] = cell
-                periods.append((p["coverage_start_ts"], dest))
+                periods.append((p["coverage_start_ts"], dest, windows))
             for i, k, parent in events:
                 if k == 3:
                     continue
@@ -373,16 +379,32 @@ def build(log, history):
                     ts, tiers, mids, i, k, parent, ts[i] + seconds, fault
                 )
                 records.append(record)
+                judged = (
+                    signal_verdicts.judge(quotes, tiers, i, seconds)
+                    if k != 2
+                    else None
+                )
+                verdicts.append(judged[-1] if judged else None)
                 if k == 2 or ts[i] < lower:
                     continue
                 cells = [
-                    dest["bull" if tiers[i] > 0 else "bear"][
-                        "strong" if k else "regular"
-                    ]
-                    for start, dest in periods
+                    (
+                        dest["bull" if tiers[i] > 0 else "bear"][
+                            "strong" if k else "regular"
+                        ],
+                        windows,
+                    )
+                    for start, dest, windows in periods
                     if ts[i] >= start
                 ]
-                for cell in cells:
+                for cell, windows in cells:
+                    signal_verdicts.add(
+                        cell.setdefault("v", signal_verdicts.empty_cell()),
+                        judged,
+                        seconds,
+                        1 if tiers[i] > 0 else -1,
+                        windows,
+                    )
                     cell["c"][state] += 1
                     if state:
                         continue
@@ -395,4 +417,8 @@ def build(log, history):
                                 row[2] += 1
                         elif y:
                             row[1] += 1
+            for _, dest, _ in periods:
+                for side in ("bull", "bear"):
+                    for cell in dest[side].values():
+                        signal_verdicts.finish(cell.get("v"))
     return ww, perf

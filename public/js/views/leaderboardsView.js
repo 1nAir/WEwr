@@ -10,6 +10,7 @@ import {
   formatDateShort,
 } from '../utils/format.js';
 import { keepPlace, renderKeepingFocus, syncParams } from '../utils/dom.js';
+import { ALL_ICON, itemMenu } from '../components/itemMenu.js';
 import { renderEntityInline, renderProfileLink } from '../components/entityBadge.js';
 
 const BOARDS = {
@@ -24,7 +25,6 @@ const PRICE_LIMIT = 30;
 
 const FOUND_LIMIT = 5; // Players in one search answer
 
-const ALL_ICON = `<svg class="all-icon" viewBox="0 0 22 22" width="22" height="22" fill="currentColor" aria-hidden="true"><path d="M4 4h6v6H4zM12 4h6v6h-6zM4 12h6v6H4zM12 12h6v6h-6z"/></svg>`;
 
 const pieces = value => `${formatInt(value)} ${Math.round(Number(value)) === 1 ? 'pc' : 'pcs'}`;
 
@@ -57,7 +57,7 @@ export class LeaderboardsView {
       if (e.target.matches('[data-lb-search]')) this.search(e.target.value);
     });
     mountEl.addEventListener('change', e => {
-      if (!e.target.matches('[data-lb-items]')) return;
+      if (e.target.name !== 'leaderboard_item') return;
       this.query = '';
       this.scope = e.target.value === 'all' ? 'all' : 'item';
       if (this.scope === 'item') this.selectedItem = e.target.value;
@@ -214,9 +214,7 @@ export class LeaderboardsView {
     this.mountEl.innerHTML = `<div class="table-top">
         <div class="segments lb-boards" role="group" aria-label="Leaderboard">${Object.entries(BOARDS).map(([key, [long, short]]) =>
           `<button type="button" data-lb-metric="${key}" aria-pressed="${!searching && key === this.metric}" aria-label="${long}">${mobile ? short : long}</button>`).join('')}</div>
-        <label class="item-pick ${all ? 'no-icon' : ''}">${all ? '' : `<img src="assets/${escapeHtml(this.selectedItem)}.webp" width="22" height="22" alt="">`}
-          <select data-lb-items name="leaderboard_item" aria-label="Item"><option value="all">All items</option>${codes.map(code =>
-            `<option value="${escapeHtml(code)}" ${!all && code === this.selectedItem ? 'selected' : ''}>${escapeHtml(name(code))}</option>`).join('')}</select></label>
+        ${itemMenu({ name: 'leaderboard_item', value: all ? 'all' : this.selectedItem, groups: [{ codes, first: [['all', 'All items']] }] })}
         <div class="search-box lb-search"><svg class="search-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
             <circle cx="8.5" cy="8.5" r="5.5" /><path d="M13 13l4 4" stroke-linecap="round" /></svg>
           <input type="text" class="search-input" data-lb-search name="player" autocomplete="off" spellcheck="false" maxlength="40" aria-label="Find a player" placeholder="Find a player…" value="${escapeHtml(this.query)}">

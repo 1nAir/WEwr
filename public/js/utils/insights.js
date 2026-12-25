@@ -1,5 +1,5 @@
 /** Counting for Results and Events. No DOM. */
-import { usualCell } from '../contracts.js';
+import { verdictCell } from '../contracts.js';
 
 function cellsOf(data, { item, period, horizon, side }) {
   const items = data.periods[period].items;
@@ -8,38 +8,39 @@ function cellsOf(data, { item, period, horizon, side }) {
   return codes.map(code => ({ cell: items[code][horizon], sides }));
 }
 
+const RESULTS = ['worked', 'right', 'against'];
+
+/** How the signals of a selection ended. Null when the file has no verdicts for them yet. */
 export function aggregate(data, state, strength) {
-  let n = 0, pending = 0, missing = 0, w = 0, a = 0, later = 0;
+  const sum = { n: 0, pending: 0, missing: 0, worked: 0, right: 0, against: 0 };
   for (const { cell, sides } of cellsOf(data, state)) for (const side of sides) {
-    const { c: [count, p, m], t } = cell[side][strength];
-    n += count; pending += p; missing += m;
-    if (!count) continue;
-    const [first, against, reversed] = t[state.threshold];
-    w += first; a += against; later += reversed;
+    const box = cell[side][strength];
+    if (!box.c.some(Boolean)) continue; // No signals at all
+    if (!verdictCell(box.v)) return null;
+    const { c: [count, open, missing], t } = box.v;
+    sum.n += count; sum.pending += open; sum.missing += missing;
+    if (count) RESULTS.forEach((key, i) => { sum[key] += t[state.threshold][i]; });
   }
-  return { n, pending, missing, w, a, later };
+  return { ...sum, flat: sum.n - sum.worked - sum.right - sum.against };
 }
 
 /**
- * What the same items do at any hour, in percent. Every item weighs as much as it has
- * signals in the selection. Null when some item has too few hours to compare with.
+ * What the same items do at any time in a window of the same length, in percent, one share for each signal.
+ * Null when some item has too little history to compare with.
  */
 export function usually(data, state, strength) {
-  let n = 0, hours = 0, w = 0, a = 0;
-  for (const { cell, sides } of cellsOf(data, state)) {
-    const counts = sides.map(side => cell[side][strength].c[0]);
-    if (!counts.some(Boolean)) continue;
-    if (!usualCell(cell.usual) || cell.usual.n < 20) return null;
-    const [up, down] = cell.usual.t[state.threshold];
-    hours += cell.usual.n;
-    sides.forEach((side, i) => {
-      const [ahead, back] = side === 'bull' ? [up, down] : [down, up];
-      n += counts[i];
-      w += counts[i] * ahead / cell.usual.n;
-      a += counts[i] * back / cell.usual.n;
-    });
+  const sum = { worked: 0, right: 0, against: 0 };
+  let n = 0;
+  for (const { cell, sides } of cellsOf(data, state)) for (const side of sides) {
+    const v = cell[side][strength].v;
+    if (!v?.c[0]) continue;
+    if (!v.u) return null;
+    n += v.c[0];
+    RESULTS.forEach((key, i) => { sum[key] += v.u[state.threshold][i]; });
   }
-  return n && hours >= 50 ? { w: 100 * w / n, a: 100 * a / n, rest: 100 - 100 * (w + a) / n } : null;
+  if (!n) return null;
+  for (const key of RESULTS) sum[key] *= 100 / n;
+  return { ...sum, flat: 100 - sum.worked - sum.right - sum.against };
 }
 
 /** One tick of Bid or Ask already moves the middle price by almost the whole threshold. */

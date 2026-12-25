@@ -74,7 +74,7 @@ if (typeof document !== 'undefined') {
 }
 export function userIsBusy() {
   const active = document.activeElement;
-  return touching || !!document.querySelector('.chart-expanded') || !!active?.matches('input[type=text]') ||
+  return touching || !!document.querySelector('.chart-expanded, .item-menu-list:not([hidden])') || !!active?.matches('input[type=text]') ||
     (!!active?.matches('select') && Date.now() - selectUsed < 60000);
 }
 /** Waits until the user is free. False when `wanted` stops being true. */

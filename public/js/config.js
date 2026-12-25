@@ -85,11 +85,13 @@ export const GUIDE_CONTENT = {
       <div><strong>Hot volume</strong>: the last hour is at least 3× the average and at least 5,000 ₿.</div>
       <div>Each factor is compared with its 30-day group average. Cases and Scraps have no production data, so their 24h signal is less reliable.</div>
     </details>`,
-  results: `<p>For every past signal we check which came first: a move with it or against it. The white mark shows what the same items usually do at any time. Green well above the mark means the signal helped. Spread and execution are not included, so this is not profit.</p>
+  results: `<p>For every past signal we check whether it gave a chance to profit. A signal is judged from its first arrow until 6 or 24 hours after it faded. The white mark shows how often the same items do this at any time. Green well above the mark means the signal helped.</p>
     <details class="guide-formulas"><summary>Formulas</summary>
-      <div>The start is Mid, halfway between Bid and Ask, at the first arrow. Strong starts at the first double arrow and is counted separately, so both windows may overlap.</div>
-      <div>The window is 6 or 24 hours. The first recorded price beyond the chosen threshold decides the outcome. Signals with a gap in price data are left out.</div>
-      <div><strong>Usually</strong>: the same check started every hour, with or without a signal, weighted by how many signals each item had.</div>
+      <div><strong>Enough to profit</strong>: the price moved with the signal by the chosen limit, held for two updates in a row, and covered the spread at market prices. It is the best moment in hindsight, not a promised profit.</div>
+      <div><strong>Right direction</strong>: the move was large enough, but the spread took it all. Your own orders could still help.</div>
+      <div><strong>Only against</strong>: the price never moved with the signal by the limit, but did move against it.</div>
+      <div>Moves are measured from Mid, halfway between Bid and Ask. Strong starts at the first double arrow and is counted separately. Signals with a gap in price data are left out.</div>
+      <div><strong>Usually</strong>: the same check started every two hours, with or without a signal, in windows of about the same length.</div>
     </details>`,
   events: `<p>Signal changes over the last 24 hours. Important shows strong signals, their end, reversals, new signals that lasted, and volume spikes. Every change shows each arrow change.</p>
     <details class="guide-formulas"><summary>Formulas</summary>
