@@ -1,13 +1,13 @@
 import { store } from '../store.js';
 import { keepPlace } from '../utils/dom.js';
 import { signalPlot } from '../components/signalPlot.js';
+import { signalNow } from '../contracts.js';
 import { freshness } from '../utils/freshness.js';
-import { change, linePath, lineGap, midText, priceDomain, shortAge, tierArrow, tierWord } from '../utils/series.js';
-import { readPref, signalHills, spreadText, stamp, zonesOf } from '../utils/signals.js';
+import { arrowText, change, linePath, lineGap, midText, priceDomain, strengthText, tone } from '../utils/series.js';
+import { readPref, signalCell, signalHills, spreadText, stamp, zonesOf } from '../utils/signals.js';
 import { escapeHtml, timeAgo, formatPrice, formatPPPrice, formatInt, formatSpreadPct } from '../utils/format.js';
 
 const RANGES = [[24, '24H', '24h'], [72, '3D', '3d'], [168, '7D', '7d']];
-const tone = n => n > 0 ? 'text-buy' : n < 0 ? 'text-sell' : 'text-muted';
 const signed = (n, digits) => (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(n).toFixed(digits) + '%';
 
 /** Below 0.05% the price did not move for a reader, so it gets no sign and no colour. */
@@ -15,15 +15,11 @@ function changeText(pct) {
   if (!Number.isFinite(pct)) return ['—', 'text-muted'];
   return Math.abs(pct) < 0.05 ? ['0.0%', 'text-muted'] : [signed(pct, 1), tone(pct)];
 }
-function arrow(tier, title = '') {
-  return `<b class="${tone(tier)}" title="${title || tierWord(tier)}">${tier == null ? '—' : tierArrow(tier)}</b>`;
-}
-const withAge = f => arrow(f?.tier) + (f?.tier ? ` <small>${shortAge(f.tier_age_sec, f.tier_age_lower_bound)}</small>` : '');
 
 export class FavoritesView {
   constructor() {
     this.root = document.getElementById('view-favorites');
-    Object.assign(this, readPref(store.prefs.chartPrefs, 'myMarket', { hours: [24, RANGES.map(r => r[0])], horizon: ['24h', ['6h', '24h']] }));
+    Object.assign(this, readPref(store.prefs.chartPrefs, 'myMarket', { hours: [24, RANGES.map(r => r[0])] }));
     this.open = new Set();
     this.root.onclick = e => {
       if (e.target.closest('.watch-events')) store.eventsDefaultScope = 'favorites';
@@ -110,7 +106,7 @@ export class FavoritesView {
   }
 
   handle(button) {
-    const { edit, pick, hours, horizon, retry } = button.dataset;
+    const { edit, pick, hours, retry } = button.dataset;
     if (edit != null) {
       this.request = null;
       this.editing = !this.editing;
@@ -127,10 +123,9 @@ export class FavoritesView {
       button.querySelector('span').textContent = on ? '★' : '☆';
       this.root.querySelector('[data-edit]').hidden = !this.selected.size;
     } else if (retry != null) this.history();
-    else if (hours || horizon) {
-      if (hours) this.hours = Number(hours);
-      else this.horizon = horizon;
-      store.save({ chartPrefs: { ...store.prefs.chartPrefs, myMarket: { hours: this.hours, horizon: this.horizon } } });
+    else if (hours) {
+      this.hours = Number(hours);
+      store.save({ chartPrefs: { ...store.prefs.chartPrefs, myMarket: { hours: this.hours } } });
       keepPlace(this.root, () => this.render());
     } else if (button.dataset.show != null) this.toggle(button.closest('.market-card'));
   }
@@ -174,13 +169,14 @@ export class FavoritesView {
   slice(code) {
     const { labels, items, gaps } = this.series, row = items[code];
     const from = labels.at(-1) - this.hours * 3600, start = labels.findIndex(t => t >= from);
-    return { start, from, end: labels.at(-1), times: labels.slice(start), mid: row.mid.slice(start), t24: row.t24.slice(start), s24: row.s24.slice(start),
+    // An older file has no signals yet
+    return { start, from, end: labels.at(-1), times: labels.slice(start), mid: row.mid.slice(start), levels: row.t?.slice(start), scores: row.s?.slice(start),
       gaps: new Set(gaps.map(i => i - start)) };
   }
 
   spark(code) {
     if (!this.series?.items[code]) return '<div class="spark"></div>';
-    const { times, mid, t24, s24, gaps, from, end } = this.slice(code), domain = priceDomain(mid);
+    const { times, mid, levels, scores, gaps, from, end } = this.slice(code), domain = priceDomain(mid);
     if (!domain) return '<div class="spark"><small>No price data in this range</small></div>';
     const x = t => 200 * (t - from) / (end - from || 1), y = v => 2 + 36 * (domain[1] - v) / (domain[1] - domain[0]);
     const reach = lineGap(times), line = linePath(times, mid, x, y, reach, gaps);
@@ -188,7 +184,7 @@ export class FavoritesView {
     const dot = `left:${x(times[last]) / 2}%;top:${y(mid[last])}px`;
     return `<div class="spark"><svg viewBox="0 0 200 40" preserveAspectRatio="none" aria-hidden="true"><path d="${line.d}"/></svg><i style="${dot}"></i>
       <svg class="spark-signal" viewBox="0 0 200 18" preserveAspectRatio="none" aria-hidden="true">${
-        signalHills(times, s24, zonesOf(times, t24, gaps), { x, middle: 9, half: 9, reach, gaps })}</svg></div>`;
+        scores && levels ? signalHills(times, scores, zonesOf(times, levels, reach, gaps), { x, middle: 9, half: 9, reach, gaps }) : ''}</svg></div>`;
   }
 
   plot(card) {
@@ -197,13 +193,19 @@ export class FavoritesView {
     const it = this.data.items[code], row = this.series.items[code];
     const read = card.querySelector('.sig-readout'), pressure = card.querySelector('[data-pressure]');
     const start = this.slice(code).start;
-    signalPlot(box, this.series, code, this.horizon, this.hours, {
-      onCursor: ({ live, missing, ts, mid, ticks, index }) => {
-        read.innerHTML = `<time>${live ? 'Now' : stamp(ts)}</time><span>${missing ? 'No data at this time' : live ? `Price <b>${midText(it.mid)}</b>` : `<i>Price </i><b>${midText(mid)}</b><i>${spreadText(mid, ticks)}</i>`}</span>
-          <span class="both">${missing ? '' : `6h ${live ? withAge(it.f6) : arrow(row.t6[start + index])} · 24h ${live ? withAge(it.f24) : arrow(row.t24[start + index])}`}</span>`;
+    signalPlot(box, this.series, code, this.hours, {
+      onCursor: ({ live, missing, ts, mid, ticks, level, waits, index }) => {
+        const spread = spreadText(mid, ticks);
+        const arrows = level == null ? '' : waits ? '<span class="text-muted">quiet</span>' : `<b class="${tone(level)}" title="${strengthText(level)}">${arrowText(level)}</b>`;
+        read.innerHTML = `<time>${live ? 'Now' : stamp(ts)}</time><span>${missing ? 'No data at this time' : live ? `Price <b>${midText(it.mid)}</b>` : `<i>Price </i><b>${midText(mid)}</b>${spread && ` · <i>spread </i>${spread}`}`}</span>
+          <span class="now">${live ? this.signal(it) : arrows}</span>`;
         this.pressure(pressure, live ? it.bp_h1 : missing ? null : row.bp[start + index]);
       },
     });
+  }
+
+  signal(it) {
+    return signalCell(signalNow(it.signal), this.data.snapshot_ts);
   }
 
   pressure(box, value) {
@@ -224,7 +226,7 @@ export class FavoritesView {
         ${picking ? '' : this.segments('hours', RANGES, this.hours, 'Range')}
         <button type="button" class="action" data-edit ${empty ? 'hidden' : ''}>${picking ? 'Done' : 'Edit'}</button></div>
       <div class="sources"></div><small role="status" data-storage></small>
-      ${picking ? `<p class="pick-note">Pick the items you trade. Their prices, forecasts and new signals will be here, and <b>★ Mine</b> will show only them in the tables. Saved on this device.</p><div class="pick-grid">
+      ${picking ? `<p class="pick-note">Pick the items you trade. Their prices and signals will be here, and <b>★ Mine</b> will show only them in the tables. Saved on this device.</p><div class="pick-grid">
         ${this.codes.map(c => `<button type="button" class="action" data-pick="${escapeHtml(c)}" aria-pressed="${this.selected.has(c)}">
           <span>${this.selected.has(c) ? '★' : '☆'}</span><img src="assets/${encodeURIComponent(c)}.webp" width="21" height="21" alt="">
           ${escapeHtml(store.getItemMeta(c).name)}</button>`).join('')}</div>`
@@ -246,7 +248,7 @@ export class FavoritesView {
         <img src="assets/${id}.webp" alt="" width="22" height="22"><span>${escapeHtml(meta.name)}</span>
         <b>${midText(it.mid)}</b><small class="${color}">${move}</small><i aria-hidden="true">✕</i></button>`;
     if (!open) return `<article data-item="${id}" class="market-card">${head}
-      <div class="market-mid">${this.spark(code)}<div class="market-signals"><span>6h ${withAge(it.f6)}</span><span>24h ${withAge(it.f24)}</span></div></div>
+      <div class="market-mid">${this.spark(code)}<div class="market-signal">${this.signal(it)}</div></div>
       <div class="market-foot">${quotes}<span>${stats?.lo != null ? `${midText(stats.lo)}–${midText(stats.hi)}` : ''}</span></div></article>`;
 
     const link = (path, title, query = '') => `<a href="#${path}?item=${id}${query}">${title}</a>`;
@@ -255,8 +257,8 @@ export class FavoritesView {
     const away = [it.bid_vs_vwap_pct, it.ask_vs_vwap_pct].some(n => Math.abs(n) > 0.5);
     const fact = (label, value, title = '') => `<div class="perf-row"${title ? ` title="${title}"` : ''}><span>${label}</span><span>${value}</span></div>`;
     return `<article data-item="${id}" class="market-card expanded">${head}
-      <div class="market-foot">${quotes}${this.segments('horizon', [['6h', '6h'], ['24h', '24h']], this.horizon, 'Signal model')}</div>
-      <div class="sig-readout"><time>Now</time><span>Price <b>${midText(it.mid)}</b></span><span class="both">6h ${withAge(it.f6)} · 24h ${withAge(it.f24)}</span></div>
+      <div class="market-foot">${quotes}</div>
+      <div class="sig-readout"><time>Now</time><span>Price <b>${midText(it.mid)}</b></span><span class="now">${this.signal(it)}</span></div>
       <div class="price-view"></div>
       <div class="market-facts"><div class="perf-row" data-pressure><span>Buy pressure</span><span><i class="pressure" style="--buyers:${it.bp_h1 ?? 0}%"></i><b>${Number.isFinite(it.bp_h1) ? Math.round(it.bp_h1) + '% buyers' : '—'}</b></span></div>
         ${fact('Wall to clear', `${wall('Bid', it.walls.bid)} · ${wall('Ask', it.walls.ask)}`, size)}
@@ -264,7 +266,7 @@ export class FavoritesView {
         ${this.perDay(code) ? fact(`Profit for ${formatInt(store.prefs.pp)} PP a day`, this.perDay(code), 'Your PP per day from Profitability. Before taxes and wages') : ''}
         ${away ? fact('Price vs 24h average', `Bid ${this.vs(it.bid_vs_vwap_pct)} · Ask ${this.vs(it.ask_vs_vwap_pct)}`) : ''}</div>
       <div class="market-links">${link('market/orderbook', 'Order Book')}${link('market/trades', 'Trades')}
-        ${link('analytics/signals', 'Signal history', `&horizon=${this.horizon}&period=${RANGES.find(r => r[0] === this.hours)[2]}`)}${meta.pp > 0 ? link('profitability', 'Profitability') : ''}</div></article>`;
+        ${link('analytics/signals', 'Signal history', `&period=${RANGES.find(r => r[0] === this.hours)[2]}`)}${meta.pp > 0 ? link('profitability', 'Profitability') : ''}</div></article>`;
   }
 
   vs(n) {

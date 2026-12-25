@@ -112,6 +112,8 @@ export class WealthrateApp {
       history.replaceState(null, '', location.pathname + '#profitability' + location.search);
     }
     await this.handleRouteChange();
+    // Opened in a tab that nobody looks at yet
+    this.watchHidden();
   }
 
   /** Bookmarks and the browser history tell the screens and items apart. */
@@ -122,9 +124,9 @@ export class WealthrateApp {
     document.title = `${fresh ? `(${fresh}) ` : ''}${item}${TITLES[this.routeKey]} | Wealthrate`;
   }
 
-  /** Watched items with a strong signal that came after the last look at My Market or Events. */
+  /** Watched items with a signal of medium or high strength that came after the last look at My Market or Events. */
   newSignals() {
-    const { favorites, last_seen_events_ts: seen } = store.prefs, newest = store.meta?.last_strong_ts_by_item;
+    const { favorites, last_seen_events_ts: seen } = store.prefs, newest = store.meta?.last_signal_ts_by_item;
     return favorites.filter(code => newest?.[code] > seen).length;
   }
 
@@ -339,7 +341,7 @@ export class WealthrateApp {
     const fresh = this.newSignals();
     fav.classList.toggle('unread', fresh > 0);
     fav.dataset.fresh = fresh || '';
-    fav.title = fresh ? `My Market · new strong signals: ${fresh}` : 'My Market';
+    fav.title = fresh ? `My Market · new signals: ${fresh}` : 'My Market';
     fav.setAttribute('aria-label', fav.title);
     if (this.routeKey) this.updateTitle();
     document.querySelectorAll('[data-watch]').forEach(el => {

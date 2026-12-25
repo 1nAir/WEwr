@@ -517,6 +517,8 @@ class Feed(unittest.TestCase):
             (26, "closed", 0, 3), (27, "new", 2, 0), (28, "new", -1, 0), (28, "closed", 0, 2),
         ])
         self.assertEqual([e["turned"] for e in out["events"] if e["kind"] == "closed"], [True, False])
+        # A link to an event opens its own signal, also when two of them share one update
+        self.assertEqual([ts.index(e["start"]) for e in reversed(out["events"])], [1, 1, 1, 1, 1, 1, 27, 28, 27])
         # The star counts the moment when a signal first became medium or high
         self.assertEqual(out["newest"], {"steel": ts[27]})
         now = out["now"]["steel"]
@@ -525,7 +527,7 @@ class Feed(unittest.TestCase):
         self.assertEqual({e["kind"] for e in now["news"]}, {"new", "closed"})
         # The score and its reasons in units of the line where the arrow lights up
         self.assertEqual((now["score"], now["stays"], now["why"]), (-1.0, 0.8, {"own": 0.5}))
-        self.assertEqual(feed.brief(now), [-1, 1, ts[28], ts[29]])
+        self.assertEqual(feed.brief(now), [-1, 1, ts[28], ts[29], 1])
         self.assertIsNone(feed.brief(out["now"]["iron"]))
 
     def test_a_quiet_signal_waits_for_three_hours(self):
@@ -534,7 +536,8 @@ class Feed(unittest.TestCase):
         now, ts = out["now"]["steel"], out["chart"]["labels"]
         self.assertEqual((now["side"], now["level"], now["best"]), (1, 0, 2))
         self.assertEqual((now["lit"], now["closes"]), (ts[7], ts[7] + 3 * HOUR))
-        self.assertEqual(feed.brief(now), [1, 0, ts[3], ts[7]])
+        self.assertEqual(feed.brief(now), [1, 0, ts[3], ts[7], 2])
+        self.assertEqual(out["results"]["latest_mid"]["steel"], 1.001)
 
     def test_old_samples_are_thinned_but_signals_stay_exact(self):
         ts = [T0 + i * 1800 for i in range(40 * 48)]

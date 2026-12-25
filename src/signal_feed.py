@@ -225,9 +225,14 @@ def level_at_first(ts, arrows, episode):
 
 
 def changes(ts, arrows, episode, signal, since):
-    """What happened to one signal, one entry for each update where something did."""
+    """What happened to one signal, one entry for each update where something did. start tells signals apart."""
     i, lit, end, side = episode
     out, before, best = [], 0, 0
+
+    def tell(j, kind, level, **more):
+        if ts[j] > since:
+            out.append({"ts": ts[j], "start": ts[i], "kind": kind, "side": side, "level": level, "from": before, **more})
+
     for j in range(i, lit + 1):
         level = max(0, (arrows[j] or 0) * side)
         kind = None
@@ -237,19 +242,16 @@ def changes(ts, arrows, episode, signal, since):
             kind = "stronger"
         elif level != before:
             kind = "quiet" if not level else "back" if not before else "level"
-        if kind and ts[j] > since:
-            out.append({"ts": ts[j], "kind": kind, "side": side, "level": level, "from": before})
+        if kind:
+            tell(j, kind, level)
         before, best = level, max(best, level)
-    after = lit + 1
-    if after < len(ts) and after != end and ts[after] > since:
-        out.append({"ts": ts[after], "kind": "quiet", "side": side, "level": 0, "from": before})
-    if end is not None and ts[end] > since:
+    if lit + 1 < len(ts) and lit + 1 != end:
+        tell(lit + 1, "quiet", 0)
+    if end is not None:
+        before = signal["best"]
         # The change of the price itself, a plus is up
-        move = None if signal["last"] is None else round(signal["last"] * side, 2)
-        out.append(
-            {"ts": ts[end], "kind": "closed", "side": side, "level": 0, "from": signal["best"], "move": move,
-             "result": signal["result"], "turned": side_of(arrows[end]) == -side}
-        )
+        move = None if signal["last"] is None else signal["last"] * side or 0
+        tell(end, "closed", 0, move=move, result=signal["result"], turned=side_of(arrows[end]) == -side)
     return out
 
 
@@ -290,7 +292,7 @@ def build(log_data, history, head):
     head = {**head, "coverage_start_ts": ts[0], "live_from": journal["live_from"]}
     chart = {**head, "labels": [ts[i] for i in chosen], "signal_fields": CHART_FIELDS, "items": {}}
     chart["gaps"] = cuts(chosen, [i for i in range(1, len(ts)) if ts[i] - ts[i - 1] > CHART_GAP])
-    results = {**head, "signal_fields": RESULT_FIELDS, "groups": GROUPS, "items": {}}
+    results = {**head, "signal_fields": RESULT_FIELDS, "groups": GROUPS, "latest_mid": {}, "items": {}}
     events, current, newest = [], {}, {}
     for code in config.ALL_MARKET_ITEMS:
         row, prices = journal["items"].get(code), history["items"].get(code)
@@ -316,6 +318,7 @@ def build(log_data, history, head):
             "signals": [[signal[name] for name in CHART_FIELDS] for signal in signals],
         }
         results["items"][code] = [[signal[name] for name in RESULT_FIELDS] for signal in signals]
+        results["latest_mid"][code] = next((m / 2000 for m in reversed(mids) if m), None)
         news = []
         for episode, signal in zip(found, signals):
             news += changes(ts, arrows, episode, signal, day)
@@ -352,8 +355,8 @@ def build(log_data, history, head):
 
 
 def brief(signal):
-    """The signal now for the summary: [side, arrows, started, last lit], or None without one."""
-    return [signal[k] for k in ("side", "level", "started", "lit")] if signal and signal["side"] else None
+    """The signal now for the summary: [side, arrows, started, last lit, most arrows], or None without one."""
+    return [signal[k] for k in ("side", "level", "started", "lit", "best")] if signal and signal["side"] else None
 
 
 def add_to_watchlist(watch, chart):

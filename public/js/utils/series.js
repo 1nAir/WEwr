@@ -80,10 +80,15 @@ export function shortAge(sec, lowerBound = false) {
   return (lowerBound ? '≥' : '') + (m < 60 ? m + 'm' : m < 1440 ? Math.floor(m / 60) + 'h' : Math.floor(m / 1440) + 'd');
 }
 
-export const tierWord = tier =>
-  ({ 2: 'Strong bullish', 1: 'Bullish', 0: 'Neutral', '-1': 'Bearish', '-2': 'Strong bearish' })[tier] || '—';
+/** Colour of a number: green above zero, red below. */
+export const tone = n => n > 0 ? 'text-buy' : n < 0 ? 'text-sell' : 'text-muted';
 
-export const tierArrow = tier => ({ 2: '↑↑', 1: '↑', '-1': '↓', '-2': '↓↓' })[tier] || '–';
+const STRENGTH = ['', 'low', 'medium', 'high'];
+
+/** A signal is a number from -3 to 3: ↑ low, ↑↑ medium and ↑↑↑ high strength, the same down. */
+export const arrowText = n => n ? (n > 0 ? '↑' : '↓').repeat(Math.abs(n)) : '–';
+
+export const strengthText = n => !ok(n) ? '—' : n ? `${n > 0 ? 'Up' : 'Down'}, ${STRENGTH[Math.abs(n)]} strength` : 'No signal';
 
 /** Mid can sit between two ticks, so it needs four digits. Bid and Ask keep three. */
 export const midText = m => ok(m) ? m.toFixed(4).replace(/0$/, '') : '—';

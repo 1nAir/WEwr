@@ -1,15 +1,15 @@
 import { buildLinearTimeTicks } from '../utils/format.js';
-import { lineGap, linePath, niceTicks, priceDomain, tierArrow, tierWord, midText } from '../utils/series.js';
-import { phaseAt, phaseOf, phasesOf, signalHills, spreadBand, startAt, stamp, strongStarts, zonesOf } from '../utils/signals.js';
-import { spreadRow } from '../contracts.js';
+import { arrowText, lineGap, linePath, midText, niceTicks, priceDomain, strengthText } from '../utils/series.js';
+import { signalAt, signalHills, spreadBand, stamp, zonesOf } from '../utils/signals.js';
+import { signalsOf, spreadRow } from '../contracts.js';
 
 const ok = Number.isFinite;
-const hue = sign => sign > 0 ? '#34d399' : '#fb7185';
+const hue = side => side > 0 ? '#34d399' : '#fb7185';
 const px = n => n.toFixed(1);
 const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' });
 const hour = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' });
 const LANE = 54, DATES = 18, TOP = 6, SPACE = 8;
-const ARROWS = 24; // Room for one pair of arrows, px
+const ARROW = 8, ARROW_SPACE = 8; // Width of one arrow and the space around a group of them, px
 
 function lower(a, t) {
   let l = 0, r = a.length;
@@ -28,75 +28,71 @@ function spreadShape(times, { bid, ask }, x, y, reach, gaps) {
 }
 
 /**
- * Price on top, signal below, one time axis. The size comes from the element, so the
+ * Price on top, the score of the signal below, one time axis. The size comes from the element, so the
  * page decides how tall the chart is and full screen simply gives it more room.
  *
- * onCursor gets the sample under the cursor, onSelect gets the start of a tapped phase.
+ * onCursor gets the sample under the cursor, onSelect gets a tapped signal.
  */
-export function signalPlot(root, data, code, horizon, hours, { selected = null, onCursor, onSelect } = {}) {
-  const row = data.items[code], all = data.labels, key = horizon.slice(0, -1);
+export function signalPlot(root, data, code, hours, { selected = null, onCursor, onSelect } = {}) {
+  const row = data.items[code], all = data.labels;
   root._plot?.destroy();
   if (!row || !all.length) { root.textContent = 'No observations'; return null; }
   const end = all.at(-1), from = hours ? Math.max(all[0], end - hours * 3600) : all[0];
   const start = lower(all, from), times = all.slice(start), last = times.length - 1;
   const cut = name => row[name]?.slice(start) || [];
-  const mids = cut('mid'), scores = cut('s' + key), tiers = cut('t' + key);
-  const gaps = new Set(data.gaps.map(i => i - start));
-  const reach = lineGap(times);
-  const marks = row['m' + key] || [];
-  const zones = row['z' + key] || zonesOf(all, row['t' + key], new Set(data.gaps));
-  const phases = phasesOf(zones);
+  const mids = cut('mid'), scores = cut('s'), levels = cut('t');
+  const gaps = new Set(data.gaps.map(i => i - start)), reach = lineGap(times);
+  const signals = signalsOf(data, code).filter(s => (s.end ?? end) >= from);
+  const zones = zonesOf(times, levels, reach, gaps);
   const ticks = spreadRow(row, all.length)?.slice(start), band = ticks && spreadBand(times, mids, ticks);
   const domain = priceDomain(band ? [...mids, ...band.bid, ...band.ask] : mids);
   let cursor = last, moved = false, size = '', geo = null, svg = null, hidden = false;
 
-  const home = () => {
-    if (!selected || selected[0] < from) return last;
-    const i = lower(times, selected[0]);
-    return Math.min(last, i);
-  };
+  const home = () => selected && selected.start >= from ? Math.min(last, lower(times, selected.start)) : last;
 
   function draw() {
     const w = Math.max(200, root.clientWidth), height = Math.max(150, root.clientHeight);
     size = w + 'x' + height;
     const narrow = w < 520;
-    const { ticks: levels, digits } = domain ? niceTicks(...domain, narrow ? 3 : 4) : { ticks: [], digits: 2 };
-    const gutter = Math.max(40, 8 + 6.4 * Math.max(0, ...levels.map(t => t.toFixed(digits).length)));
+    const { ticks: steps, digits } = domain ? niceTicks(...domain, narrow ? 3 : 4) : { ticks: [], digits: 2 };
+    const gutter = Math.max(40, 8 + 6.4 * Math.max(0, ...steps.map(t => t.toFixed(digits).length)));
     const left = 2, right = w - gutter, bottom = height - DATES - LANE - SPACE, middle = height - DATES - LANE / 2;
     const x = t => left + (right - left) * (t - from) / Math.max(1, end - from);
     const y = v => TOP + (bottom - TOP) * (domain[1] - v) / (domain[1] - domain[0]);
     const price = domain ? linePath(times, mids, x, y, reach, gaps) : { d: '', dots: [] };
-    const stretch = (a, b) => `x="${px(x(Math.max(from, a)))}" width="${px(Math.max(1, x(Math.max(from, b)) - x(Math.max(from, a))))}"`;
     const dates = buildLinearTimeTicks(from, end, narrow ? 4 : 7).map(t => t.value)
       .filter(t => x(t) > left + 14 && x(t) < right - 8);
-    const strong = zones.filter(z => Math.abs(z[2]) === 2 && z[1] >= from);
-    // Arrows stand on the price where a strong signal began, the longest ones first when they do not all fit
+    // Bright while the arrow is on, faint while the signal is quiet
+    const stretch = (a, b, side, opacity) => b > from && b > a ? `<rect x="${px(x(Math.max(from, a)))}" width="${px(Math.max(1, x(b) - x(Math.max(from, a))))}" y="0" height="${bottom}" fill="${hue(side)}" opacity="${opacity}"/>` : '';
+    const behind = signals.map(s => stretch(s.start, s.lit, s.side, 0.13) + stretch(s.lit, s.end ?? end, s.side, 0.05)).join('');
+    // Arrows stand on the price where a signal began, the strongest and then the longest first when they do not all fit
     const arrows = [];
-    for (const s of strongStarts(zones, row['m' + key], phases, from).sort((a, b) => b.length - a.length)) {
+    for (const s of signals.filter(s => s.start >= from).sort((a, b) => b.level - a.level || b.lit - b.start - a.lit + a.start)) {
       // Old samples are thinned, so the signal keeps its own price
-      const mid = ok(s.mid) ? s.mid : mids[lower(times, s.ts)], at = Math.min(right - 10, Math.max(left + 10, x(s.ts)));
-      if (!ok(mid) || arrows.some(other => Math.abs(other.at - at) < ARROWS)) continue;
+      const mid = ok(s.price) ? s.price : mids[lower(times, s.start)], wide = ARROW * s.level + ARROW_SPACE;
+      const at = Math.min(right - wide / 2, Math.max(left + wide / 2, x(s.start)));
+      if (!ok(mid) || !domain || arrows.some(other => Math.abs(other.at - at) < (other.wide + wide) / 2)) continue;
       const level = y(mid), above = level - 10, below = level + 20;
-      const under = s.tier > 0 ? below < bottom : above < 12;
-      arrows.push({ at, x: x(s.ts), y: level, tier: s.tier, text: under ? below : above });
+      const under = s.side > 0 ? below < bottom : above < 12;
+      arrows.push({ at, wide, x: x(s.start), y: level, side: s.side, text: under ? below : above, label: arrowText(s.side * s.level) });
     }
     const spread = band && domain ? spreadShape(times, band, x, y, reach, gaps) : '';
     const label = end - from <= 26 * 3600 ? hour : day;
     geo = { x, y, left, right, bottom, middle, width: w, height };
     root.innerHTML = `<svg class="signal-plot" viewBox="0 0 ${w} ${height}" width="${w}" height="${height}" role="slider" tabindex="0"
         aria-label="Price and signal over time" aria-valuemin="0" aria-valuemax="${last}">
-      ${strong.map(z => `<rect ${stretch(z[0], z[1])} y="0" height="${bottom}" fill="${hue(z[2])}" opacity=".13"/>`).join('')}
+      ${behind}
       <rect data-hover y="0" height="${height - DATES}" fill="#beb6ff" opacity=".1" width="0"/>
-      <rect data-phase y="0" height="${height - DATES}" fill="#beb6ff" opacity=".14" width="0"/>
-      ${levels.map(t => `<path d="M${left} ${px(y(t))}H${right}" stroke="#fff" opacity=".07"/><text x="${w}" y="${px(y(t) + 4)}" text-anchor="end">${t.toFixed(digits)}</text>`).join('')}
+      <rect data-chosen y="0" height="${height - DATES}" fill="#beb6ff" opacity=".14" width="0"/>
+      ${steps.map(t => `<path d="M${left} ${px(y(t))}H${right}" stroke="#fff" opacity=".07"/><text x="${w}" y="${px(y(t) + 4)}" text-anchor="end">${t.toFixed(digits)}</text>`).join('')}
       <path d="M${left} ${middle}H${right}" stroke="#fff" opacity=".22"/>
-      ${signalHills(times, scores, zones, { x, middle, half: LANE / 2 - 1, reach, gaps })}
+      ${scores.length ? signalHills(times, scores, zones, { x, middle, half: LANE / 2 - 1, reach, gaps, line: true }) : ''}
       <text x="${w}" y="${middle + 4}" text-anchor="end">signal</text>
       ${spread}
       <path d="${price.d}" fill="none" stroke="#e6eefc" stroke-width="1.7" stroke-linejoin="round"/>
       ${price.dots.map(([a, b]) => `<circle cx="${px(a)}" cy="${px(b)}" r="2" fill="#e6eefc"/>`).join('')}
-      ${arrows.map(a => `<circle cx="${px(a.x)}" cy="${px(a.y)}" r="3.5" fill="#0d121d" stroke="${hue(a.tier)}" stroke-width="2"/>
-        <text class="${a.tier > 0 ? 'up' : 'down'}" x="${px(a.at)}" y="${px(a.text)}" text-anchor="middle">${tierArrow(a.tier)}</text>`).join('')}
+      ${arrows.map(a => `<circle cx="${px(a.x)}" cy="${px(a.y)}" r="3.5" fill="#0d121d" stroke="${hue(a.side)}" stroke-width="2"/>
+        <text class="${a.side > 0 ? 'up' : 'down'}" x="${px(a.at)}" y="${px(a.text)}" text-anchor="middle">${a.label}</text>`).join('')}
       ${domain ? '' : `<text x="${(left + right) / 2}" y="${bottom / 2}" text-anchor="middle">No price data in this range</text>`}
       ${dates.map(t => `<text x="${px(x(t))}" y="${height - 4}" text-anchor="middle">${label.format(t * 1000)}</text>`).join('')}
       <path data-pick stroke="#a5b4fc" stroke-dasharray="4 3" pointer-events="none"/>
@@ -109,20 +105,19 @@ export function signalPlot(root, data, code, horizon, hours, { selected = null, 
     show(cursor, hidden);
   }
 
-  const paint = (name, phase) => {
-    const rect = svg.querySelector(`[data-${name}]`);
-    const seen = phase && phase.to >= from;
-    rect.setAttribute('x', seen ? px(geo.x(Math.max(from, phase.from))) : 0);
-    rect.setAttribute('width', seen ? px(Math.max(2, geo.x(phase.to) - geo.x(Math.max(from, phase.from)))) : 0);
+  const paint = (name, s) => {
+    const rect = svg.querySelector(`[data-${name}]`), until = s ? s.end ?? end : 0, seen = until >= from;
+    rect.setAttribute('x', seen ? px(geo.x(Math.max(from, s.start))) : 0);
+    rect.setAttribute('width', seen ? px(Math.max(2, geo.x(until) - geo.x(Math.max(from, s.start)))) : 0);
   };
 
   function mark() {
-    const seen = selected && selected[0] >= from;
-    paint('phase', seen ? phaseOf(phases, selected) : null);
-    svg.querySelector('[data-pick]').setAttribute('d', seen ? `M${px(geo.x(selected[0]))} 0V${geo.height - DATES}` : '');
-    const dot = svg.querySelector('[data-pick-dot]'), priced = seen && domain && ok(selected[3]);
+    const seen = selected && selected.start >= from;
+    paint('chosen', selected);
+    svg.querySelector('[data-pick]').setAttribute('d', seen ? `M${px(geo.x(selected.start))} 0V${geo.height - DATES}` : '');
+    const dot = svg.querySelector('[data-pick-dot]'), priced = seen && domain && ok(selected.price);
     dot.setAttribute('visibility', priced ? 'visible' : 'hidden');
-    if (priced) { dot.setAttribute('cx', px(geo.x(selected[0]))); dot.setAttribute('cy', px(geo.y(selected[3]))); }
+    if (priced) { dot.setAttribute('cx', px(geo.x(selected.start))); dot.setAttribute('cy', px(geo.y(selected.price))); }
   }
 
   /** `quiet` keeps the crosshair off the resting position. */
@@ -134,10 +129,12 @@ export function signalPlot(root, data, code, horizon, hours, { selected = null, 
     const dot = svg.querySelector('[data-cursor-dot]');
     dot.setAttribute('visibility', quiet || missing || !domain ? 'hidden' : 'visible');
     if (!missing && domain) { dot.setAttribute('cx', px(geo.x(ts))); dot.setAttribute('cy', px(geo.y(mids[cursor]))); }
-    const tier = missing ? null : tiers[cursor];
+    const level = missing ? null : levels[cursor] ?? null;
+    // Quiet, but not closed: the signal still waits for its arrow
+    const waits = level === 0 ? signalAt(signals.filter(s => ts < (s.end ?? Infinity)), ts) : null;
     svg.setAttribute('aria-valuenow', cursor);
-    svg.setAttribute('aria-valuetext', stamp(ts) + (missing ? ', no data at this time' : `, price ${midText(mids[cursor])}, ${ok(tier) ? tierWord(tier) : 'no signal data'}`));
-    onCursor?.({ ts, missing, mid: missing ? null : mids[cursor], ticks: missing ? null : ticks?.[cursor], tier, index: cursor, live: cursor === last && at == null });
+    svg.setAttribute('aria-valuetext', stamp(ts) + (missing ? ', no data at this time' : `, price ${midText(mids[cursor])}, ${waits ? 'quiet signal' : strengthText(level)}`));
+    onCursor?.({ ts, missing, mid: missing ? null : mids[cursor], ticks: missing ? null : ticks?.[cursor], level, waits, index: cursor, live: cursor === last && at == null });
   }
 
   const rest = () => { const i = home(); show(i, true); };
@@ -145,10 +142,6 @@ export function signalPlot(root, data, code, horizon, hours, { selected = null, 
     const box = svg.getBoundingClientRect();
     const share = ((e.clientX - box.left) * geo.width / box.width - geo.left) / (geo.right - geo.left);
     return from + Math.max(0, Math.min(1, share)) * (end - from);
-  };
-  const startNear = t => {
-    const phase = phaseAt(phases, t), found = phase && startAt(marks, t);
-    return found && Math.sign(found[2]) === phase.sign ? found : null;
   };
 
   function bind() {
@@ -161,16 +154,16 @@ export function signalPlot(root, data, code, horizon, hours, { selected = null, 
       const far = Math.abs(t - times[i]) > 900 && i + (t > times[i]) <= last &&
         times[i + (t > times[i])] - times[i + (t > times[i]) - 1] > reach(i + (t > times[i]));
       show(i, false, far ? t : null);
-      const phase = onSelect && e.pointerType === 'mouse' && startNear(t) ? phaseAt(phases, t) : null;
-      svg.style.cursor = phase ? 'pointer' : '';
-      paint('hover', phase);
+      const over = onSelect && e.pointerType === 'mouse' ? signalAt(signals, t) : null;
+      svg.style.cursor = over ? 'pointer' : '';
+      paint('hover', over);
     };
     svg.onpointerdown = e => { downX = e.clientX; moved = false; track(e); };
     svg.onpointermove = e => { if (Math.abs(e.clientX - downX) > 8) moved = e.buttons > 0 || moved; track(e); };
     svg.onpointerleave = e => { if (e.pointerType === 'mouse') { paint('hover', null); rest(); } };
     svg.onclick = e => {
       if (!onSelect || moved) return;
-      const pick = startNear(timeAt(e));
+      const pick = signalAt(signals, timeAt(e));
       if (pick) onSelect(pick);
     };
     svg.ondblclick = rest;
@@ -179,7 +172,7 @@ export function signalPlot(root, data, code, horizon, hours, { selected = null, 
       if (i !== undefined) { e.preventDefault(); show(i); }
       else if (e.key === 'Escape' && !hidden) { e.preventDefault(); e.stopPropagation(); rest(); }
       else if (e.key === 'Enter' && onSelect) {
-        const pick = startNear(times[cursor]);
+        const pick = signalAt(signals, times[cursor]);
         if (pick) onSelect(pick);
       }
     };
@@ -194,7 +187,7 @@ export function signalPlot(root, data, code, horizon, hours, { selected = null, 
   }) : null;
   observer?.observe(root);
   return root._plot = {
-    marks, phases, from, end,
+    signals, from, end,
     cursorTime: () => hidden && !selected ? Infinity : times[cursor],
     select(next) { selected = next; mark(); rest(); },
     goTo(ts) { const i = Math.min(last, lower(times, ts)); show(i, false, times[i] === ts ? null : ts); },

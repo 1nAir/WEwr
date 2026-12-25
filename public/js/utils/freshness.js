@@ -10,8 +10,8 @@ export const SECTIONS = {
   leaderboards: { file: 'leaderboards.json', stamp: 'leaderboards', manual: true },
   companies: { file: 'companies.json', stamp: 'companies' },
   signals: { file: 'analytics.json', stamp: 'analytics' },
-  results: { file: 'analytics_which_way.json', stamp: 'analytics' },
-  events: { file: 'analytics_results.json', stamp: 'analytics' },
+  results: { file: 'signal_results.json', stamp: 'analytics' },
+  events: { file: 'signal_events.json', stamp: 'analytics' },
   favorites: { file: 'summary.json', stamp: 'analytics' },
 };
 
