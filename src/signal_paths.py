@@ -341,10 +341,10 @@ def build(log, history):
         chart["mid"] = [mids[j] / 2000 if mids[j] else None for j in selected]
         perf["items"][code] = {}
         perf["verdicts"][code] = {}  # Same order as the records in items
-        quotes = signal_verdicts.Quotes(
-            ts, v["best_bid"], v["best_ask"], mids, scan(log, code, "24h")[3]
-        )
         scans = {h: scan(log, code, h) for h in HOURS}
+        quotes = signal_verdicts.Quotes(
+            ts, v["best_bid"], v["best_ask"], mids, scans["24h"][3]
+        )
         fault_lists = {
             h: sorted(set(bad + missing + breaks)) + [len(ts)]
             for h, (_, _, bad, breaks, _) in scans.items()
@@ -417,4 +417,8 @@ def build(log, history):
                                 row[2] += 1
                         elif y:
                             row[1] += 1
+            for _, dest, _ in periods:
+                for side in ("bull", "bear"):
+                    for cell in dest[side].values():
+                        signal_verdicts.finish(cell.get("v"))
     return ww, perf

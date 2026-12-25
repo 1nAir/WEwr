@@ -99,6 +99,25 @@ class Verdicts(unittest.TestCase):
         log["items"]["steel"]["score_6h"][2] = None
         self.assertEqual(run(log)[1][0][0], "worked", "One lost level does not end the signal")
 
+    def test_lost_price_is_no_trade(self):
+        for sign in (1, -1):
+            tiers = [0] + [sign] * 3 + [0] * 40
+            log = log_of(tiers, [2000] * 44, spread=20)
+            log["items"]["steel"]["best_ask"][20] = None
+            # The price never moves, so the best trade only loses the spread of 1%
+            self.assertAlmostEqual(run(log)[1][0][4], -1, delta=0.01)
+
+    def test_long_history_does_not_drift(self):
+        for count, rows in ((30, {1: [[20, 5, 5]] * 12}), (60, {1: [[7, 13, 40]] * 12}), (70, {1: [[1, 26, 43]] * 12})):
+            cell = sv.empty_cell()
+            for _ in range(300):
+                sv.add(cell, (0, 21600, 9, 0, True, None), 21600, 1, [(count, rows)] * len(sv.EXTRA))
+            sv.finish(cell)
+            for row, source in zip(cell["u"], rows[1]):
+                self.assertLessEqual(sum(row), 300 + 0.001)
+                for value, part in zip(row, source):
+                    self.assertAlmostEqual(value, 300 * part / count, delta=0.0001)
+
     def test_changes_have_no_verdict(self):
         _, verdicts, records = run(log_of([0, 1, 2, 1, 0] + [0] * 40, [2000] * 45))
         self.assertEqual([r[1] for r in records], ["reg", "str", "chg"])

@@ -163,7 +163,7 @@ def judge(q, tiers, i, horizon):
         worst = max(worst, back)
         if ahead > best:
             best, best_at, before = ahead, j, worst
-        if net > -NEVER:
+        if q.bid[j] if d > 0 else q.ask[j] < NEVER:
             trade = net if trade is None else max(trade, net)
     covered = trade is not None and trade > 0
     ahead, back = levels(best, m), levels(worst, m)
@@ -218,4 +218,10 @@ def add(cell, judged, horizon, direction, common):
     usual_rows = cell.setdefault("u", [[0, 0, 0] for _ in LIMITS])
     for row, source in zip(usual_rows, by_side[direction]):
         for k in range(3):
-            row[k] = round(row[k] + source[k] / count, 4)
+            row[k] += source[k] / count
+
+
+def finish(cell):
+    """Rounds the sums once. Rounding after every signal would add up on a long history."""
+    if cell and cell.get("u"):
+        cell["u"] = [[round(x, 4) for x in row] for row in cell["u"]]

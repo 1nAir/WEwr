@@ -33,7 +33,7 @@ function close(menu, focus = false) {
   if (focus) button.focus({ preventScroll: true });
 }
 
-let openedAt = 0; // Width of the window
+let openedAt = 0, openedTop = 0; // Width of the window and place of the button
 function open(menu) {
   close(openMenu());
   openedAt = window.innerWidth;
@@ -42,7 +42,9 @@ function open(menu) {
   list.style.cssText = '';
   menu.querySelector('.item-menu-btn').setAttribute('aria-expanded', 'true');
   // Fixed, because the cards around cut everything outside of them. Inside the window and below its header
-  const box = menu.getBoundingClientRect(), edge = document.documentElement.clientWidth - 12, height = window.innerHeight;
+  const box = menu.getBoundingClientRect();
+  openedTop = box.top;
+  const edge = document.documentElement.clientWidth - 12, height = window.innerHeight;
   const header = menu.closest('.chart-expanded') ? 0 : Math.max(0, document.querySelector('.terminal-header')?.getBoundingClientRect().bottom || 0);
   const below = height - box.bottom - 13, above = box.top - header - 13, up = below < 300 && above > below;
   list.style.left = Math.max(12, Math.min(box.left, edge - list.offsetWidth)) + 'px';
@@ -84,14 +86,17 @@ function keydown(e) {
 
 if (typeof document !== 'undefined') {
   document.addEventListener('click', e => {
-    const menu = e.target.closest?.('.item-menu'), option = e.target.closest?.('[data-pick]');
+    const menu = e.target.closest?.('.item-menu'), option = menu && e.target.closest('[data-pick]'); // My Market has its own data-pick
     if (option) pick(menu, option.dataset.pick);
     else if (e.target.closest?.('.item-menu-btn')) menu === openMenu() ? close(menu) : open(menu);
     else if (!menu) close(openMenu());
   });
   document.addEventListener('keydown', keydown, true);
-  // The list does not move with the page
-  document.addEventListener('scroll', e => { const menu = openMenu(); if (menu && !menu.contains(e.target)) close(menu); }, { capture: true, passive: true });
+  // The list does not move with the page. The event of a scroll before the tap can arrive after it, then the button is still in place
+  document.addEventListener('scroll', () => {
+    const menu = openMenu();
+    if (menu && Math.abs(menu.getBoundingClientRect().top - openedTop) > 4) close(menu);
+  }, { capture: true, passive: true });
   addEventListener('hashchange', () => close(openMenu()));
   // Only a new width: the keyboard of a phone changes the height when it goes away
   addEventListener('resize', () => { if (window.innerWidth !== openedAt) close(openMenu()); });
