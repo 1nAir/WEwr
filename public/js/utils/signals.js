@@ -152,6 +152,10 @@ export function readPref(prefs, key, rules) {
   return out;
 }
 
+/** Room to profit: how much the price usually moves against the spread. */
+export const ROOMS = ['Low', 'Medium', 'High'];
+export const roomIcon = level => `<span class="room" role="img" aria-label="${ROOMS[level]}" title="Room to profit: ${ROOMS[level]}">${[0, 1, 2].map(i => `<i${i <= level ? ' class="on"' : ''}></i>`).join('')}</span>`;
+
 // 0.47% must not read as 0.5%, the level that decides the result
 const size = n => { const a = Math.abs(n); return (a && a < 0.095 ? a.toFixed(2) : a >= 0.45 && a < 0.5 ? (Math.floor(a * 100) / 100).toFixed(2) : a.toFixed(1)) + '%'; };
 const flat = n => Math.abs(n) < 0.005;
@@ -176,7 +180,7 @@ export function describeSignal(row, horizon, now = Infinity) {
   const up = tier > 0, ahead = up ? 'rose' : 'fell', back = up ? 'fell' : 'rose';
   const [outcome, tone] = {
     worked: [`Worked: price ${ahead} ${size(v.best)}, ${size(v.net ?? 0)} after the spread`, 'text-buy'],
-    right: [`Right direction, but less than the spread: price ${ahead} ${size(v.best)}`, 'text-soft'],
+    right: [`Right direction, but ${v.net > 0 ? `only ${size(v.net)} after` : 'less than'} the spread: price ${ahead} ${size(v.best)}`, 'text-soft'],
     against: [`Did not work: price ${back} ${size(v.worst)}`, 'text-sell'],
     flat: ['Price stayed within ±0.5%', ''],
     open: [v.faded ? `Faded, judged until ${stamp(v.until)}` : 'Still on, too early to judge', ''],

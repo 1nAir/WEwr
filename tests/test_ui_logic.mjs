@@ -156,6 +156,7 @@ try {
   assert.equal(d.outcome, 'Worked: price rose 3.1%, 1.2% after the spread');
   assert.equal(d.path, 'Highest after 22h. 24h after the signal faded: 1.6% below the start.', 'A turn later does not change the result');
   assert.equal(judged({ result: 'right', net: -0.3 }).outcome, 'Right direction, but less than the spread: price fell 3.1%');
+  assert.equal(judged({ result: 'right', net: 0.31 }).outcome, 'Right direction, but only 0.3% after the spread: price fell 3.1%');
   d = judged({ result: 'against', best: 0.2, worst: -6.75, last: -2.4 });
   assert.deepEqual([d.outcome, d.tone], ['Did not work: price rose 6.8%', 'text-sell']);
   assert.equal(d.path, 'At best it fell 0.2%. 24h after the signal faded: 2.4% above the start.');
@@ -179,8 +180,8 @@ try {
 // Results against the usual level, important events, the dot on the star
 {
   const { importantEvents, singleStep, usually } = await import('../public/js/utils/insights.js');
-  const { latestMid } = await import('../public/js/contracts.js');
-  const { aggregate } = await import('../public/js/utils/insights.js');
+  const { latestMid, roomNow } = await import('../public/js/contracts.js');
+  const { aggregate, details } = await import('../public/js/utils/insights.js');
   const lines = row => Array.from({ length: 12 }, () => row);
   const cell = (n, t, u) => n ? { c: [n, 0, 0], v: { c: [n, 1, 2], t: lines(t), u: u && lines(u) } } : { c: [0, 0, 0] };
   const item = (bull, bear = cell(0)) => ({ '6h': { bull: { regular: bull }, bear: { regular: bear } } });
@@ -194,6 +195,22 @@ try {
   assert.equal(aggregate(data({ a: item({ c: [2, 0, 0] }) }), state, 'regular'), null, 'A file without verdicts');
   assert.equal(aggregate(data({ a: item(cell(2, [2, 1, 0])) }), state, 'regular'), null, 'More results than signals');
   assert.equal(aggregate(data({ a: item(cell(0)) }), state, 'regular').n, 0);
+  // By room and at the fade
+  const rich = (n, r, f) => { const x = cell(n, [n, 0, 0], [0, 0, 0]); Object.assign(x.v, { r, f }); return x; };
+  const box = (n, worked, usual) => [n, Array(12).fill(worked), usual === null ? null : Array(12).fill(usual)];
+  const both = data({ a: item(rich(4, [box(3, 1, 0.6), null, box(1, 1, 0.5)], [2, 1, 1.2, 0.4, 3])), b: item(cell(0), rich(1, [box(1, 1, 0.2), null, null], [1, 0, 0.3, 0.1, 1])) });
+  let extra = details(both, state, 'regular');
+  assert.deepEqual(extra.rooms.map(r => r && [r.n, r.worked, Math.round(r.usual)]), [[4, 50, 20], null, [1, 100, 50]]);
+  assert.deepEqual(Object.values(extra.fade).map(Math.round), [4, 75, 25, 38, 13], 'One of five signals faded too early to trade');
+  extra = details(data({ a: item(rich(2, [null, null, null], [0, 0, 0, 0, 0]), rich(1, null, [1, 0, 0.5, 0.2, 1])) }), state, 'regular');
+  assert.deepEqual([extra.fade.n, extra.fade.own], [1, 100], 'An item without such trades does not hide the others');
+  extra = details(data({ a: item(rich(2, [box(2, 1, null), null, null], [1, 1, null, null, 2])) }), state, 'regular');
+  assert.deepEqual([extra.rooms[0].usual, extra.fade.usualOwn], [null, null], 'Too little to compare with');
+  assert.deepEqual(details(data({ a }), state, 'regular'), { rooms: null, fade: null }, 'A file without these fields');
+  assert.equal(details(data({ a: item(rich(2, [box(2, 3, 1), null, null], [1, 1, 1, 1, 2])) }), state, 'regular').rooms, null, 'More worked than signals');
+  const room = { spread_pct: 1, order: 1000, move_24h: 2, move_6h: 0.4, level_24h: 2, level_6h: 0 };
+  assert.equal(roomNow(room), room);
+  for (const bad of [null, undefined, { ...room, move_6h: null }, { ...room, level_24h: 3 }]) assert.equal(roomNow(bad), null);
   assert.equal(singleStep(0.1, 0.005), true);
   assert.equal(singleStep(0.1045, 0.005), false);
   assert.equal(singleStep(0.104, 0.005), true);
