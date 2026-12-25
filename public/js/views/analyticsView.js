@@ -362,8 +362,9 @@ export class AnalyticsView {
     const day = room.level_24h, short = room.level_6h;
     const advice = ['Better for timing your own sale or purchase than for a quick trade.', 'A quick trade needs a good moment.', 'The usual move is well above the spread.'][day];
     const signal = level(it.forecast_6h) || level(it.forecast_24h);
+    const pct = n => (n > 0 && n < 0.095 ? n.toFixed(2) : n.toFixed(1)) + '%';
     return `<div class="room-note">${roomIcon(day)} <b>Room to profit: ${ROOMS[day]}</b>${short === day ? '' : ` in 24h, ${ROOMS[short]} in 6h`}
-      <p>Usually moves ${room.move_24h.toFixed(1)}% in 24h and ${room.move_6h.toFixed(1)}% in 6h. The spread${room.order ? ' for 1,000 ₿' : ''} is ${room.spread_pct.toFixed(1)}%.${signal ? ' ' + advice : ''}</p></div>`;
+      <p>Usually moves ${pct(room.move_24h)} in 24h and ${pct(room.move_6h)} in 6h. The spread${room.order ? ' for 1,000 ₿' : ''} is ${pct(room.spread_pct)}.${signal ? ' ' + advice : ''}</p></div>`;
   }
 
   renderRow(it, meta, expanded) {

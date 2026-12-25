@@ -197,14 +197,16 @@ try {
   // By room and at the fade
   const rich = (n, r, f) => { const x = cell(n, [n, 0, 0], [0, 0, 0]); Object.assign(x.v, { r, f }); return x; };
   const box = (n, worked, usual) => [n, Array(12).fill(worked), usual === null ? null : Array(12).fill(usual)];
-  const both = data({ a: item(rich(4, [box(3, 1, 0.6), null, box(1, 1, 0.5)], [3, 1, 1.2, 0.4])), b: item(cell(0), rich(1, [box(1, 1, 0.2), null, null], [1, 0, 0.3, 0.1])) });
+  const both = data({ a: item(rich(4, [box(3, 1, 0.6), null, box(1, 1, 0.5)], [2, 1, 1.2, 0.4, 3])), b: item(cell(0), rich(1, [box(1, 1, 0.2), null, null], [1, 0, 0.3, 0.1, 1])) });
   let extra = details(both, state, 'regular');
   assert.deepEqual(extra.rooms.map(r => r && [r.n, r.worked, Math.round(r.usual)]), [[4, 50, 20], null, [1, 100, 50]]);
-  assert.deepEqual(Object.values(extra.fade).map(Math.round), [80, 20, 30, 10]);
-  extra = details(data({ a: item(rich(2, [box(2, 1, null), null, null], [1, 1, null, null])) }), state, 'regular');
+  assert.deepEqual(Object.values(extra.fade).map(Math.round), [4, 75, 25, 38, 13], 'One of five signals faded too early to trade');
+  extra = details(data({ a: item(rich(2, [null, null, null], [0, 0, 0, 0, 0]), rich(1, null, [1, 0, 0.5, 0.2, 1])) }), state, 'regular');
+  assert.deepEqual([extra.fade.n, extra.fade.own], [1, 100], 'An item without such trades does not hide the others');
+  extra = details(data({ a: item(rich(2, [box(2, 1, null), null, null], [1, 1, null, null, 2])) }), state, 'regular');
   assert.deepEqual([extra.rooms[0].usual, extra.fade.usualOwn], [null, null], 'Too little to compare with');
   assert.deepEqual(details(data({ a }), state, 'regular'), { rooms: null, fade: null }, 'A file without these fields');
-  assert.equal(details(data({ a: item(rich(2, [box(2, 3, 1), null, null], [1, 1, 1, 1])) }), state, 'regular').rooms, null, 'More worked than signals');
+  assert.equal(details(data({ a: item(rich(2, [box(2, 3, 1), null, null], [1, 1, 1, 1, 2])) }), state, 'regular').rooms, null, 'More worked than signals');
   const room = { spread_pct: 1, order: 1000, move_24h: 2, move_6h: 0.4, level_24h: 2, level_6h: 0 };
   assert.equal(roomNow(room), room);
   for (const bad of [null, undefined, { ...room, move_6h: null }, { ...room, level_24h: 3 }]) assert.equal(roomNow(bad), null);

@@ -123,7 +123,7 @@ export class InsightsView {
         ${segments('strength', [['regular', 'Regular'], ['strong', 'Strong']], strength, 'Signal strength')}</div>
       ${n ? `${rows.map(([key, label, cls]) => bar(label, 100 * sum[key] / n, usual?.[key], cls)).join('')}
         ${more}
-        ${usual ? '<p class="way-key"><u></u>Usually: the same items at any time, signal or not</p>' : ''}
+        ${usual ? '<p class="way-key"><u></u>Usually: the same items, signal or not</p>' : ''}
         ${singleStep(mid, data.thresholds[threshold] / 1000) ? `<p class="way-note">For low-priced items ${limit} is a single price step</p>` : ''}`
     : !sum ? '<p>Results appear after the next update.</p>' : '<p>No completed signals for this selection.</p><button type="button" class="action" data-broaden>Show all items and dates</button>'}
       ${panel('filters', `Filters${changed.length ? ` <span>${changed.join(' · ')}</span>` : ''}`, `<div class="filter-grid">
@@ -137,8 +137,8 @@ export class InsightsView {
         ${sum ? `<p>${pending} still open · ${missing} without full data · Model since ${date(Number(data.model_version))}${block.retention_limited ? ' · Limited by retention' : ''}</p>` : ''}
         <p>While a signal is on, it repeats its forecast with every update. So it is judged from its start until ${horizon} after it faded. A move against it before that is not a failure yet, and a turn after a good move does not spoil the result.</p>
         <p>“Enough to profit” means you could buy at Ask and later sell at Bid ${move} higher, or sell and buy back ${move} lower, at prices held for two updates in a row. It shows that there was a chance, not that everyone caught the best moment. Order size and any fees are not included.</p>
-        <p>Room is the average price move over ${horizon} in the 7 days before the signal, divided by the spread at its start. Below 1 is low, from 2 is high. It does not tell the direction. Signals of items with too little history have no room.</p>
-        <p>“Without guessing” starts one update after the signal and ends when it fades. Own goods are sold later on a Bull signal and bought later on a Bear signal, on the same side of the order book. The price move filter does not change these two lines.</p>
+        <p>Room is the average price move over ${horizon} in the 7 days before the signal, divided by the spread at its start. Below 1 is low, from 2 is high. It does not tell the direction. Signals of items with too little history have no room. “Usually” there means the same items at times with the same room, or at any time when such times are few.</p>
+        <p>“Without guessing” starts one update after the signal and ends when it fades. ${fade && fade.n < n ? `Signals that faded before that update are not traded: ${n - fade.n} of ${n}. ` : ''}Own goods are sold later on a Bull signal and bought later on a Bear signal, on the same side of the order book. The price move filter does not change these two lines.</p>
         <p>For cheap items one price step can be as large as the spread, so a profit there needs your own orders. Regular starts at one arrow, Strong at two arrows or the first upgrade. They are counted separately and may overlap.</p>`)}</section>`;
   }
 

@@ -180,6 +180,19 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(cell["f"][:2], [1, 0], "Better to buy later, but no profit for a round trip")
         cell = bear(5, [2000] + [2010] * 10, spread=6)[0]["bear"]["regular"]["v"]
         self.assertEqual(cell["f"][:2], [0, 0])
+        self.assertEqual(cell["f"][4], 1)
+
+    def test_faded_before_the_trade(self):
+        # The next update has no signal any more, the later fall must not count
+        cell = bear(1, [2000] + [1990] * 10, spread=6)[0]["bear"]["regular"]["v"]
+        self.assertEqual((cell["c"], cell["f"]), ([1, 0, 0], [0, 0, 0, 0, 0]))
+        cell = bear(2, [2000, 2000] + [1990] * 10, spread=6)[0]["bear"]["regular"]["v"]
+        self.assertEqual(cell["f"][4], 1)
+        # The same when the only update before the fade has no price
+        cell = bear(2, [None] + [1990] * 10, spread=6)[0]["bear"]["regular"]["v"]
+        self.assertEqual(cell["f"], [0, 0, 0, 0, 0])
+        cell = bear(3, [None, 2000, 1990] + [1990] * 10, spread=6)[0]["bear"]["regular"]["v"]
+        self.assertEqual((cell["f"][:2], cell["f"][4]), ([1, 1], 1), "Starts with the first known price")
 
     def test_fade_in_the_newest_snapshot(self):
         for on in (1, 5):
@@ -222,6 +235,48 @@ class Verdicts(unittest.TestCase):
                 for b in boxes:
                     self.assertTrue(all(0 <= u <= b[0] + 0.001 for u in b[2]))
 
+    def test_usually_with_the_same_room(self):
+        # Quiet and busy days with one spread: the share of each kind of day, by hand
+        rnd = Random(3)
+        n, price, ticks = 1200, 2000, []
+        for i in range(n):
+            price += rnd.choice((-1, 1) if i // 300 % 2 else (-14, 14)) - (price - 2000) // 40
+            ticks.append(price)
+        log = log_of([0] * n, ticks, spread=8)
+        ts = log["labels"]
+        item = log["items"]["steel"]
+        q = sv.Quotes(ts, item["best_bid"], item["best_ask"], paths.mids_of(item), [])
+        kind = [None if i < 100 else 2 * (i // 300 % 2 == 0) for i in range(n)]
+        whole = sv.usual(q, [ts[0]], 21600)[0][0]
+        cells = sv.usual(q, [ts[0]], 21600, lambda i: kind[i])[0][0]
+        self.assertEqual(cells[:2], whole[:2], "The common level does not change")
+        starts = [i for i in range(0, n, 12) if ts[i] + 21600 <= ts[-1]]
+        for room_, (count, by_side) in enumerate(cells[2]):
+            mine = [i for i in starts if kind[i] == room_]
+            self.assertEqual(count, len(mine))
+            for d in (1, -1):
+                hits = 0
+                for i in mine:
+                    first = ticks[i] + 4 * d
+                    hits += any(
+                        min(d * (ticks[k] - first) - 4 for k in (j, j + 1)) * 200 >= first
+                        and min(d * (ticks[k] - ticks[i]) for k in (j, j + 1)) * 200 >= ticks[i]
+                        for j in range(i + 1, i + 36)
+                    )
+                self.assertEqual(by_side[d][sv.DEFAULT], hits)
+        self.assertGreater(cells[2][2][1][1][sv.DEFAULT], cells[2][0][1][1][sv.DEFAULT])
+
+    def test_few_times_with_the_same_room(self):
+        def share(same, count=40):
+            row, cell = [[10, 0, 0]] * 12, {}
+            box = [[0, {}], [0, {}], [same, {1: [same] * 12}]]
+            sv.add_room(cell, 2, 5, 0, 5, [count, {1: row}, box], 1)
+            return cell["r"][2][2] and cell["r"][2][2][0]
+
+        self.assertEqual(share(sv.ENOUGH_ROOM), 1, "The same room")
+        self.assertEqual(share(sv.ENOUGH_ROOM - 1), 0.25, "Any time")
+        self.assertIsNone(share(1, sv.ENOUGH - 1))
+
     def test_levels(self):
         self.assertEqual([room.level(m, 1) for m in (None, 0.99, 1, 1.99, 2)], [None, 0, 1, 1, 2])
         self.assertAlmostEqual(room.spread(1990, 2010), 1)
@@ -248,6 +303,14 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(now["order"], 1000)
         self.assertAlmostEqual(now["move_6h"], 1, delta=0.05)
         self.assertEqual(now["level_6h"], room.level(now["move_6h"], now["spread_pct"]))
+        # Bid slightly above Ask: the 1,000 coin order is still known
+        item["best_bid"][-1], item["best_ask"][-1] = item["best_ask"][-1], item["best_bid"][-1]
+        room.attach(analytics, {"labels": labels, "items": {"steel": item}}, paths.HOURS)
+        self.assertEqual(analytics["items"]["steel"]["room"], now)
+        # Prices of another moment do not fit
+        item["vwap_bid_1k"][-1] = item["best_bid"][-1] + 0.001
+        room.attach(analytics, {"labels": labels, "items": {"steel": item}}, paths.HOURS)
+        self.assertIsNone(analytics["items"]["steel"]["room"]["order"])
         self.assertIsNone(analytics["items"]["iron"]["room"])
 
 

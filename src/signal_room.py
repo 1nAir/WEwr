@@ -77,12 +77,11 @@ def attach(analytics, history, hours):
         mids = mids_of(prices)
         if not mids[-1]:
             continue
-        sell, buy = sorted((prices["best_bid"][-1], prices["best_ask"][-1]))
+        best = prices["best_bid"][-1], prices["best_ask"][-1]
         deep = [(prices.get(f"vwap_{side}_{ORDER[0]}") or [None])[-1] for side in ("bid", "ask")]
-        known = all(deep) and deep[0] <= sell and deep[1] >= buy
-        if known:
-            sell, buy = deep
-        cost = spread(sell, buy)
+        known = all(deep) and deep[0] <= best[0] and deep[1] >= best[1]
+        # Bid can be slightly above Ask, then the worse price of the two is taken
+        cost = spread(*sorted(deep if known else best))
         room = {"spread_pct": round(cost, 2), "order": ORDER[1] if known else None}
         for name, seconds in hours.items():
             move = Moves(ts, mids, seconds).at(ts[-1])

@@ -366,7 +366,13 @@ def build(log, history, prices=None):
             ]
             records = perf["items"][code][h] = []
             verdicts = perf["verdicts"][code][h] = []
-            typical = signal_verdicts.usual(quotes, starts, seconds)
+
+            def room_at(i, moves=moves, quotes=quotes):
+                return signal_room.level(
+                    moves.at(ts[i]), signal_room.spread(quotes.sell[i], quotes.buy[i])
+                )
+
+            typical = signal_verdicts.usual(quotes, starts, seconds, room_at)
             periods = []
             for p, cell, windows, at_fade in zip(
                 ww["periods"].values(), common[h], typical, later
@@ -393,14 +399,7 @@ def build(log, history, prices=None):
                 verdicts.append(judged[-1] if judged else None)
                 if k == 2 or ts[i] < lower:
                     continue
-                room = (
-                    signal_room.level(
-                        moves.at(ts[i]),
-                        signal_room.spread(quotes.sell[i], quotes.buy[i]),
-                    )
-                    if mids[i]
-                    else None
-                )
+                room = room_at(i) if mids[i] else None
                 cells = [
                     (
                         dest["bull" if tiers[i] > 0 else "bear"][

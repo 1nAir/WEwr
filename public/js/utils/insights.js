@@ -48,7 +48,7 @@ export function usually(data, state, strength) {
  * Shares are in percent. A part is null when the file does not have it, `usual` when there is too little to compare with.
  */
 export function details(data, state, strength) {
-  const rooms = [0, 1, 2].map(() => ({ n: 0, worked: 0, usual: 0 })), sum = [0, 0, 0, 0];
+  const rooms = [0, 1, 2].map(() => ({ n: 0, worked: 0, usual: 0 })), sum = [0, 0, 0, 0, 0];
   let n = 0, room = true, fade = true;
   for (const { cell, sides } of cellsOf(data, state)) for (const side of sides) {
     const v = cell[side][strength].v;
@@ -70,7 +70,7 @@ export function details(data, state, strength) {
   const share = (x, of) => x === null ? null : 100 * x / of;
   return {
     rooms: room && rooms.some(r => r.n) ? rooms.map(r => r.n ? { n: r.n, worked: share(r.worked, r.n), usual: share(r.usual, r.n) } : null) : null,
-    fade: fade && n ? { own: share(sum[0], n), round: share(sum[1], n), usualOwn: share(sum[2], n), usualRound: share(sum[3], n) } : null,
+    fade: fade && sum[4] ? { n: sum[4], own: share(sum[0], sum[4]), round: share(sum[1], sum[4]), usualOwn: share(sum[2], sum[4]), usualRound: share(sum[3], sum[4]) } : null,
   };
 }
 

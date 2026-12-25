@@ -24,6 +24,7 @@ ENOUGH = 20
 # How long a signal can be on, for the usual level of a trade made when it fades
 SPANS = (600, 1200, 2400, 3600, 7200, 14400, 28800, 57600, 86400, 172800)
 ROOMS = 3
+ENOUGH_ROOM = 10  # Windows with the same room, 20 hours of them
 
 
 class Quotes:
@@ -75,13 +76,22 @@ def classify(level, ahead, back, net):
     return 2 if back > level else 3
 
 
-def usual(q, starts, horizon):
+def usual(q, starts, horizon, room_at=None):
     """The same check at any time, signal or not.
 
-    Returns [start][extra] -> (windows, {direction: [level][result]}).
+    Returns [start][extra] -> (windows, {direction: [level][result]}, by room), where by room is
+    [room] -> [windows, {direction: [level] worked}] for the windows that start with this room.
+    room_at(i) is the room at a sample, or None.
     """
     out = [
-        [[0, {d: [[0, 0, 0] for _ in LIMITS] for d in (1, -1)}] for _ in EXTRA]
+        [
+            [
+                0,
+                {d: [[0, 0, 0] for _ in LIMITS] for d in (1, -1)},
+                [[0, {d: [0] * len(LIMITS) for d in (1, -1)}] for _ in range(ROOMS)],
+            ]
+            for _ in EXTRA
+        ]
         for _ in starts
     ]
     ts, mids, due = q.ts, q.mids, 0
@@ -92,6 +102,7 @@ def usual(q, starts, horizon):
         m, fault = mids[i], q.faults[bisect_right(q.faults, i)]
         high = low = m
         bid, ask, at = 0, NEVER, i + 1
+        room = room_at(i) if room_at else None
         for k, extra in enumerate(EXTRA):
             last = window_end(ts, i, ts[i] + horizon + extra, fault)
             if last is None:
@@ -111,12 +122,17 @@ def usual(q, starts, horizon):
                 if ts[i] < start:
                     continue
                 cells[k][0] += 1
+                box = None if room is None else cells[k][2][room]
+                if box:
+                    box[0] += 1
                 for d, rows in cells[k][1].items():
                     ahead, back = (up, down) if d > 0 else (down, up)
                     for level in range(max(up, down)):
                         result = classify(level, ahead, back, net[d])
                         if result < 3:
                             rows[level][result] += 1
+                        if box and not result:
+                            box[1][d][level] += 1
     return out
 
 
@@ -175,7 +191,7 @@ def judge(q, tiers, i, horizon):
 
     State is 0 for a closed window, 1 for an open one, 2 when prices are missing.
     At the fade, for a closed window: how long it took and the outcome() of a trade made then. A player sees
-    the signal a little later, so this trade starts with the update after it.
+    the signal a little later, so this trade starts with the update after it. None when it faded by then.
     Record: [result, best %, its time, worst % before it, best % after the spread,
              worst %, last %, faded at, judged until]. A plus means with the signal.
     """
@@ -232,11 +248,13 @@ def judge(q, tiers, i, horizon):
     ]
     at_fade = None
     if not state:
-        begin = i + 1 if q.mids[i + 1] else i
-        end = max(fade, begin + 1)
+        begin, end = i + 1, fade
+        while begin < fade and not q.mids[begin]:
+            begin += 1
         while end < last and not q.mids[end]:
             end += 1
-        at_fade = ts[end] - ts[begin], outcome(q, begin, end, d)
+        if begin < fade:
+            at_fade = ts[end] - ts[begin], outcome(q, begin, end, d)
     return state, (until or ts[-1]) - ts[i], ahead, back, after, at_fade, record
 
 
@@ -254,8 +272,11 @@ def empty_cell():
 
 
 def add_later(cell, at_fade, direction, later):
-    """cell["f"]: own side was better, round trip paid, and the usual shares of both."""
-    f = cell.setdefault("f", [0, 0, 0, 0])
+    """cell["f"]: own side was better, round trip paid, the usual shares of both, and the number of trades."""
+    f = cell.setdefault("f", [0, 0, 0, 0, 0])
+    if not at_fade:
+        return
+    f[4] += 1
     length, pair = at_fade
     f[0] += pair[0]
     f[1] += pair[1]
@@ -268,19 +289,25 @@ def add_later(cell, at_fade, direction, later):
 
 
 def add_room(cell, room, ahead, back, net, windows, direction):
-    """cell["r"]: for low, medium and high room the signals, how many worked by each limit, and usually."""
+    """cell["r"]: for low, medium and high room the signals, how many worked by each limit, and usually.
+
+    Usually is counted over the times when the item had the same room. When these are few, over all times.
+    """
     rooms = cell.setdefault("r", [None] * ROOMS)
     if rooms[room] is None:
         rooms[room] = [0, [0] * len(LIMITS), [0] * len(LIMITS)]
     box = rooms[room]
     box[0] += 1
-    count, by_side = windows
-    if count < ENOUGH:
-        box[2] = None
+    count, by_side, by_room = windows
+    same, worked = by_room[room][0], by_room[room][1][direction]
+    if same < ENOUGH_ROOM:
+        same, worked = count, [row[0] for row in by_side[direction]]
+        if count < ENOUGH:
+            box[2] = None
     for level in range(len(LIMITS)):
         box[1][level] += classify(level, ahead, back, net) == 0
         if box[2]:
-            box[2][level] += by_side[direction][level][0] / count
+            box[2][level] += worked[level] / same
 
 
 def add(cell, judged, horizon, direction, common, later=None, room=None):
@@ -294,11 +321,12 @@ def add(cell, judged, horizon, direction, common, later=None, room=None):
         result = classify(level, ahead, back, net)
         if result < 3:
             rows[level][result] += 1
-    count, by_side = common[nearest_extra(length, horizon)]
-    if later and at_fade:
+    windows = common[nearest_extra(length, horizon)]
+    count, by_side = windows[:2]
+    if later:
         add_later(cell, at_fade, direction, later)
     if room is not None:
-        add_room(cell, room, ahead, back, net, (count, by_side), direction)
+        add_room(cell, room, ahead, back, net, windows, direction)
     if cell.get("u", 1) is None:
         return
     if count < ENOUGH:
