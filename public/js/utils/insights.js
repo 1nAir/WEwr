@@ -1,5 +1,5 @@
 /** Counting for Results and Events. No DOM. */
-import { fadeCell, roomCell, verdictCell } from '../contracts.js';
+import { fadeCell, momentCell, roomCell, verdictCell } from '../contracts.js';
 
 function cellsOf(data, { item, period, horizon, side }) {
   const items = data.periods[period].items;
@@ -44,18 +44,25 @@ export function usually(data, state, strength) {
 }
 
 /**
- * What the file knows beyond the verdicts: the share that worked by room to profit, and trades made when the signal faded.
+ * What the file knows beyond the verdicts: the share that worked by room to profit, trades made when the signal faded,
+ * and trades started at any moment while it was on.
  * Shares are in percent. A part is null when the file does not have it, `usual` when there is too little to compare with.
  */
 export function details(data, state, strength) {
-  const rooms = [0, 1, 2].map(() => ({ n: 0, worked: 0, usual: 0 })), sum = [0, 0, 0, 0, 0];
-  let n = 0, room = true, fade = true;
+  const rooms = [0, 1, 2].map(() => ({ n: 0, worked: 0, usual: 0 })), sum = [0, 0, 0, 0, 0], any = { n: 0, share: 0, usual: 0 };
+  let n = 0, room = true, fade = true, moments = true;
   for (const { cell, sides } of cellsOf(data, state)) for (const side of sides) {
     const v = cell[side][strength].v;
     if (!v?.c[0]) continue;
     n += v.c[0];
     const f = fadeCell(v);
     if (f) f.forEach((x, i) => { sum[i] = x === null || sum[i] === null ? null : sum[i] + x; }); else fade = false;
+    const a = momentCell(v);
+    if (a) {
+      any.n += a[0];
+      any.share += a[1][state.threshold];
+      any.usual = a[2] && any.usual !== null ? any.usual + a[2][state.threshold] : null;
+    } else moments = false;
     if (!v.r) continue; // Signals of the first day, their items had no history yet
     const boxes = roomCell(v);
     if (!boxes) { room = false; continue; }
@@ -70,6 +77,7 @@ export function details(data, state, strength) {
   const share = (x, of) => x === null ? null : 100 * x / of;
   return {
     rooms: room && rooms.some(r => r.n) ? rooms.map(r => r.n ? { n: r.n, worked: share(r.worked, r.n), usual: share(r.usual, r.n) } : null) : null,
+    any: moments && any.n ? { n: any.n, share: share(any.share, any.n), usual: share(any.usual, any.n) } : null,
     fade: fade && sum[4] ? { n: sum[4], own: share(sum[0], sum[4]), round: share(sum[1], sum[4]), usualOwn: share(sum[2], sum[4]), usualRound: share(sum[3], sum[4]) } : null,
   };
 }

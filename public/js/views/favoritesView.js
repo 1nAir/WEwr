@@ -3,7 +3,7 @@ import { keepPlace } from '../utils/dom.js';
 import { signalPlot } from '../components/signalPlot.js';
 import { freshness } from '../utils/freshness.js';
 import { change, linePath, lineGap, midText, priceDomain, shortAge, tierArrow, tierWord } from '../utils/series.js';
-import { readPref, signalHills, stamp, zonesOf } from '../utils/signals.js';
+import { readPref, signalHills, spreadText, stamp, zonesOf } from '../utils/signals.js';
 import { escapeHtml, timeAgo, formatPrice, formatPPPrice, formatInt, formatSpreadPct } from '../utils/format.js';
 
 const RANGES = [[24, '24H', '24h'], [72, '3D', '3d'], [168, '7D', '7d']];
@@ -198,8 +198,8 @@ export class FavoritesView {
     const read = card.querySelector('.sig-readout'), pressure = card.querySelector('[data-pressure]');
     const start = this.slice(code).start;
     signalPlot(box, this.series, code, this.horizon, this.hours, {
-      onCursor: ({ live, missing, ts, mid, index }) => {
-        read.innerHTML = `<time>${live ? 'Now' : stamp(ts)}</time><span>${missing ? 'No data at this time' : `Price <b>${midText(live ? it.mid : mid)}</b>`}</span>
+      onCursor: ({ live, missing, ts, mid, ticks, index }) => {
+        read.innerHTML = `<time>${live ? 'Now' : stamp(ts)}</time><span>${missing ? 'No data at this time' : live ? `Price <b>${midText(it.mid)}</b>` : `<i>Price </i><b>${midText(mid)}</b><i>${spreadText(mid, ticks)}</i>`}</span>
           <span class="both">${missing ? '' : `6h ${live ? withAge(it.f6) : arrow(row.t6[start + index])} · 24h ${live ? withAge(it.f24) : arrow(row.t24[start + index])}`}</span>`;
         this.pressure(pressure, live ? it.bp_h1 : missing ? null : row.bp[start + index]);
       },

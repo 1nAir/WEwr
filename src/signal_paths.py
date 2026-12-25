@@ -313,7 +313,7 @@ def build(log, history, prices=None):
         periods={},
         latest_mid={},
     )
-    perf = dict(**header(log), threshold_tenths=5, items={}, verdicts={})
+    perf = dict(**header(log), threshold_tenths=5, items={}, verdicts={}, moments={})
     history.update(header(log, 2))
     if not ts:
         return ww, perf
@@ -348,6 +348,7 @@ def build(log, history, prices=None):
         chart["w"] = [spread_ticks(v, j) if mids[j] else None for j in selected]
         perf["items"][code] = {}
         perf["verdicts"][code] = {}  # Same order as the records in items
+        perf["moments"][code] = {}  # The same order too
         scans = {h: scan(log, code, h) for h in HOURS}
         quotes = signal_verdicts.Quotes(
             ts, v["best_bid"], v["best_ask"], mids, scans["24h"][3]
@@ -372,6 +373,8 @@ def build(log, history, prices=None):
             ]
             records = perf["items"][code][h] = []
             verdicts = perf["verdicts"][code][h] = []
+            anytime = perf["moments"][code][h] = []
+            values = signal_verdicts.moments(quotes, seconds)
 
             def room_at(i, moves=moves, quotes=quotes):
                 return signal_room.level(
@@ -403,6 +406,12 @@ def build(log, history, prices=None):
                     else None
                 )
                 verdicts.append(judged[-1] if judged else None)
+                found = (
+                    signal_verdicts.while_on(quotes, tiers, i, values)
+                    if k != 2
+                    else None
+                )
+                anytime.append(signal_verdicts.moments_record(found))
                 if k == 2 or ts[i] < lower:
                     continue
                 room = room_at(i) if mids[i] else None
@@ -426,6 +435,7 @@ def build(log, history, prices=None):
                         windows,
                         at_fade,
                         room,
+                        found,
                     )
                     cell["c"][state] += 1
                     if state:

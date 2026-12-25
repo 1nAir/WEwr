@@ -110,7 +110,7 @@ export class InsightsView {
     const mine = keys.filter(favorite);
     const sum = aggregate(data, state, strength), { n, pending, missing } = sum || { n: 0 };
     const usual = sum && usually(data, state, strength);
-    const { rooms, fade } = n ? details(data, state, strength) : {};
+    const { rooms, fade, any } = n ? details(data, state, strength) : {};
     const title = escapeHtml(GROUPS[item] || store.getItemMeta(item).name);
     const changed = [item !== 'all_items' && title, side !== 'both' && SIDES[side], String(threshold) !== '4' && limit, period !== '30d' && PERIODS[period]].filter(Boolean);
     const rows = [['worked', `Enough to profit, ${move} or more after the spread`, 'with'], ['right', 'Right direction, but less than that', 'right'],
@@ -118,7 +118,9 @@ export class InsightsView {
     const bar = (label, value, common, cls = 'with') => `<div class="way-bar ${cls}"><div><span>${label}</span><b>${Math.round(value)}%</b>
         ${common == null ? '' : `<small>usually ${Math.round(common)}%</small>`}</div>
       <div class="way-track"><i style="width:${value}%"></i>${common == null ? '' : `<u style="left:${common}%"></u>`}</div></div>`;
-    const more = !n ? '' : `${rooms ? `<h3>Chance to profit by room</h3><p>Room: how much the price usually moves against the spread</p>
+    const more = !n ? '' : `${any ? `<h3>Not only at the first arrow</h3><p>A trade started at any moment while the signal is on</p>
+        ${bar(`Enough to profit, ${move} or more after the spread`, any.share, any.usual)}` : ''}
+      ${rooms ? `<h3>Chance to profit by room</h3><p>Room: how much the price usually moves against the spread</p>
         ${[2, 1, 0].filter(i => rooms[i]).map(i => bar(`${roomIcon(i)} ${ROOMS[i]} · ${rooms[i].n} ${rooms[i].n === 1 ? 'signal' : 'signals'}`, rooms[i].worked, rooms[i].usual)).join('')}` : ''}
       ${fade ? `<h3>Without guessing the best moment</h3><p>The trade is made when the signal fades</p>
         ${bar('Own goods: sold or bought later at a better price', fade.own, fade.usualOwn)}
@@ -146,6 +148,7 @@ export class InsightsView {
         ${sum ? `<p>${pending} still open · ${missing} without full data · Model since ${date(Number(data.model_version))}${block.retention_limited ? ' · Limited by retention' : ''}</p>` : ''}
         <p>While a signal is on, it repeats its forecast with every update. So it is judged from its start until ${horizon} after it faded. A move against it before that is not a failure yet, and a turn after a good move does not spoil the result.</p>
         <p>“Enough to profit” means you could buy at Ask and later sell at Bid ${move} higher, or sell and buy back ${move} lower, at prices held for two updates in a row. It shows that there was a chance, not that everyone caught the best moment. Order size and any fees are not included.</p>
+        <p>“Not only at the first arrow” starts the same trade at every update while the signal is on and gives each one ${horizon}. A signal counts once, however long it was on.${any && any.n < n ? ` ${n - any.n} of ${n} signals have no full data for this.` : ''}</p>
         <p>Room is the average price move over ${horizon} in the 7 days before the signal, divided by the spread at its start. Below 1 is low, from 2 is high. It does not tell the direction. Signals of items with too little history have no room. “Usually” there means the same items at times with the same room, or at any time when such times are few.</p>
         <p>“Without guessing” starts one update after the signal and ends when it fades. ${fade && fade.n < n ? `Signals that faded before that update are not traded: ${n - fade.n} of ${n}. ` : ''}Own goods are sold later on a Bull signal and bought later on a Bear signal, on the same side of the order book. The price move filter does not change these two lines.</p>
         <p>For cheap items one price step can be as large as the spread, so a profit there needs your own orders. Regular starts at one arrow, Strong at two arrows or the first upgrade. They are counted separately and may overlap.</p>`)}</section>`;

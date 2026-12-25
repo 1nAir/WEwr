@@ -206,8 +206,27 @@ try {
   assert.deepEqual([extra.fade.n, extra.fade.own], [1, 100], 'An item without such trades does not hide the others');
   extra = details(data({ a: item(rich(2, [box(2, 1, null), null, null], [1, 1, null, null, 2])) }), state, 'regular');
   assert.deepEqual([extra.rooms[0].usual, extra.fade.usualOwn], [null, null], 'Too little to compare with');
-  assert.deepEqual(details(data({ a }), state, 'regular'), { rooms: null, fade: null }, 'A file without these fields');
+  assert.deepEqual(details(data({ a }), state, 'regular'), { rooms: null, any: null, fade: null }, 'A file without these fields');
   assert.equal(details(data({ a: item(rich(2, [box(2, 3, 1), null, null], [1, 1, 1, 1, 2])) }), state, 'regular').rooms, null, 'More worked than signals');
+  // Trades at any moment while the signals were on
+  const { momentsOf } = await import('../public/js/utils/signals.js');
+  const often = (n, a) => { const x = cell(n, [n, 0, 0], [0, 0, 0]); x.v.a = a; return x; };
+  const twelve = x => Array(12).fill(x);
+  extra = details(data({ a: item(often(4, [3, twelve(1.5), twelve(0.6)])), b: item(cell(0), often(1, [1, twelve(0.5), twelve(0.2)])) }), state, 'regular');
+  assert.deepEqual([extra.any.n, extra.any.share, Math.round(extra.any.usual)], [4, 50, 20]);
+  assert.equal(details(data({ a: item(often(4, [3, twelve(1.5), null])) }), state, 'regular').any.usual, null, 'Too little to compare with');
+  assert.equal(details(data({ a: item(often(2, [3, twelve(1), null])) }), state, 'regular').any, null, 'More than the signals');
+  assert.equal(details(data({ a: item(often(4, [3, twelve(1), null]), cell(1, [1, 0, 0])) }), state, 'regular').any, null, 'Only a part of the signals has it');
+  const signal = (m, faded, until) => [1000, 'str', -2, ...Array(12).fill(null), ['against', 0, null, 0, 0, -1, 0, faded, until], m];
+  let bar = momentsOf(signal([6, 8, [0, 0, 20, 1, 80, 2]], 7000, 20000), 10000);
+  assert.deepEqual([bar.share, bar.on, bar.open, bar.to], [0.75, false, true, 7000]);
+  assert.deepEqual(bar.parts, [{ state: 0, left: 0, width: 20 }, { state: 1, left: 20, width: 60 }, { state: 2, left: 80, width: 20 }]);
+  bar = momentsOf(signal([0, 6, [0, 0]], null, null), 7000);
+  assert.deepEqual([bar.share, bar.on, bar.open, bar.to, bar.parts[0].width], [0, true, true, 7000, 100]);
+  assert.equal(momentsOf(signal([0, 6, [0, 0]], 7000, 9000), 10000).open, false);
+  for (const broken of [undefined, null, [1, 0, [0, 1]], [3, 2, [0, 1]], [1, 2, [0]], [1, 2, [0, 5]], [1, 2, [5, 1, 0, 0]]])
+    assert.equal(momentsOf(signal(broken, 7000, 9000), 10000), null);
+
   const room = { spread_pct: 1, order: 1000, move_24h: 2, move_6h: 0.4, level_24h: 2, level_6h: 0 };
   assert.equal(roomNow(room), room);
   for (const bad of [null, undefined, { ...room, move_6h: null }, { ...room, level_24h: 3 }]) assert.equal(roomNow(bad), null);

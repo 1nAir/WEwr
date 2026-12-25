@@ -172,6 +172,70 @@ class Verdicts(unittest.TestCase):
                 for a, b in zip(cell["u"][sv.DEFAULT], expected):
                     self.assertAlmostEqual(a, b, delta=0.01)
 
+    def test_any_moment_matches_a_plain_count(self):
+        rnd = Random(7)
+        n, price, tiers, ticks = 900, 2000, [0], []
+        for i in range(n):
+            price += rnd.choice((-9, -3, 0, 0, 3, 9)) - (price - 2000) // 60
+            ticks.append(None if i % 97 == 50 or 400 <= i < 405 else price)
+        while len(tiers) < n:
+            tiers += [rnd.choice((-2, -1, 0, 0, 1, 2))] * rnd.randrange(1, 30)
+        tiers = tiers[:n]
+        log = log_of(tiers, ticks, spread=8)
+        history = {"labels": log["labels"], "items": {}, "thresholds": {}, "cal_groups": {}}
+        which, perf = paths.build(log, history)
+        ts, found = log["labels"], perf["moments"]["steel"]["6h"]
+        records, verdicts = (perf[k]["steel"]["6h"] for k in ("items", "verdicts"))
+        self.assertEqual(len(found), len(records))
+
+        def paid(i, sign):
+            """True, False, or None while the window is open or has a hole."""
+            window = range(i, i + 36 + 1)
+            if window[-1] >= n:
+                return None
+            holes = [j for j in window if all(ticks[k] is None for k in (j - 3, j - 2, j - 1, j) if k >= 0)]
+            if holes:
+                return None
+            m, first = ticks[i], ticks[i] + 4 * sign
+            pairs = [(ticks[j], ticks[j + 1]) for j in window[1:-1] if ticks[j] and ticks[j + 1]]
+            return any(
+                min(sign * (p - m) for p in x) * 200 >= m
+                and min(sign * (p - first) - 4 for p in x) * 200 >= first
+                for x in pairs
+            )
+
+        checked, sums = 0, {}
+        for record, verdict, got in zip(records, verdicts, found):
+            if record[1] == "chg":
+                self.assertIsNone(got)
+                continue
+            i, sign = ts.index(record[0]), 1 if record[2] > 0 else -1
+            if verdict[0] == "missing":
+                continue
+            end = i
+            while end < n and tiers[end] * sign > 0:
+                end += 1
+            states = {j: paid(j, sign) for j in range(i, end) if ticks[j]}
+            known = [s for s in states.values() if s is not None]
+            if verdict[8] and verdict[8] <= ts[-1] and known:
+                key = ("bull" if sign > 0 else "bear", "strong" if record[1] == "str" else "regular")
+                sums.setdefault(key, []).append(sum(known) / len(known))
+            if len(known) < sv.ENOUGH_MOMENTS:
+                self.assertIsNone(got)
+                continue
+            self.assertEqual(got[:2], [sum(known), len(known)])
+            # The stretches of the bar say the same about every update
+            runs = list(zip(got[2][::2], got[2][1::2]))
+            for j, state in states.items():
+                drawn = [s for minute, s in runs if minute * 60 <= ts[j] - ts[i]][-1]
+                self.assertEqual(drawn, 2 if state is None else int(state))
+            checked += 1
+        self.assertGreater(checked, 20)
+        for (side, strength), shares in sums.items():
+            a = which["periods"]["all"]["items"]["steel"]["6h"][side][strength]["v"]["a"]
+            self.assertEqual(a[0], len(shares))
+            self.assertAlmostEqual(a[1][sv.DEFAULT], sum(shares), places=3)
+
     def test_trade_when_the_signal_faded(self):
         # On for 5 samples: 1990 at the fade, a spread of 6 takes less than the move
         cell = bear(5, [2000] + [1990] * 10, spread=6)[0]["bear"]["regular"]["v"]

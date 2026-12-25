@@ -11,6 +11,7 @@ Every price has to hold for two updates in a row, a single odd snapshot does not
 """
 
 from bisect import bisect_left, bisect_right
+from collections import deque
 
 LIMITS = (1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 15, 20)  # Tenths of a percent
 DEFAULT = 4
@@ -25,6 +26,7 @@ ENOUGH = 20
 SPANS = (600, 1200, 2400, 3600, 7200, 14400, 28800, 57600, 86400, 172800)
 ROOMS = 3
 ENOUGH_ROOM = 10  # Windows with the same room, 20 hours of them
+ENOUGH_MOMENTS = 6  # An hour of updates, below that the share of moments says nothing new
 
 
 class Quotes:
@@ -134,6 +136,78 @@ def usual(q, starts, horizon, room_at=None):
                         if box and not result:
                             box[1][d][level] += 1
     return out
+
+
+def moments(q, horizon):
+    """What a trade started at each sample could make within one horizon, signal or not.
+
+    The same check as in usual(): {direction: how many of LIMITS it passed}, or None until the whole
+    window is over and without gaps.
+    """
+    ts, out = q.ts, [None] * len(q.ts)
+    # The best values of a window that only moves forward
+    tracks = [
+        (values, sign, deque())
+        for values, sign in ((q.high, 1), (q.low, -1), (q.bid, 1), (q.ask, -1))
+    ]
+    filled = 0
+    for i, m in enumerate(q.mids):
+        if not m:
+            continue
+        last = window_end(
+            ts, i, ts[i] + horizon, q.faults[bisect_right(q.faults, i)]
+        )
+        if last is None or last <= i + 1:
+            continue
+        filled = max(filled, i + 1)
+        for values, sign, line in tracks:
+            for j in range(filled, last):
+                while line and sign * values[line[-1]] <= sign * values[j]:
+                    line.pop()
+                line.append(j)
+            while line[0] <= i:
+                line.popleft()
+        filled = max(filled, last)
+        high, low, bid, ask = (values[line[0]] for values, _, line in tracks)
+        out[i] = {
+            1: min(levels(high - m, m), levels(bid - q.buy[i], q.buy[i])),
+            -1: min(levels(m - low, m), levels(q.sell[i] - ask, q.sell[i])),
+        }
+    return out
+
+
+def while_on(q, tiers, i, values):
+    """A trade started at any update while the signal that began at i was on. values are moments().
+
+    Returns (known moments, how many of them passed each limit, runs), where runs are pairs
+    [minutes from the start, state] in one flat list: 1 paid by the default limit, 0 did not, 2 not known.
+    None when the prices or the level were lost.
+    """
+    fade = fade_of(q, tiers, i, q.faults[bisect_right(q.faults, i)]) if q.mids[i] else False
+    if fade is False:
+        return None
+    d = 1 if tiers[i] > 0 else -1
+    known, paid, runs = 0, [0] * len(LIMITS), []
+    for j in range(i, len(q.ts) if fade is None else fade):
+        if not q.mids[j]:
+            continue
+        state = 2
+        if values[j]:
+            known += 1
+            for level in range(values[j][d]):
+                paid[level] += 1
+            state = int(values[j][d] > DEFAULT)
+        if not runs or runs[-1] != state:
+            runs += [round((q.ts[j] - q.ts[i]) / 60), state]
+    return known, paid, runs
+
+
+def moments_record(found):
+    """For the signal card: [paid by the default limit, known moments, runs], or None when there is little to say."""
+    if not found or found[0] < ENOUGH_MOMENTS:
+        return None
+    known, paid, runs = found
+    return [paid[DEFAULT], known, runs]
 
 
 def outcome(q, i, j, d):
@@ -310,7 +384,26 @@ def add_room(cell, room, ahead, back, net, windows, direction):
             box[2][level] += worked[level] / same
 
 
-def add(cell, judged, horizon, direction, common, later=None, room=None):
+def add_moments(cell, found, window, direction):
+    """cell["a"]: number of signals, the sum of their shares of paid moments by each limit, and usually.
+
+    Every signal counts once, however long it was on. Usually is the same trade at any time.
+    """
+    a = cell.setdefault("a", [0, [0] * len(LIMITS), [0] * len(LIMITS)])
+    if not found or not found[0]:
+        return
+    known, paid, _ = found
+    count, by_side = window[:2]
+    if count < ENOUGH:
+        a[2] = None
+    a[0] += 1
+    for level in range(len(LIMITS)):
+        a[1][level] += paid[level] / known
+        if a[2]:
+            a[2][level] += by_side[direction][level][0] / count
+
+
+def add(cell, judged, horizon, direction, common, later=None, room=None, found=None):
     """Counts one signal, and next to it how often the same happens at any time."""
     state, length, ahead, back, net, at_fade, _ = judged
     cell["c"][state] += 1
@@ -325,6 +418,7 @@ def add(cell, judged, horizon, direction, common, later=None, room=None):
     count, by_side = windows[:2]
     if later:
         add_later(cell, at_fade, direction, later)
+    add_moments(cell, found, common[0], direction)
     if room is not None:
         add_room(cell, room, ahead, back, net, windows, direction)
     if cell.get("u", 1) is None:
@@ -344,6 +438,8 @@ def finish(cell):
         cell["u"] = [[round(x, 4) for x in row] for row in cell["u"]]
     if cell and cell.get("f"):
         cell["f"] = [x if x is None else round(x, 4) for x in cell["f"]]
+    if cell and cell.get("a"):
+        cell["a"] = [x and [round(y, 4) for y in x] if k else x for k, x in enumerate(cell["a"])]
     for box in (cell or {}).get("r") or []:
         if box and box[2]:
             box[2] = [round(x, 4) for x in box[2]]

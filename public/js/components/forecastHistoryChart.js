@@ -6,7 +6,7 @@ import { WIDE, refocus, syncParams } from '../utils/dom.js';
 import { escapeHtml } from '../utils/format.js';
 import { midText, tierArrow, tierWord } from '../utils/series.js';
 import {
-  PERIODS, describeSignal, findMark, periodFor, rowsFor, signalCounter, signalList, spreadText, stamp, stepSignal, verdictOf,
+  PERIODS, describeSignal, findMark, momentsOf, periodFor, rowsFor, signalCounter, signalList, spreadText, stamp, stepSignal, verdictOf,
 } from '../utils/signals.js';
 
 const tone = tier => tier > 0 ? 'text-buy' : tier < 0 ? 'text-sell' : 'text-muted';
@@ -240,7 +240,8 @@ export class ForecastHistoryChart {
         if (!this.mark) return;
       }
       const verdicts = extra.verdicts?.[item]?.[horizon] || [];
-      rows = (extra.items[item]?.[horizon] || []).map((row, i) => [...row, verdicts[i]]);
+      const moments = extra.moments?.[item]?.[horizon] || [];
+      rows = (extra.items[item]?.[horizon] || []).map((row, i) => [...row, verdicts[i], moments[i]]);
     } catch (error) {
       if (!current()) return;
       const why = error?.code === 'SNAPSHOT_CHANGED' ? '<p>A newer snapshot is being published. Try again in a moment.</p>' : '';
@@ -251,13 +252,25 @@ export class ForecastHistoryChart {
     this.showResult(rowsFor(rows, mark, this.marks()));
   }
 
+  /** How often a trade paid when it started at any time while the signal was on, not only at its first arrow. */
+  anyMoment(row) {
+    const now = this.historyData.labels.at(-1), found = momentsOf(row, now);
+    if (!found) return '';
+    const { share, paid, on, open, from, to, parts } = found, percent = Math.round(share * 100) + '%';
+    const key = [[1, `paid within ${this.horizon}`], [0, 'did not'], [2, open ? 'too early' : 'no data']].filter(([state]) => parts.some(p => p.state === state));
+    return `<p class="any-moment">A trade at any moment while it ${on ? 'is' : 'was'} on ${open ? 'has paid' : 'paid'} <b class="${paid ? 'text-buy' : ''}">${percent}</b> of the time${open ? ' so far' : ''}.</p>
+      <div class="any-bar" aria-hidden="true">${parts.map(p => `<i data-state="${p.state}" style="left:${p.left.toFixed(2)}%;width:${p.width.toFixed(2)}%"></i>`).join('')}</div>
+      <div class="any-ends"><span>${stamp(from)}</span><span>${on ? 'now' : stamp(to)}</span></div>
+      <div class="any-key" aria-hidden="true">${key.map(([state, label]) => `<span><i data-state="${state}"></i>${label}</span>`).join('')}</div>`;
+  }
+
   showResult(rows) {
     const line = (label, value) => `<div class="perf-row"><span>${label}</span><span>${value}</span></div>`;
     const body = rows.map(row => {
       const [t, , , mid, , , , , , , , , , , parent] = row, verdict = verdictOf(row);
       const { title, outcome, tone: color, path } = describeSignal(row, this.horizon, this.historyData.labels.at(-1));
       return `<article><strong>${title}</strong><p class="sig-outcome ${color}">${outcome}</p>
-        ${path ? `<p>${path}</p>` : ''}
+        ${path ? `<p>${path}</p>` : ''}${this.anyMoment(row)}
         <div class="sig-facts" ${this.details ? '' : 'hidden'}>${line('Issued', stamp(t))}${line('Price at start', midText(mid))}
           ${parent != null && parent !== t ? line('Series started', stamp(parent)) : ''}
           ${verdict?.bestAt ? line('Best moment', stamp(verdict.bestAt)) : ''}${verdict?.faded ? line('Signal faded', stamp(verdict.faded)) : ''}
@@ -268,7 +281,7 @@ export class ForecastHistoryChart {
       <div class="sig-facts" ${this.details ? '' : 'hidden'}>
         <div class="segments" role="group" aria-label="Signals to step through"><button type="button" data-all="" aria-pressed="${!this.all}">Strong</button>
           <button type="button" data-all="1" aria-pressed="${this.all}">All signals</button></div>
-        <small>Moves use the middle of Bid and Ask and count when they last for two updates. “After the spread” means a trade at market prices, without your own orders.</small></div>`);
+        <small>Moves use the middle of Bid and Ask and count when they last for two updates. “After the spread” means a trade at market prices, without your own orders. A trade at any moment paid when it made 0.5% or more after the spread.</small></div>`);
     panel.querySelector('.sig-close').onclick = () => {
       this.forget();
       this.syncUrl();

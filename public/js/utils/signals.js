@@ -3,6 +3,7 @@
  * A mark is [ts, kind, tier, mid]. Kinds: 0 Regular, 1 Strong, 2 level change, 3 faded.
  */
 import { linePath, shortAge, tierWord } from './series.js';
+import { momentRow } from '../contracts.js';
 
 const dt = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 export const stamp = t => t ? dt.format(t * 1000) : '—';
@@ -202,6 +203,20 @@ export function verdictOf(row) {
   if (!Array.isArray(v) || v.length !== 9) return null;
   const [result, best, bestAt, before, net, worst, last, faded, until] = v;
   return { result, best, bestAt, before, net, worst, last, faded, until };
+}
+
+/**
+ * Trades started at any moment while the signal was on. A moment counts once its whole window is over.
+ * `parts` are stretches of the bar in percent, state 1 paid, 0 did not, 2 is not known.
+ */
+export function momentsOf(row, now) {
+  const m = momentRow(row[16]), v = verdictOf(row);
+  if (!m || !v) return null;
+  const [paid, known, runs] = m, from = row[0], to = v.faded ?? now, length = Math.max(1, to - from);
+  const at = i => i < runs.length ? Math.min(100, 6000 * runs[i] / length) : 100;
+  const parts = [];
+  for (let i = 0; i < runs.length; i += 2) parts.push({ state: runs[i + 1], left: at(i), width: at(i + 2) - at(i) });
+  return { share: paid / known, paid: paid * 2 >= known, on: v.faded == null, open: !v.until || v.until > now, from, to, parts };
 }
 
 /** Two plain sentences and a colour for one row of signal_performance.json with its verdict. */

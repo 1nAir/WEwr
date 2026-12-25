@@ -43,6 +43,13 @@ export const roomCell = v => Array.isArray(v?.r) && v.r.length === 3 && v.r.ever
 /** Trades made when the signals faded: own side better, round trip paid, both usually, and the number of trades. */
 export const fadeCell = v => Array.isArray(v?.f) && v.f.length === 5 && v.f.every((n, i) => ((i === 2 || i === 3) && n === null) || positive(n)) &&
   v.f[4] <= v.c[0] && v.f[0] <= v.f[4] && v.f[1] <= v.f[4] ? v.f : null;
+/** Trades started at any moment while the signals were on: number of signals, 12 sums of shares, the same usually. */
+export const momentCell = v => Array.isArray(v?.a) && v.a.length === 3 && integer(v.a[0]) && v.a[0] <= v.c[0] &&
+  Array.isArray(v.a[1]) && v.a[1].length === 12 && v.a[1].every(n => positive(n) && n <= v.a[0] + 0.01) &&
+  (v.a[2] === null || (Array.isArray(v.a[2]) && v.a[2].length === 12 && v.a[2].every(positive))) ? v.a : null;
+/** The same for one signal, from signal_performance.json: paid and known moments, then pairs of minute and state in one list. */
+export const momentRow = m => Array.isArray(m) && m.length === 3 && integer(m[0]) && integer(m[1]) && m[1] > 0 && m[0] <= m[1] &&
+  Array.isArray(m[2]) && m[2].length > 1 && m[2].length % 2 === 0 && m[2].every((n, i) => integer(n) && (i % 2 ? n < 3 : !i || n >= m[2][i - 2])) ? m : null;
 /** Room to profit of one item now, from analytics.json. */
 export const roomNow = r => object(r) && Number.isFinite(r.spread_pct) && ['24h', '6h'].every(h =>
   Number.isFinite(r['move_' + h]) && [0, 1, 2].includes(r['level_' + h])) ? r : null;

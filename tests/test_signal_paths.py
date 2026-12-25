@@ -155,6 +155,7 @@ class Paths(unittest.TestCase):
             hist,
         )
         self.assertEqual(watch["items"]["steel"]["bp"], [42, None, None, 55])
+        self.assertEqual(watch["items"]["steel"]["w"], hist["items"]["steel"]["w"])
 
     def test_crossed_quotes(self):
         cases = [
