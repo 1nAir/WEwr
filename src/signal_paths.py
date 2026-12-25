@@ -37,6 +37,11 @@ def mids_of(v):
     return [pair_ticks(b, a) for b, a in zip(v["best_bid"], v["best_ask"])]
 
 
+def spread_ticks(v, j):
+    """Ask minus Bid in ticks. A Bid slightly above Ask is a skew between two requests, not a negative spread."""
+    return max(0, round(v["best_ask"][j] * 1000) - round(v["best_bid"][j] * 1000))
+
+
 def version(log, ts):
     return max(
         (
@@ -340,6 +345,7 @@ def build(log, history, prices=None):
         chart = history["items"].setdefault(code, {})
         chart["mg"] = gaps(missing)
         chart["mid"] = [mids[j] / 2000 if mids[j] else None for j in selected]
+        chart["w"] = [spread_ticks(v, j) if mids[j] else None for j in selected]
         perf["items"][code] = {}
         perf["verdicts"][code] = {}  # Same order as the records in items
         scans = {h: scan(log, code, h) for h in HOURS}

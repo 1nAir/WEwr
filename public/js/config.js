@@ -76,13 +76,14 @@ export const GUIDE_CONTENT = {
     </div>
   `,
   favorites: `<p>Each card shows the price, its change over the chosen range and how both signals lean. The hills below the price are the 24h signal: grey is no signal, dim colour is regular, bright is strong. Open a card for the chart, buy pressure and the time needed to clear the walls. Bid is what buyers offer now, Ask is what sellers want. Your choice of items stays on this device.</p>`,
-  signals: `<p>Arrows show where the order book and production lean. One arrow is a regular signal, two are strong. On the chart the hills below the price show the same: grey is no signal, dim colour is regular, bright is strong. The time next to them is how long that level has held. 6h is for timing an order, 24h for the day ahead. Room shows how much the price usually moves in 24h against the spread: with low room even a right signal rarely pays for a quick trade. Vol 1h compares the last hour with the daily average. Open an item to see why.</p>
+  signals: `<p>Arrows show where the order book and production lean. One arrow is a regular signal, two are strong. On the chart a circle with arrows marks where a strong signal began, and the hills below the price show its strength: grey is no signal, dim colour is regular, bright is strong. The band around the price is the spread, Ask red and Bid green: a move smaller than the band does not pay for a quick trade. The time next to them is how long that level has held. 6h is for timing an order, 24h for the day ahead. Room shows how much the price usually moves in 24h against the spread: with low room even a right signal rarely pays for a quick trade. Vol 1h compares the last hour with the daily average. Items where 6h and 24h agree and the room is not low come first. Open an item to see why.</p>
     <details class="guide-formulas"><summary>Formulas</summary>
       <div><strong>24h signal</strong>: Buy Pressure against its last 72 hours, 24h order flow, distance from the 7-day average, 3-day production change and relative margin.</div>
       <div><strong>6h signal</strong>: Buy Pressure (<code>H = 1%</code>), Depth balance (<code>H = 1%</code> minus <code>H = 5%</code>), Buy Pressure against its last 72 hours and 6h order flow.</div>
       <div><strong>Buy Pressure</strong>: share of bids in the order book. An order loses half its weight for each 1% away from the best price.</div>
       <div><strong>Wall</strong>: orders near the best price, half weight for each 2% (<code>H = 2%</code>). Time to clear divides the wall by the average hourly volume of the last 24 hours.</div>
       <div><strong>Room to profit</strong>: the average price move over 24h or 6h in the last 7 days, divided by the spread of a 1,000 ₿ order. Below 1 is low, from 2 is high. It does not tell the direction.</div>
+      <div><strong>Spread band</strong>: Bid and Ask smoothed over about two hours, so a short jump of the price can leave it. The exact spread of each moment is next to the price.</div>
       <div><strong>Hot volume</strong>: the last hour is at least 3× the average and at least 5,000 ₿.</div>
       <div>Each factor is compared with its 30-day group average. Cases and Scraps have no production data, so their 24h signal is less reliable.</div>
     </details>`,
@@ -96,7 +97,7 @@ export const GUIDE_CONTENT = {
       <div>Moves are measured from Mid, halfway between Bid and Ask. Strong starts at the first double arrow and is counted separately. Signals with a gap in price data are left out.</div>
       <div><strong>Usually</strong>: the same check started every two hours, with or without a signal, in windows of about the same length.</div>
     </details>`,
-  events: `<p>Signal changes over the last 24 hours. Important shows strong signals, their end, reversals, new signals that lasted, and volume spikes. Every change shows each arrow change.</p>
+  events: `<p>Signal changes over the last 24 hours. Important shows strong signals, their end, reversals, new signals that lasted, and volume spikes. For all items it leaves out items with low room to profit, volume spikes stay. Your items and a chosen item keep them. Every change shows each arrow change.</p>
     <details class="guide-formulas"><summary>Formulas</summary>
       <div>A new regular signal is important when it held for an hour or is still the latest change for that item and model.</div>
       <div>A volume spike means the last hour was at least 3× the 24h hourly average and at least 5,000 ₿.</div>

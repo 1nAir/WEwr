@@ -561,15 +561,36 @@ try {
 }
 
 {
-  // One pair of arrows for each strong signal, although its level blinks
-  const { strongStretches, phasesOf } = await import('../public/js/utils/signals.js');
+  // Arrows stand where a strong signal began, once for each signal although its level blinks
+  const { strongStarts, phasesOf } = await import('../public/js/utils/signals.js');
   const zones = [[0, 600, -1], [1200, 1800, -2], [2400, 2400, -1], [3000, 6000, -2], [6600, 6600, -1], [7200, 7800, -2], [90000, 90600, 2]];
   const marks = [[0, 0, -1, 1], [1200, 1, -2, 1], [8400, 3, 0, 1], [90000, 0, 2, 1], [90000, 1, 2, 1]];
-  const strong = (list, from = 0) => strongStretches(zones, list, phasesOf(zones), from).map(s => [s.from, s.to, s.tier]);
-  assert.deepEqual(strong(marks), [[3000, 6000, -2], [90000, 90600, 2]]);
-  assert.deepEqual(strong([]), [[3000, 6000, -2], [90000, 90600, 2]], 'The watchlist has no marks');
-  assert.deepEqual(strong(marks, 5000), [[5000, 6000, -2], [90000, 90600, 2]], 'Cut by the left edge');
-  assert.deepEqual(strong(marks, 7000), [[7200, 7800, -2], [90000, 90600, 2]]);
+  const strong = (list, from = 0) => strongStarts(zones, list, phasesOf(zones), from).map(s => [s.ts, s.tier, s.length]);
+  assert.deepEqual(strong(marks), [[1200, -2, 3000], [90000, 2, 600]]);
+  assert.deepEqual(strong(null), [[1200, -2, 3000], [90000, 2, 600]], 'The watchlist has no marks');
+  assert.deepEqual(strongStarts(zones, [[1200, 1, -2, 1.5]], phasesOf(zones), 0)[0].mid, 1.5, 'Thinned samples do not move the start');
+  assert.deepEqual(strong(marks, 1201), [[90000, 2, 600]], 'It began before the left edge');
+  assert.deepEqual(strong([marks[0], marks[2]]), [], 'The beginning is unknown');
+  assert.deepEqual(strong(marks.slice(0, 3)), [[1200, -2, 3000]], 'An earlier signal does not lend its start');
+}
+
+{
+  // Spread band: calm edges, sparse samples untouched, holes stay holes
+  const { spreadBand, spreadText } = await import('../public/js/utils/signals.js');
+  const times = Array.from({ length: 30 }, (_, i) => i * 600), mids = times.map(() => 1);
+  const flat = spreadBand(times, mids, times.map((_, i) => i === 15 ? 400 : 20));
+  assert(flat.ask.every(v => Math.abs(v - 1.01) < 1e-9) && flat.bid.every(v => Math.abs(v - 0.99) < 1e-9), 'One odd snapshot does not move it');
+  const old = spreadBand([0, 10800, 21600], [1, 2, 3], [10, 20, 40]);
+  assert.deepEqual(old, { bid: [0.995, 1.99, 2.98], ask: [1.005, 2.01, 3.02] });
+  const hole = spreadBand([0, 600, 1200], [1, null, 1], [10, null, 10]);
+  assert.deepEqual(hole.ask, [1.005, null, 1.005]);
+  assert.equal(spreadText(0.1025, 1), ' · spread 1.0%');
+  assert.equal(spreadText(1.5875, 1), ' · spread 0.06%');
+  assert.equal(spreadText(2, 0), ' · spread 0.0%');
+  assert.equal(spreadText(2, null) + spreadText(2, undefined) + spreadText(null, 3), '');
+  const { spreadRow } = await import('../public/js/contracts.js');
+  assert.deepEqual(spreadRow({ w: [1, null, 0] }, 3), [1, null, 0]);
+  for (const w of [undefined, [1], [1, -1, 0], [1, 'x', 0]]) assert.equal(spreadRow({ w }, 3), null, 'A broken field only hides the band');
 }
 
 {

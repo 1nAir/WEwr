@@ -15,6 +15,8 @@ import {
 const FORECAST = { score_6h: 'forecast_6h', score_24h: 'forecast_24h' };
 const SORTS = ['score_24h', 'score_6h', 'room', 'vol_spike_x'];
 const tone = n => n > 0 ? 'text-buy' : n < 0 ? 'text-sell' : 'text-muted';
+/** The best mix so far: both signals look the same way and the usual move is not smaller than the spread. */
+const agree = it => (it.forecast_6h?.tier || 0) * (it.forecast_24h?.tier || 0) > 0 && roomNow(it.room)?.level_24h > 0;
 const level = f => Math.abs(Number(f?.tier || 0));
 
 /**
@@ -254,14 +256,21 @@ export class AnalyticsView {
     // How many times the usual move covers the spread, inside of one level
     const size = room => room ? room.move_24h / room.spread_pct : null;
     const value = it => field ? it[field]?.score : byRoom ? size(roomNow(it.room)) : it.vol_spike_x;
+    const grouped = this.grouped();
     const group = it => field ? level(it[field]) : byRoom ? it.room.level_24h : 0;
     const name = it => store.getItemMeta(it.code)?.name || String(it.code);
     return filtered.sort((a, b) => {
+      if (grouped && agree(a) !== agree(b)) return agree(a) ? -1 : 1;
       const x = value(a), y = value(b);
       if (!Number.isFinite(x) || !Number.isFinite(y)) return Number(Number.isFinite(y)) - Number(Number.isFinite(x));
       const order = group(a) - group(b) || Math.abs(x) - Math.abs(y);
       return (this.sortDesc ? -order : order) || name(a).localeCompare(name(b));
     });
+  }
+
+  /** The default order puts items where 6h and 24h agree on top. Any other order is only about its column. */
+  grouped() {
+    return this.sortField === 'score_24h' && this.sortDesc && this.filter !== 'changed';
   }
 
   render() {
@@ -384,9 +393,14 @@ export class AnalyticsView {
   renderTableRows() {
     const tbody = this.mountEl.querySelector('.signals-table tbody');
     const items = this.getFilteredSortedItems();
-    tbody.innerHTML = items.map(it => {
+    const split = this.grouped() && items.some(agree);
+    const heading = (it, i) => {
+      if (!split || (i && agree(it) === agree(items[i - 1]))) return '';
+      return `<tr class="group-row"><th colspan="5" scope="colgroup">${agree(it) ? '<b>6h and 24h agree</b> · room to profit is not low' : 'Other items'}</th></tr>`;
+    };
+    tbody.innerHTML = items.map((it, i) => {
       const meta = store.getItemMeta(it.code), expanded = !this.wide.matches && this.expandedItems.has(it.code);
-      return (this.filter === 'changed' ? this.renderChangeRow(it, meta, expanded) : this.renderRow(it, meta, expanded)) +
+      return heading(it, i) + (this.filter === 'changed' ? this.renderChangeRow(it, meta, expanded) : this.renderRow(it, meta, expanded)) +
         (expanded ? `<tr class="drawer-row"><td colspan="5"><div class="signal-details">${this.renderDetails(it, meta)}</div></td></tr>` : '');
     }).join('') || '<tr><td colspan="5" class="text-muted signals-empty">No items here right now.</td></tr>';
     tbody.querySelectorAll('[data-an-row]').forEach(row => row.addEventListener('click', () => {
