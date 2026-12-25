@@ -155,7 +155,7 @@ export function readPref(prefs, key, rules) {
 // 0.47% must not read as 0.5%, the level that decides the result
 const size = n => { const a = Math.abs(n); return (a && a < 0.095 ? a.toFixed(2) : a >= 0.45 && a < 0.5 ? (Math.floor(a * 100) / 100).toFixed(2) : a.toFixed(1)) + '%'; };
 const flat = n => Math.abs(n) < 0.005;
-const spell = s => { const m = Math.floor(s / 60); return m < 60 ? m + 'm' : m < 1440 ? Math.floor(m / 60) + 'h' : `${Math.floor(m / 1440)}d ${Math.floor(m / 60) % 24}h`.replace(' 0h', ''); };
+const spell = s => { const m = Math.round(s / 60); return m < 60 ? m + 'm' : m < 1440 ? `${Math.floor(m / 60)}h ${m % 60}m`.replace(' 0m', '') : `${Math.floor(m / 1440)}d ${Math.floor(m / 60) % 24}h`.replace(' 0h', ''); };
 
 /** Fields of a verdict in signal_performance.json, moves in percent, a plus is with the signal. */
 export function verdictOf(row) {

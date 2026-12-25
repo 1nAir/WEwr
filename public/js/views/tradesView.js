@@ -250,14 +250,8 @@ export class TradesView extends ItemTableView {
     return true;
   }
 
-  async showHistory() {
-    const mount = this.historyMount;
-    if (!this.chartWidget) await this.loadChart();
-    if (mount.isConnected) (mount.querySelector('.chart-panel') || mount).scrollIntoView({ block: 'start' });
-  }
-
   ownChart() {
-    return { title: 'Average price, last 7 days', span: 7 * 86400, lines: [{ key: 'hourly_vwap', tone: 'text-pp' }], format: v => `${formatPrice(v)} ₿` };
+    return { title: '24h average price · 7 days', span: 7 * 86400, lines: [{ key: 'hourly_vwap', tone: 'text-pp' }], format: v => `${formatPrice(v)} ₿` };
   }
 
   chartOptions() {
