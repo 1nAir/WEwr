@@ -353,8 +353,15 @@ export class WealthrateApp {
     const refreshBtn = document.getElementById('btn-live-refresh');
     if (refreshBtn) {
       refreshBtn.addEventListener('click', async () => {
+        if (refreshBtn.classList.contains('spinning')) return;
         refreshBtn.classList.add('spinning');
         try {
+          // Without a connection the data on screen stays
+          if (this.loadedViews.size && !await store.reachable()) {
+            document.getElementById('header-updated-text').textContent = 'Could not update';
+            setTimeout(() => this.updateTimestampDisplay(), 4000);
+            return;
+          }
           store.clearCache();
           this._quiet = 0;
           this._checkedAt = Date.now();

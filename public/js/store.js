@@ -128,6 +128,11 @@ class DataStore {
     return data;
   }
 
+  async reachable() {
+    try { return !!await this.load('meta.json', true); }
+    catch { return false; }
+  }
+
   /** Reads meta.json past every cache. An older answer from another CDN node is ignored. */
   async refreshMeta() {
     const epoch = this.epoch;
