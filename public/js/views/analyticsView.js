@@ -13,6 +13,7 @@ import {
 } from '../utils/format.js';
 
 const FORECAST = { score_6h: 'forecast_6h', score_24h: 'forecast_24h' };
+const SORTS = ['score_24h', 'score_6h', 'room', 'vol_spike_x'];
 const tone = n => n > 0 ? 'text-buy' : n < 0 ? 'text-sell' : 'text-muted';
 const level = f => Math.abs(Number(f?.tier || 0));
 
@@ -30,10 +31,10 @@ export class AnalyticsView {
     this.data = null;
     this.historyData = null;
     this.filter = 'all'; // 'all' | 'strong' | 'changed' | 'mine' | 'hot'
-    this.sortField = 'score_24h'; // 'score_24h' | 'score_6h' | 'vol_spike_x'
+    this.sortField = 'score_24h'; // One of SORTS
     this.sortDesc = true;
     const [field, desc] = store.prefs.sort?.signals || [];
-    if (['score_24h', 'score_6h', 'vol_spike_x'].includes(field)) Object.assign(this, { sortField: field, sortDesc: desc !== false });
+    if (SORTS.includes(field)) Object.assign(this, { sortField: field, sortDesc: desc !== false });
     this.expandedItems = new Set();
     this.reasons = new Set(); // Items with "Why this signal" open
     this.historyChart = null;
@@ -249,12 +250,16 @@ export class AnalyticsView {
     // The level goes first: each group of items has its own thresholds, so a regular
     // signal of one item can have a higher score than a strong signal of another.
     const field = FORECAST[this.sortField];
-    const value = it => field ? it[field]?.score : it.vol_spike_x;
+    const byRoom = this.sortField === 'room';
+    // How many times the usual move covers the spread, inside of one level
+    const size = room => room ? room.move_24h / room.spread_pct : null;
+    const value = it => field ? it[field]?.score : byRoom ? size(roomNow(it.room)) : it.vol_spike_x;
+    const group = it => field ? level(it[field]) : byRoom ? it.room.level_24h : 0;
     const name = it => store.getItemMeta(it.code)?.name || String(it.code);
     return filtered.sort((a, b) => {
       const x = value(a), y = value(b);
       if (!Number.isFinite(x) || !Number.isFinite(y)) return Number(Number.isFinite(y)) - Number(Number.isFinite(x));
-      const order = (field ? level(a[field]) - level(b[field]) : 0) || Math.abs(x) - Math.abs(y);
+      const order = group(a) - group(b) || Math.abs(x) - Math.abs(y);
       return (this.sortDesc ? -order : order) || name(a).localeCompare(name(b));
     });
   }
@@ -272,7 +277,7 @@ export class AnalyticsView {
         <div class="signal-filters" role="group" aria-label="Filter signals"></div>
         <div class="table-card"><table class="terminal-table signals-table">
           <thead><tr><th>Item</th>${sortable('score_6h', '6h', 'For timing an order')}${sortable('score_24h', '24h', 'For the day ahead')}
-            <th title="Room to profit in 24h: how much the price usually moves against the spread">Room</th>
+            ${sortable('room', 'Room', 'Room to profit in 24h: how much the price usually moves against the spread')}
             ${sortable('vol_spike_x', 'Vol<small> 1h</small>', 'Last hour against the 24h hourly average')}</tr></thead>
           <tbody></tbody></table></div></div>
       <div class="signals-side"><div id="analytics-history-chart-mount"></div>
