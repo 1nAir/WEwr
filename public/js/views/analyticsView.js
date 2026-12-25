@@ -268,9 +268,9 @@ export class AnalyticsView {
     });
   }
 
-  /** The default order puts items where 6h and 24h agree on top. Any other order is only about its column. */
+  /** Items where 6h and 24h agree stay on top, the chosen order works inside both groups. Recent changes go by time. */
   grouped() {
-    return this.sortField === 'score_24h' && this.sortDesc && this.filter !== 'changed';
+    return this.filter !== 'changed';
   }
 
   render() {
