@@ -147,19 +147,29 @@ try {
   assert.equal(levelText(null), 'No data');
 
   const row = (patch = {}) => Object.values({ t: h(1), k: 'str', v: -2, mid: 10, end: h(24), reason: 'neutral', close: 10, move: -1.9, hi: 0.3, ht: h(2), lo: -2.8, lt: h(9), result: 'against_first', cross: h(3), parent: null, ...patch });
-  let d = describeSignal(row(), '24h');
-  assert.equal(d.outcome, 'Moved against the signal first');
-  assert.equal(d.path, 'While active (23h): ended 1.9% against the signal. At best 0.3% with it, at worst 2.8% against it.');
-  assert.equal(d.late, '');
-  assert.match(describeSignal(row({ cross: h(24) + 600 }), '24h').late, /^Crossed 0\.5% against the signal after it ended, at /);
-  assert.match(describeSignal(row({ cross: h(24) + 600, result: 'with_only' }), '24h').late, /^Crossed 0\.5% with the signal after it ended, at /);
-  assert.equal(describeSignal(row({ move: 0.4999, hi: 0.486, lo: -0.44 }), '24h').path, 'While active (23h): ended 0.49% with the signal. At best 0.48% with it, at worst 0.4% against it.', 'Below 0.5% never reads as 0.5%');
-  assert.match(describeSignal(row({ reason: 'horizon_cap' }), '24h').path, /^While active \(the full 24h\): ended /);
-  assert.match(describeSignal(row({ result: 'pending', reason: 'active' }), '24h').path, /^Active 23h so far, now 1\.9% against/);
-  assert.match(describeSignal(row({ result: 'pending' }), '24h').outcome, /^Still open until /);
-  assert.equal(describeSignal(row({ move: null, hi: null, lo: null, result: 'missing' }), '24h').path, '');
-  assert.match(describeSignal(row({ k: 'chg', result: null }), '24h').outcome, /^Signal strength changed/);
-  assert.equal(describeSignal(row({ move: 0.04, hi: 0.04, lo: 0 }), '6h').path, 'While active (23h): ended 0.04% with the signal. At best 0.04% with it, never against it.');
+  const judged = (patch, tier = -2, now = Infinity, kind = 'str') => describeSignal([...row({ v: tier, k: kind }), patch && Object.values({
+    result: 'worked', best: 3.1, bestAt: h(23), before: -2.4, net: 1.2, worst: -2.4, last: 2.9, faded: h(17), until: h(41), ...patch })], '24h', now);
+  let d = judged({});
+  assert.deepEqual([d.outcome, d.tone], ['Worked: price fell 3.1%, 1.2% after the spread', 'text-buy']);
+  assert.equal(d.path, 'Lowest after 22h. Before that it rose 2.4%. 24h after the signal faded: 2.9% below the start.');
+  d = judged({ before: -0.2, last: -1.6 }, 2);
+  assert.equal(d.outcome, 'Worked: price rose 3.1%, 1.2% after the spread');
+  assert.equal(d.path, 'Highest after 22h. 24h after the signal faded: 1.6% below the start.', 'A turn later does not change the result');
+  assert.equal(judged({ result: 'right', net: -0.3 }).outcome, 'Right direction, but less than the spread: price fell 3.1%');
+  d = judged({ result: 'against', best: 0.2, worst: -6.75, last: -2.4 });
+  assert.deepEqual([d.outcome, d.tone], ['Did not work: price rose 6.8%', 'text-sell']);
+  assert.equal(d.path, 'At best it fell 0.2%. 24h after the signal faded: 2.4% above the start.');
+  assert.equal(judged({ result: 'flat', best: 0, last: 0 }, 1).path, 'It never went up. 24h after the signal faded: at the starting price.');
+  assert.equal(judged({ result: 'flat', best: 0.496 }).path.slice(0, 21), 'At best it fell 0.49%', 'Below 0.5% never reads as 0.5%');
+  d = judged({ result: 'open', best: 0.1, faded: null, until: null, last: -1 });
+  assert.equal(d.outcome, 'Still on, too early to judge');
+  assert.equal(d.path, 'At best it fell 0.1%. At worst it rose 2.4%. Now 1.0% above the start.');
+  assert.match(judged({ result: 'open' }, -2, h(20)).outcome, /^Faded, judged until /);
+  assert.match(judged({ faded: null, until: null }).path, /Now 2\.9% below the start, the signal is still on\.$/);
+  assert.match(judged({}, -2, h(20)).path, /Now 2\.9% below the start\.$/);
+  assert.match(judged({ result: 'missing', best: null }).outcome, /gap/);
+  assert.match(judged(null).outcome, /next update/, 'A file without verdicts');
+  assert.match(judged(null, 1, 0, 'chg').outcome, /^Signal strength changed/);
   const rows = [row({ t: h(1), k: 'reg', end: h(4) + 600 }), row({ t: h(2) + 600, end: h(4) + 600 }), row({ t: h(3), k: 'chg', end: h(4) + 600 })];
   assert.equal(rowsFor(rows, marks[3], marks).length, 2, 'A fade closes both runs');
   assert.equal(rowsFor([row({ t: h(6), k: 'reg', end: h(6) + 60, reason: 'horizon_cap' })], marks[5], marks).length, 1, 'Window ended before the fade');
@@ -169,22 +179,20 @@ try {
 {
   const { importantEvents, singleStep, usually } = await import('../public/js/utils/insights.js');
   const { latestMid } = await import('../public/js/contracts.js');
-  const pairs = (up, down) => Array.from({ length: 12 }, () => [up, down]);
-  const cell = n => n ? { c: [n, 0, 0], t: Array.from({ length: 12 }, () => [1, 0, 0]) } : { c: [0, 0, 0] };
-  const item = (bull, bear, usual) => ({ '6h': { bull: { regular: cell(bull) }, bear: { regular: cell(bear) }, usual } });
+  const { aggregate } = await import('../public/js/utils/insights.js');
+  const lines = row => Array.from({ length: 12 }, () => row);
+  const cell = (n, t, u) => n ? { c: [n, 0, 0], v: { c: [n, 1, 2], t: lines(t), u: u && lines(u) } } : { c: [0, 0, 0] };
+  const item = (bull, bear = cell(0)) => ({ '6h': { bull: { regular: bull }, bear: { regular: bear } } });
   const data = items => ({ groups: { raw: ['a'] }, periods: { all: { items } } });
   const state = { item: 'all_items', period: 'all', horizon: '6h', side: 'both', threshold: 4 };
-  const a = item(3, 0, { n: 50, t: pairs(25, 5) }), b = item(0, 1, { n: 100, t: pairs(10, 40) });
-  // Bull 3 × (50, 10), bear 1 × (40, 10): shares of the bounds swap for bearish signals
+  const a = item(cell(3, [2, 0, 1], [1.5, 0.3, 0.6])), b = item(cell(0), cell(1, [0, 1, 0], [0.1, 0.1, 0.4]));
+  assert.deepEqual(aggregate(data({ a, b }), state, 'regular'), { n: 4, pending: 2, missing: 4, worked: 2, right: 1, against: 1, flat: 0 });
   const all = usually(data({ a, b }), state, 'regular');
-  assert.deepEqual([all.w, all.a, Math.round(all.rest * 1e6) / 1e6], [47.5, 10, 42.5]);
-  assert.deepEqual(usually(data({ a, b }), { ...state, side: 'bear' }, 'regular'), { w: 40, a: 10, rest: 50 });
-  assert.equal(usually(data({ a, b: item(0, 1, { n: 19, t: pairs(1, 1) }) }), state, 'regular'), null, 'Every item needs 20 hours');
-  assert.equal(usually(data({ a: item(3, 0, { n: 49, t: pairs(1, 1) }) }), state, 'regular'), null, '50 hours together');
-  assert.ok(usually(data({ a, b: item(0, 0, undefined) }), state, 'regular'), 'Items without signals do not matter');
-  for (const bad of [undefined, null, 5, { n: 60 }, { n: 60, t: pairs(1, 1).slice(1) }, { n: 60, t: pairs(50, 40) }, { n: 60, t: pairs(-1, 1) }]) {
-    assert.equal(usually(data({ a: item(3, 0, bad) }), state, 'regular'), null);
-  }
+  assert.deepEqual(Object.values(all).map(x => Math.round(x * 100) / 100), [40, 10, 25, 25]);
+  assert.equal(usually(data({ a, b: item(cell(1, [1, 0, 0], null)) }), state, 'regular'), null, 'One item without a usual level');
+  assert.equal(aggregate(data({ a: item({ c: [2, 0, 0] }) }), state, 'regular'), null, 'A file without verdicts');
+  assert.equal(aggregate(data({ a: item(cell(2, [2, 1, 0])) }), state, 'regular'), null, 'More results than signals');
+  assert.equal(aggregate(data({ a: item(cell(0)) }), state, 'regular').n, 0);
   assert.equal(singleStep(0.1, 0.005), true);
   assert.equal(singleStep(0.1045, 0.005), false);
   assert.equal(singleStep(0.104, 0.005), true);

@@ -29,10 +29,12 @@ function results(d) {
 }
 /**
  * Optional fields of analytics_which_way.json. They stay outside validSlice: when they are
- * missing or broken only the mark or the note disappears, not the whole screen.
+ * missing or broken only the part that needs them disappears, not the whole screen.
  */
-export const usualCell = u => object(u) && integer(u.n) && u.n > 0 && Array.isArray(u.t) && u.t.length === 12 &&
-  u.t.every(r => Array.isArray(r) && r.length === 2 && r.every(integer) && r[0] + r[1] <= u.n);
+const shares = (rows, limit, ok) => Array.isArray(rows) && rows.length === 12 && rows.every(r =>
+  Array.isArray(r) && r.length === 3 && r.every(ok) && r[0] + r[1] + r[2] <= limit + 0.01);
+export const verdictCell = v => object(v) && Array.isArray(v.c) && v.c.length === 3 && v.c.every(integer) &&
+  (!v.c[0] || (shares(v.t, v.c[0], integer) && (v.u == null || shares(v.u, v.c[0], n => Number.isFinite(n) && n >= 0))));
 export const latestMid = (d, code) => {
   const mid = object(d.latest_mid) ? d.latest_mid[code] : null;
   return Number.isFinite(mid) && mid > 0 ? mid : null;
