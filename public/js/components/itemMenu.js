@@ -49,7 +49,7 @@ function open(menu) {
   const below = height - box.bottom - 13, above = box.top - header - 13, up = below < 300 && above > below;
   list.style.left = Math.max(12, Math.min(box.left, edge - list.offsetWidth)) + 'px';
   list.style[up ? 'bottom' : 'top'] = (up ? height - box.top : box.bottom) + 5 + 'px';
-  list.style.maxHeight = Math.max(160, up ? above : below) + 'px';
+  list.style.maxHeight = (up ? above : below) + 'px';
   const current = list.querySelector('[aria-selected=true]') || list.querySelector('[data-pick]');
   current.focus({ preventScroll: true });
   list.scrollTop = Math.max(0, current.offsetTop - list.clientHeight / 2);

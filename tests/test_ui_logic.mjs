@@ -159,6 +159,7 @@ try {
   d = judged({ result: 'against', best: 0.2, worst: -6.75, last: -2.4 });
   assert.deepEqual([d.outcome, d.tone], ['Did not work: price rose 6.8%', 'text-sell']);
   assert.equal(d.path, 'At best it fell 0.2%. 24h after the signal faded: 2.4% above the start.');
+  assert.match(judged({ result: 'worked', bestAt: h(1) + 5 * 3600 + 50 * 60 }).path, /after 5h 50m\./, 'Minutes are not cut off');
   assert.equal(judged({ result: 'flat', best: 0, last: 0 }, 1).path, 'It never went up. 24h after the signal faded: at the starting price.');
   assert.equal(judged({ result: 'flat', best: 0.496 }).path.slice(0, 21), 'At best it fell 0.49%', 'Below 0.5% never reads as 0.5%');
   d = judged({ result: 'open', best: 0.1, faded: null, until: null, last: -1 });

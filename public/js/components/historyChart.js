@@ -1,6 +1,7 @@
 import { bindFullscreen } from './chartActions.js';
 import { store } from '../store.js';
 import { buildLinearTimeTicks, escapeHtml, exactText, renderItemName } from '../utils/format.js';
+import { WIDE } from '../utils/dom.js';
 import { change, niceTicks, priceDomain } from '../utils/series.js';
 import { PERIODS, stamp } from '../utils/signals.js';
 import {
@@ -10,6 +11,11 @@ import {
 const LABEL_LIMIT = 8;   // More lines than this need the full ranking instead of end labels
 const ROW = 22;
 const LINK = 14;         // Room between the plot and the ranking for the connecting lines
+const MARK = 16;         // Picture of the item at the end of its line, when the names are above the plot
+const query = text => typeof matchMedia === 'function' ? matchMedia(text) : { matches: false };
+const PHONE = query('(max-width:600px) and (orientation:portrait)');
+const PHONE_SIDE = query('(max-width:960px) and (max-height:500px) and (orientation:landscape)');
+const SPLIT = query(WIDE);
 
 /**
  * Android Chrome can leave Chart.js canvases stuck at a tiny size after the tab is
@@ -44,7 +50,7 @@ if (typeof document !== 'undefined') {
 /**
  * History of many items on one plot. Every line has a button on the right with its name and value.
  * - layout 'rail': all items, ranked from top to bottom.
- * - layout 'labels': a few chosen items, each button sits next to the end of its line.
+ * - layout 'labels': a few chosen items, each button sits next to the end of its line. A phone has them above the plot.
  * `state` belongs to the view, so the chosen lines survive a rebuild of the chart.
  */
 export class HistoryChartWidget {
@@ -149,13 +155,18 @@ export class HistoryChartWidget {
     return !!this.metric.tangled;
   }
 
+  /** Lines for a visitor without own items: a phone has no room for all of them. */
+  usual(codes) {
+    const few = PHONE.matches || PHONE_SIDE.matches || (this.tangled && !(SPLIT.matches && codes.includes(this.state.followed)));
+    return few ? this.top(codes) : codes;
+  }
+
   shownCodes() {
     const codes = this.codes(), { shown } = this.state;
     if (this.layout === 'rail' || shown === 'all') return codes;
     const mine = this.mine(codes);
     const picked = shown instanceof Set ? [...shown]
-      : mine.length ? mine
-        : this.tangled && !codes.includes(this.state.followed) ? this.top(codes) : codes;
+      : mine.length ? mine : this.usual(codes);
     return codes.filter(code => picked.includes(code) || this.joins(code));
   }
 
@@ -211,6 +222,9 @@ export class HistoryChartWidget {
         `<button type="button" data-period="${p.key}">${p.label}</button>`).join('')}</div></div>`;
     this.bindEvents();
     bindFullscreen(this, this.mountEl.querySelector('[data-full]'));
+    for (const screen of [PHONE, PHONE_SIDE]) {
+      screen.addEventListener?.('change', () => { if (this.historyData) this.updateChart(); }, { signal: this.stop.signal });
+    }
   }
 
   bindEvents() {
@@ -272,7 +286,9 @@ export class HistoryChartWidget {
     const toggle = open => {
       panel.hidden = !open;
       button.setAttribute('aria-expanded', String(open));
-      if (open) this.fillPanel(panel);
+      if (!open) return;
+      this.fillPanel(panel);
+      this.placePanel(button, panel);
     };
     this.closePanel = () => { if (!panel.hidden) toggle(false); };
     on(button, 'click', () => toggle(panel.hidden));
@@ -301,6 +317,15 @@ export class HistoryChartWidget {
       this.updateChart();
       this.markPresets(panel);
     });
+  }
+
+  /** The list stays inside the window: above the button when there is more room, and never taller than it. */
+  placePanel(button, panel) {
+    const box = button.getBoundingClientRect();
+    const header = this.closeFull ? 0 : Math.max(0, document.querySelector('.terminal-header')?.getBoundingClientRect().bottom || 0);
+    const below = window.innerHeight - box.bottom - 12, above = box.top - header - 12, up = below < 300 && above > below;
+    panel.classList.toggle('is-up', up);
+    panel.style.maxHeight = `${Math.min(300, up ? above : below)}px`;
   }
 
   fillPanel(panel) {
@@ -370,6 +395,8 @@ export class HistoryChartWidget {
     plot.classList.toggle('is-ranked', ranked);
     plot.style.setProperty('--rows', this.lines.length);
     this.ranked = ranked;
+    this.stacked = !ranked && PHONE.matches;
+    plot.classList.toggle('is-stacked', this.stacked);
     this.hovered = null;
     const problem = !window.Chart ? 'The chart could not load. Reload the page.'
       : !this.lines.length ? 'Choose items to see their history.' : !this.times.length ? 'No history yet.' : '';
@@ -408,6 +435,7 @@ export class HistoryChartWidget {
         row.title = meta.name;
         row.style.setProperty('--line', meta.color);
         row.innerHTML = `<i></i>${this.icon(code, meta)}<span>${renderItemName(meta)}</span><b></b><small></small>`;
+        row.querySelector('img').onload = () => { if (this.stacked) this.chartInstance?.draw(); };
       }
       return [code, row];
     }));
@@ -419,18 +447,18 @@ export class HistoryChartWidget {
   /** A logarithmic axis has no zero, its bottom stands for it. */
   endOf(scale, value) { return scale.getPixelForValue(this.logRange ? Math.max(value, scale.min) : value); }
 
-  /** Puts every button next to its place in the plot. Runs after each layout of the chart. */
+  /** Puts every button next to its place in the plot, or only the picture when the buttons are above it. Runs after each layout of the chart. */
   placeRows(chart) {
     const { top, bottom } = chart.chartArea, count = this.lines.length;
     const height = this.ranked ? (bottom - top) / count : ROW;
     const centers = this.ranked
       ? this.lines.map((_, i) => top + height * (i + 0.5))
-      : spreadLabels(this.lines.map(l => l.last == null ? bottom : this.endOf(chart.scales.y, l.last)), ROW, top, bottom);
+      : spreadLabels(this.lines.map(l => l.last == null ? bottom : this.endOf(chart.scales.y, l.last)), this.stacked ? MARK : ROW, top, bottom);
     this.lines.forEach((line, i) => {
       line.y = centers[i];
       const { style } = this.rows.get(line.code);
-      style.top = `${centers[i] - height / 2}px`;
-      style.height = `${height}px`;
+      style.top = this.stacked ? '' : `${centers[i] - height / 2}px`;
+      style.height = this.stacked ? '' : `${height}px`;
     });
   }
 
@@ -561,10 +589,12 @@ export class HistoryChartWidget {
         font: { family: 'Inter, sans-serif', size: 11 }, callback: v => this.axisText(v),
       },
     };
+    const padding = { top: 16, right: this.stacked ? MARK + 8 : LINK };
     this.mountEl.querySelector('canvas').setAttribute('aria-label', `${this.title}, ${this.metric.label}: ${this.lines.length} items`);
     if (this.chartInstance) {
       this.chartInstance.data.datasets = datasets;
       this.chartInstance.options.scales = { x, y };
+      this.chartInstance.options.layout.padding = padding;
       return; // paint() follows and updates once
     }
     this.chartInstance = new window.Chart(this.mountEl.querySelector('canvas').getContext('2d'), {
@@ -575,7 +605,7 @@ export class HistoryChartWidget {
         responsive: true,
         maintainAspectRatio: false,
         events: [], // The widget follows the pointer itself
-        layout: { padding: { top: 16, right: LINK } },
+        layout: { padding },
         plugins: { legend: { display: false }, tooltip: { enabled: false } },
         scales: { x, y },
       },
@@ -589,12 +619,23 @@ export class HistoryChartWidget {
   }
 
   drawLinks({ ctx, chartArea: area, scales }) {
-    for (const { last, y, link } of this.lines) {
-      if (last != null && y != null) this.stroke(ctx, link, [], [[area.right, this.endOf(scales.y, last)], [area.right + LINK, y]]);
+    for (const { code, last, y, link } of this.lines) {
+      if (last == null || y == null) continue;
+      this.stroke(ctx, link, [], [[area.right, this.endOf(scales.y, last)], [area.right + (this.stacked ? 7 : LINK), y]]);
+      if (this.stacked) this.drawMark(ctx, this.rows.get(code), area.right + 8, y - MARK / 2);
     }
     if (this.cursor == null) return;
     const x = scales.x.getPixelForValue(this.cursor);
     this.stroke(ctx, 'rgba(214,222,239,.55)', [], [[x, area.top], [x, area.bottom]]);
+  }
+
+  drawMark(ctx, row, x, y) {
+    const img = row.querySelector('img');
+    if (!img.complete || !img.naturalWidth) return;
+    ctx.save();
+    ctx.globalAlpha = row.classList.contains('is-dim') ? 0.3 : 1;
+    ctx.drawImage(img, x, y, MARK, MARK);
+    ctx.restore();
   }
 
   stroke(ctx, color, dash, [from, to]) {

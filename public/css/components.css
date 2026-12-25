@@ -332,6 +332,16 @@
   display: none;
 }
 
+@media (max-width: 600px) {
+  .item-name-full {
+    display: none;
+  }
+
+  .item-name-short {
+    display: inline;
+  }
+}
+
 .item-sub-line {
   display: flex;
   align-items: center;
@@ -1364,14 +1374,6 @@ a.entity-name-link:hover {
 
   .item-name-line {
     font-size: max(11px,0.8rem);
-  }
-
-  .item-name-full {
-    display: none;
-  }
-
-  .item-name-short {
-    display: inline;
   }
 
   .metric-primary {

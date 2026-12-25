@@ -2,7 +2,7 @@ import { store } from '../store.js';
 import { escapeHtml, renderItemName } from '../utils/format.js';
 import { WIDE, keepPlace, observeOnce, refreshHistory, renderKeepingFocus, syncParams } from '../utils/dom.js';
 import { HistoryChartWidget } from './historyChart.js';
-import { fitOwnHistory, ownHistory } from './ownHistory.js';
+import { ownHeight, ownHistory } from './ownHistory.js';
 
 /**
  * A table of items with details and a history chart. Profitability, Order Book, Trades and Companies share it.
@@ -10,7 +10,7 @@ import { fitOwnHistory, ownHistory } from './ownHistory.js';
  * The chart is below the table. On a wide screen the History tab of the details brings it up next to the table.
  * Until a row is picked, the wide screen shows the first one, unless the user has closed the details.
  * The chosen item, `store.state.item`, is the same on all of these screens.
- * With ownChart() the wide screen also shows the recent history of that item under its details.
+ * With ownChart() the details start with the recent history of that item.
  *
  * A subclass sets the fields below and writes items(), getSortedCodes(), columns(), renderCells() and renderDetails().
  */
@@ -43,7 +43,10 @@ export class ItemTableView {
       if (!this.wide.matches && this.selected) this.openRows().add(this.selected);
       this.redraw();
     });
-    window.addEventListener('resize', () => this.fillOwn());
+    window.addEventListener('resize', () => {
+      this.ownFit = null;
+      if (this.wide.matches) this.fillOwn();
+    });
     mountEl?.addEventListener('click', e => {
       if (e.target.closest(`#${this.historyId}`)) return;
       this.onClick(e.target);
@@ -298,7 +301,7 @@ export class ItemTableView {
   }
 
   renderDrawer(code, item) {
-    return `${this.renderDetails(code, item)}<div class="side-links">${this.links(code)}</div>`;
+    return `${this.ownBox(code)}${this.renderDetails(code, item)}<div class="side-links">${this.links(code)}</div>`;
   }
 
   /** The name, prices and links of the chosen item stay on top of its details. */
@@ -318,7 +321,7 @@ export class ItemTableView {
     side.querySelector('.side-head').innerHTML = code ? `${this.sideTitle(code, item)}<span class="side-row">
       ${this.historyMount ? `<span class="segments" role="group" aria-label="View">${tab('details', 'Details')}${tab('history', 'History')}</span>` : ''}
       <span class="side-links">${this.links(code)}</span></span><button type="button" class="side-close" data-close-side title="Close (Esc)" aria-label="Close details">✕</button>` : '';
-    body.innerHTML = code && !history ? this.renderDetails(code, item) + (this.ownChart() ? '<div class="own-history"></div>' : '') : '';
+    body.innerHTML = code && !history ? this.ownBox(code) + this.renderDetails(code, item) : '';
     body.hidden = history;
     side.classList.toggle('has-chart', history);
     this.placeHistory(side, history);
@@ -328,14 +331,27 @@ export class ItemTableView {
 
   /** Options of ownHistory(), or null for a screen without that chart. */
   ownChart() { return null; }
-  get ownBox() { return this.mountEl?.querySelector('.side:not([hidden]) .own-history'); }
+  ownBox(code) { return this.ownChart() ? `<div class="own-history" data-own="${escapeHtml(code)}"></div>` : ''; }
+  /** One in the card of a wide screen, else one in every open row. */
+  get ownBoxes() { return [...this.mountEl?.querySelectorAll('.own-history') || []]; }
+
+  /** The details of the same item can grow when a list is opened, its chart keeps the height. */
+  fitOwn(box) {
+    if (this.ownFit?.code !== box.dataset.own) {
+      const height = ownHeight(box);
+      if (!height) return false;
+      this.ownFit = { code: box.dataset.own, height };
+    }
+    box.style.setProperty('--own', `${this.ownFit.height}px`);
+    return true;
+  }
 
   /** Both charts read the same file. Without it the details stay as they are. */
   fillOwn() {
-    const box = this.ownBox, history = store.cache.get(this.historyFile);
-    if (!box || !fitOwnHistory(box)) return;
-    if (history) ownHistory(box, history, this.current, this.ownChart());
-    else store.fetchSlice(this.historyFile).then(() => { if (box.isConnected) this.fillOwn(); }, () => { box.hidden = true; });
+    const boxes = this.ownBoxes.filter(box => !box.closest('.side') || this.fitOwn(box)), history = store.cache.get(this.historyFile);
+    if (!boxes.length) return;
+    if (history) boxes.forEach(box => ownHistory(box, history, box.dataset.own, this.ownChart()));
+    else store.fetchSlice(this.historyFile).then(() => { if (boxes[0].isConnected) this.fillOwn(); }, () => boxes.forEach(box => { box.hidden = true; }));
   }
 
   /** One chart: in the card while its History tab is open, else below the table. */
@@ -358,6 +374,25 @@ export class ItemTableView {
     this.shown = this.signature();
   }
 
+  /** From the chart of one item to the chart of all of them. */
+  showAll(code) {
+    if (this.wide.matches) {
+      this.showTab('history');
+      this.mountEl.querySelector('[data-side-tab=history]').focus({ preventScroll: true });
+      return;
+    }
+    this.selected = code; // Other rows can be open too
+    this.followChart();
+    this.syncUrl();
+    this.showHistory();
+  }
+
+  async showHistory() {
+    const mount = this.historyMount;
+    if (!this.chartWidget) await this.loadChart();
+    if (mount.isConnected) (mount.querySelector('.chart-panel') || mount).scrollIntoView({ block: 'start' });
+  }
+
   /** `screens` are the other places to look at the same item. */
   itemLinks(code, screens) {
     const item = encodeURIComponent(code), made = store.getItemMeta(code).pp > 0;
@@ -376,10 +411,7 @@ export class ItemTableView {
     else if (mine) this.setMine(mine.dataset.mine === '1', mine);
     else if (tab) this.showTab(tab.dataset.sideTab, tab);
     else if (target.closest('[data-close-side]')) this.close();
-    else if (target.closest('[data-own-all]')) {
-      this.showTab('history');
-      this.mountEl.querySelector('[data-side-tab=history]').focus({ preventScroll: true });
-    }
+    else if (target.closest('[data-own-all]')) this.showAll(target.closest('.own-history').dataset.own);
     else if (row) this.toggle(row.getAttribute(`data-${this.rowAttr}`), row);
     else return false;
     return true;
@@ -395,11 +427,10 @@ export class ItemTableView {
 
   refreshChart() {
     this.stopHistory?.();
-    const own = this.ownBox;
     this.stopHistory = refreshHistory(store, this.historyFile, this.historyMount, history => {
       if (this.chartWidget?.historyData !== history) this.chartWidget?.refreshData(history);
       this.fillOwn();
-    }, { minTs: this.data.timestamp, now: !!own && !own.hidden });
+    }, { minTs: this.data.timestamp, now: this.ownBoxes.some(box => !box.hidden) });
   }
 
   setupLazyChart() {

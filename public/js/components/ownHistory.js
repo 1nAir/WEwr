@@ -2,7 +2,7 @@ import { buildLinearTimeTicks } from '../utils/format.js';
 import { lineGap, linePath, niceTicks, priceDomain } from '../utils/series.js';
 
 const DAY = 86400, W = 1000, H = 100; // The drawing stretches to its box, the texts are outside of it
-const FRAME = 68, LOW = 76, HIGH = 190; // Everything around the plot, and the limits of its height, px
+const FRAME = 68, LOW = 96, HIGH = 190; // Everything around the plot, and the limits of its height, px
 const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' });
 const date = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' });
 const moment = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -17,23 +17,22 @@ export function ownPoints(history, code, keys, span = DAY) {
 }
 
 /**
- * Gives the chart the free height between the details and the bottom of the window.
- * The box stays hidden when there is too little of it, and then nothing is loaded.
+ * Height of the plot on a wide screen: what the details leave free in the window.
+ * With long details it is the lowest one and the card scrolls. Null while the card is not on screen.
  */
-export function fitOwnHistory(box) {
+export function ownHeight(box) {
   const side = box.closest('.side');
-  if (!side.getClientRects().length) return false;
+  if (!side.getClientRects().length) return null;
   box.hidden = true;
   const top = side.parentElement.getBoundingClientRect().top + window.scrollY;
   const used = side.scrollHeight + side.offsetHeight - side.clientHeight;
   const room = Math.floor(window.innerHeight - 10 - top - used - 12 - FRAME); // 12 is the gap above the box
-  box.hidden = room < LOW;
-  box.style.setProperty('--own', `${Math.min(HIGH, room)}px`);
-  return !box.hidden;
+  box.hidden = false;
+  return Math.max(LOW, Math.min(HIGH, room));
 }
 
 /**
- * The recent history of one item, under its details. All items are on the big chart.
+ * The recent history of one item, above its details. All items are on the big chart.
  * `lines` are { key, tone, label }, one or two of them. `format` writes a value, `tick(value, digits)` an axis label.
  */
 export function ownHistory(box, history, code, { title, lines, span = DAY, format, tick = (v, digits) => v.toFixed(Math.max(3, digits)) }) {
@@ -44,7 +43,7 @@ export function ownHistory(box, history, code, { title, lines, span = DAY, forma
   const [lo, hi] = priceDomain(rows.flat()), pad = (hi - lo) * 0.06, low = lo - pad, high = hi + pad;
   const x = t => (t - from) / (to - from) * W, y = v => (high - v) / (high - low) * H;
   const { ticks, digits } = niceTicks(lo, hi, 4);
-  const marks = buildLinearTimeTicks(from, to, 6).filter(t => x(t.value) > 40 && x(t.value) < W - 40);
+  const marks = buildLinearTimeTicks(from, to, box.clientWidth < 340 ? 4 : 6).filter(t => x(t.value) > 40 && x(t.value) < W - 40);
   box.innerHTML = `<div class="own-head"><b>${title}</b><span class="own-values"></span>
       <button type="button" class="quiet" data-own-all>All items →</button></div>
     <div class="own-plot" role="img" aria-label="${title}"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">
@@ -55,6 +54,7 @@ export function ownHistory(box, history, code, { title, lines, span = DAY, forma
   const plot = box.querySelector('.own-plot'), svg = plot.querySelector('svg'), line = plot.querySelector('i'), values = box.querySelector('.own-values');
   const show = i => {
     line.hidden = i == null;
+    box.classList.toggle('is-moment', i != null);
     if (i != null) line.style.left = `${x(times[i]) / W * svg.clientWidth}px`;
     const texts = lines.map((l, n) => {
       const value = i == null ? '' : Number.isFinite(rows[n][i]) ? format(rows[n][i]) : '—';
@@ -66,7 +66,17 @@ export function ownHistory(box, history, code, { title, lines, span = DAY, forma
     const at = from + (e.clientX - svg.getBoundingClientRect().left) / svg.clientWidth * (to - from);
     show(times.reduce((best, t, i) => Math.abs(t - at) < Math.abs(times[best] - at) ? i : best, 0));
   };
-  plot.onpointermove = plot.onpointerdown = track;
-  plot.onpointerleave = () => show(null);
+  // After a touch the value stays until the next one somewhere else
+  const clear = e => {
+    if (plot.contains(e.target)) return;
+    document.removeEventListener('pointerdown', clear);
+    show(null);
+  };
+  plot.onpointermove = track;
+  plot.onpointerdown = e => {
+    track(e);
+    if (e.pointerType !== 'mouse') document.addEventListener('pointerdown', clear);
+  };
+  plot.onpointerleave = e => { if (e.pointerType === 'mouse') show(null); };
   show(null);
 }
