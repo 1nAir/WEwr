@@ -73,10 +73,12 @@ export function signalPlot(root, data, code, horizon, hours, { selected = null, 
     // Arrows stand on the price where a strong signal began, the longest ones first when they do not all fit
     const arrows = [];
     for (const s of strongStarts(zones, row['m' + key], phases, from).sort((a, b) => b.length - a.length)) {
-      const mid = mids[lower(times, s.ts)], at = Math.min(right - 10, Math.max(left + 10, x(s.ts)));
+      // Old samples are thinned, so the signal keeps its own price
+      const mid = ok(s.mid) ? s.mid : mids[lower(times, s.ts)], at = Math.min(right - 10, Math.max(left + 10, x(s.ts)));
       if (!ok(mid) || arrows.some(other => Math.abs(other.at - at) < ARROWS)) continue;
-      const up = s.tier > 0, level = y(mid), below = level + 20;
-      arrows.push({ at, x: x(s.ts), y: level, tier: s.tier, text: up && below < bottom ? below : Math.max(12, level - 10) });
+      const level = y(mid), above = level - 10, below = level + 20;
+      const under = s.tier > 0 ? below < bottom : above < 12;
+      arrows.push({ at, x: x(s.ts), y: level, tier: s.tier, text: under ? below : above });
     }
     const spread = band && domain ? spreadShape(times, band, x, y, reach, gaps) : '';
     const label = end - from <= 26 * 3600 ? hour : day;

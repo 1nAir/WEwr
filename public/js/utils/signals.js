@@ -49,11 +49,11 @@ export function strongStarts(zones, marks, phases, from) {
   for (const [a, b, tier] of zones) {
     if (Math.abs(tier) !== 2) continue;
     const phase = phases.find(p => a >= p.from && a <= p.to);
-    const key = starts ? starts.findLast(m => m[0] <= a && m[0] >= (phase?.from ?? a))?.[0] : phase?.from;
+    const mark = starts?.findLast(m => m[0] <= a && m[0] >= (phase?.from ?? a)), key = starts ? mark?.[0] : phase?.from;
     if (key == null) continue;
     const known = found.get(key);
     if (known) known.length = Math.max(known.length, b - a);
-    else found.set(key, { ts: starts ? key : a, tier, length: b - a });
+    else found.set(key, { ts: starts ? key : a, tier, length: b - a, mid: mark?.[3] });
   }
   return [...found.values()].filter(s => s.ts >= from);
 }

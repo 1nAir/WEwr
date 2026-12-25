@@ -97,7 +97,7 @@ export const GUIDE_CONTENT = {
       <div>Moves are measured from Mid, halfway between Bid and Ask. Strong starts at the first double arrow and is counted separately. Signals with a gap in price data are left out.</div>
       <div><strong>Usually</strong>: the same check started every two hours, with or without a signal, in windows of about the same length.</div>
     </details>`,
-  events: `<p>Signal changes over the last 24 hours. Important shows strong signals, their end, reversals, new signals that lasted, and volume spikes. For all items it leaves out signals where the room to profit is low now. Your items and a chosen item keep them. Every change shows each arrow change.</p>
+  events: `<p>Signal changes over the last 24 hours. Important shows strong signals, their end, reversals, new signals that lasted, and volume spikes. For all items it leaves out items with low room to profit, volume spikes stay. Your items and a chosen item keep them. Every change shows each arrow change.</p>
     <details class="guide-formulas"><summary>Formulas</summary>
       <div>A new regular signal is important when it held for an hour or is still the latest change for that item and model.</div>
       <div>A volume spike means the last hour was at least 3× the 24h hourly average and at least 5,000 ₿.</div>

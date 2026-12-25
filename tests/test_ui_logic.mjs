@@ -568,6 +568,7 @@ try {
   const strong = (list, from = 0) => strongStarts(zones, list, phasesOf(zones), from).map(s => [s.ts, s.tier, s.length]);
   assert.deepEqual(strong(marks), [[1200, -2, 3000], [90000, 2, 600]]);
   assert.deepEqual(strong(null), [[1200, -2, 3000], [90000, 2, 600]], 'The watchlist has no marks');
+  assert.deepEqual(strongStarts(zones, [[1200, 1, -2, 1.5]], phasesOf(zones), 0)[0].mid, 1.5, 'Thinned samples do not move the start');
   assert.deepEqual(strong(marks, 1201), [[90000, 2, 600]], 'It began before the left edge');
   assert.deepEqual(strong([marks[0], marks[2]]), [], 'The beginning is unknown');
   assert.deepEqual(strong(marks.slice(0, 3)), [[1200, -2, 3000]], 'An earlier signal does not lend its start');

@@ -156,9 +156,10 @@ export class InsightsView {
     const { horizon, item } = this.state;
     // Own and chosen items keep everything: a signal with low room still helps to time a sale or a purchase
     const everything = item !== 'all_items' || scope === 'favorites';
-    const low = (code, h) => !everything && roomNow(this.rooms?.[code]?.room)?.['level_' + h] === 0;
+    // The room of the whole day, the same as in the Room column of Signals
+    const low = code => !everything && roomNow(this.rooms?.[code]?.room)?.level_24h === 0;
     return (kind === 'important' ? importantEvents(this.data.events)
-      .map(e => ({ ...e, changes: e.changes.filter(c => !low(e.item, c.horizon)) })) : this.data.events)
+      .map(e => ({ ...e, changes: low(e.item) ? [] : e.changes })) : this.data.events)
       .filter(e => item !== 'all_items' ? e.item === item : scope === 'all' || store.prefs.favorites.includes(e.item))
       .map(e => ({ ...e, changes: e.changes.filter(c => horizon === 'all' || c.horizon === horizon) }))
       .filter(e => e.changes.length || e.hot_vol);
