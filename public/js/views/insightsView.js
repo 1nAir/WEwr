@@ -1,5 +1,5 @@
 import { store } from '../store.js';
-import { insightFiles, latestMid } from '../contracts.js';
+import { insightFiles, latestMid, roomNow } from '../contracts.js';
 import { aggregate, details, importantEvents, singleStep, usually } from '../utils/insights.js';
 import { keepPlace } from '../utils/dom.js';
 import { itemMenu } from '../components/itemMenu.js';
@@ -72,7 +72,8 @@ export class InsightsView {
   }
 
   async init() {
-    this.data = await store.fetchSlice(insightFiles[this.key] + '.json');
+    const [data] = await Promise.all([store.fetchSlice(insightFiles[this.key] + '.json'), this.loadRooms()]);
+    this.data = data;
     if (this.isEvents) {
       if (store.eventsDefaultScope || !this.state.scope) {
         Object.assign(this.state, { scope: store.prefs.favorites.length ? 'favorites' : 'all', item: 'all_items' });
@@ -82,9 +83,17 @@ export class InsightsView {
     this.render();
   }
 
+  /** Events say nothing about room to profit. Without it every important event stays. */
+  async loadRooms() {
+    if (!this.isEvents) return;
+    try { this.rooms = (await store.fetchSlice('analytics.json')).items; } catch { /* Keeps the last known one */ }
+  }
+
   refresh(data) {
     this.data = data;
     keepPlace(this.root, () => this.render());
+    // Room changes slowly, so the newer one waits for the next render
+    if (this.isEvents) store.replaceSlice('analytics.json').then(() => this.loadRooms());
   }
 
   render() {
@@ -145,7 +154,11 @@ export class InsightsView {
   /** Lines on screen: one entry per item and snapshot, one line per model or volume spike. */
   selection(kind = this.state.kind, scope = this.state.scope) {
     const { horizon, item } = this.state;
-    return (kind === 'important' ? importantEvents(this.data.events) : this.data.events)
+    // Own and chosen items keep everything: a signal with low room still helps to time a sale or a purchase
+    const everything = item !== 'all_items' || scope === 'favorites';
+    const low = (code, h) => !everything && roomNow(this.rooms?.[code]?.room)?.['level_' + h] === 0;
+    return (kind === 'important' ? importantEvents(this.data.events)
+      .map(e => ({ ...e, changes: e.changes.filter(c => !low(e.item, c.horizon)) })) : this.data.events)
       .filter(e => item !== 'all_items' ? e.item === item : scope === 'all' || store.prefs.favorites.includes(e.item))
       .map(e => ({ ...e, changes: e.changes.filter(c => horizon === 'all' || c.horizon === horizon) }))
       .filter(e => e.changes.length || e.hot_vol);

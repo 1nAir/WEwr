@@ -150,7 +150,7 @@ summary::-webkit-details-marker { display:none; }
 .history-plot, .price-view { position:relative; }
 .history-plot > .signal-plot, .price-view > .signal-plot { position:absolute; inset:0; }
 .signal-plot text { fill:#8b98b0; font:500 11px var(--font-sans); font-variant-numeric:tabular-nums; }
-.signal-plot text.up, .signal-plot text.down { fill:#34d399; font-size:12px; font-weight:800; }
+.signal-plot text.up, .signal-plot text.down { fill:#34d399; font-size:12px; font-weight:800; paint-order:stroke; stroke:#0d121d; stroke-width:3px; pointer-events:none; }
 .signal-plot text.down { fill:#fb7185; }
 .signal-plot:focus-visible { outline:2px solid var(--accent-primary-hover); outline-offset:2px; border-radius:6px; }
 .sig-chart { display:flex; flex-direction:column; gap:8px; padding:12px; }
@@ -182,6 +182,7 @@ summary::-webkit-details-marker { display:none; }
 .sig-readout { min-height:20px; justify-content:space-between; font-size:13px; color:var(--text-secondary); font-variant-numeric:tabular-nums; }
 .sig-readout span b:not([class]) { color:var(--text-primary); }
 .sig-readout > b { min-width:26px; text-align:right; }
+@media (max-width:350px) { .sig-chart .sig-readout { font-size:11.5px; gap:5px; } }
 .sig-chart .history-plot { height:270px; margin:0; overflow:hidden; }
 .sig-range { justify-content:space-between; flex-wrap:wrap; }
 .sig-range .segments { flex:1 1 280px; max-width:340px; }
@@ -311,6 +312,8 @@ summary::-webkit-details-marker { display:none; }
 .signals-table .change-entry { padding:6px; }
 .signal-details { display:grid; gap:12px; padding:12px; font-size:13px; }
 .signals-table .drawer-row > td { padding:0; }
+.terminal-table.signals-table .group-row > th { position:static; padding:8px 12px; background:#121b2d; color:var(--text-secondary); font-weight:500; white-space:normal; }
+.signals-table .group-row b { color:var(--text-primary); }
 .signal-levels { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; }
 .signal-levels > div { flex:1 1 250px; }
 .signal-levels p { color:var(--text-primary); line-height:1.5; }

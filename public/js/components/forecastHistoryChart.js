@@ -6,7 +6,7 @@ import { WIDE, refocus, syncParams } from '../utils/dom.js';
 import { escapeHtml } from '../utils/format.js';
 import { midText, tierArrow, tierWord } from '../utils/series.js';
 import {
-  PERIODS, describeSignal, findMark, periodFor, rowsFor, signalCounter, signalList, stamp, stepSignal, verdictOf,
+  PERIODS, describeSignal, findMark, periodFor, rowsFor, signalCounter, signalList, spreadText, stamp, stepSignal, verdictOf,
 } from '../utils/signals.js';
 
 const tone = tier => tier > 0 ? 'text-buy' : tier < 0 ? 'text-sell' : 'text-muted';
@@ -186,11 +186,11 @@ export class ForecastHistoryChart {
     if (!this.mark) this.renderResult();
   }
 
-  readout({ ts, missing, mid, tier }) {
+  readout({ ts, missing, mid, ticks, tier }) {
     const box = this.mountEl.querySelector('.sig-readout');
     const [time, price, signal] = box.children;
     time.textContent = stamp(ts);
-    price.innerHTML = missing ? 'No data at this time' : `Price <b>${midText(mid)}</b>`;
+    price.innerHTML = missing ? 'No data at this time' : `Price <b>${midText(mid)}</b>${spreadText(mid, ticks)}`;
     signal.className = tone(tier);
     signal.textContent = missing || tier == null ? '' : tierArrow(tier);
     signal.title = missing || tier == null ? '' : tierWord(tier);

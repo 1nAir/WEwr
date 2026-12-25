@@ -133,7 +133,17 @@ class Paths(unittest.TestCase):
         self.assertEqual(history["gaps"], [])
         self.assertEqual(history["items"]["steel"]["mg"], [1])
         self.assertEqual(history["items"]["lead"]["mg"], [])
+        self.assertEqual(len(history["items"]["lead"]["w"]), len(history["labels"]))
         self.assertEqual(len(history["items"]["steel"]["z6"]), 2)
+
+    def test_spread(self):
+        log = series([0, 0, 0, 0])
+        row = log["items"]["steel"]
+        row["best_bid"][:] = [1.0, 1.001, None, 0.102]
+        row["best_ask"][:] = [1.02, 1.0, 1.0, 0.103]
+        history = {"labels": log["labels"], "items": {}}
+        paths.build(log, history)
+        self.assertEqual(history["items"]["steel"]["w"], [20, 0, None, 1])
 
     def test_pressure(self):
         log = series([0, 1, 0, 0])

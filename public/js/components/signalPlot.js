@@ -1,6 +1,7 @@
 import { buildLinearTimeTicks } from '../utils/format.js';
 import { lineGap, linePath, niceTicks, priceDomain, tierArrow, tierWord, midText } from '../utils/series.js';
-import { phaseAt, phaseOf, phasesOf, signalHills, startAt, stamp, strongStretches, zonesOf } from '../utils/signals.js';
+import { phaseAt, phaseOf, phasesOf, signalHills, spreadBand, startAt, stamp, strongStarts, zonesOf } from '../utils/signals.js';
+import { spreadRow } from '../contracts.js';
 
 const ok = Number.isFinite;
 const hue = sign => sign > 0 ? '#34d399' : '#fb7185';
@@ -14,6 +15,16 @@ function lower(a, t) {
   let l = 0, r = a.length;
   while (l < r) { const m = (l + r) >> 1; if (a[m] < t) l = m + 1; else r = m; }
   return l;
+}
+
+/** Between Bid and Ask: a faint fill, Ask red and Bid green like everywhere else. */
+function spreadShape(times, { bid, ask }, x, y, reach, gaps) {
+  const top = linePath(times, ask, x, y, reach, gaps), bottom = linePath(times, bid, x, y, reach, gaps);
+  const at = (values, i) => `${px(x(times[i]))} ${px(y(values[i]))}`;
+  const area = top.segments.filter(s => s.length > 1).map(s =>
+    `M${s.map(i => at(ask, i)).join('L')}L${[...s].reverse().map(i => at(bid, i)).join('L')}Z`).join('');
+  const edge = (d, color) => `<path d="${d}" fill="none" stroke="${color}" stroke-linejoin="round" opacity=".65"/>`;
+  return `<g data-spread><path d="${area}" fill="#cbd5e1" opacity=".07"/>${edge(top.d, '#fb7185')}${edge(bottom.d, '#34d399')}</g>`;
 }
 
 /**
@@ -35,7 +46,8 @@ export function signalPlot(root, data, code, horizon, hours, { selected = null, 
   const marks = row['m' + key] || [];
   const zones = row['z' + key] || zonesOf(all, row['t' + key], new Set(data.gaps));
   const phases = phasesOf(zones);
-  const domain = priceDomain(mids);
+  const ticks = spreadRow(row, all.length)?.slice(start), band = ticks && spreadBand(times, mids, ticks);
+  const domain = priceDomain(band ? [...mids, ...band.bid, ...band.ask] : mids);
   let cursor = last, moved = false, size = '', geo = null, svg = null, hidden = false;
 
   const home = () => {
@@ -48,37 +60,41 @@ export function signalPlot(root, data, code, horizon, hours, { selected = null, 
     const w = Math.max(200, root.clientWidth), height = Math.max(150, root.clientHeight);
     size = w + 'x' + height;
     const narrow = w < 520;
-    const { ticks, digits } = domain ? niceTicks(...domain, narrow ? 3 : 4) : { ticks: [], digits: 2 };
-    const gutter = Math.max(40, 8 + 6.4 * Math.max(0, ...ticks.map(t => t.toFixed(digits).length)));
+    const { ticks: levels, digits } = domain ? niceTicks(...domain, narrow ? 3 : 4) : { ticks: [], digits: 2 };
+    const gutter = Math.max(40, 8 + 6.4 * Math.max(0, ...levels.map(t => t.toFixed(digits).length)));
     const left = 2, right = w - gutter, bottom = height - DATES - LANE - SPACE, middle = height - DATES - LANE / 2;
     const x = t => left + (right - left) * (t - from) / Math.max(1, end - from);
     const y = v => TOP + (bottom - TOP) * (domain[1] - v) / (domain[1] - domain[0]);
     const price = domain ? linePath(times, mids, x, y, reach, gaps) : { d: '', dots: [] };
-    const band = (a, b) => `x="${px(x(Math.max(from, a)))}" width="${px(Math.max(1, x(Math.max(from, b)) - x(Math.max(from, a))))}"`;
+    const stretch = (a, b) => `x="${px(x(Math.max(from, a)))}" width="${px(Math.max(1, x(Math.max(from, b)) - x(Math.max(from, a))))}"`;
     const dates = buildLinearTimeTicks(from, end, narrow ? 4 : 7).map(t => t.value)
       .filter(t => x(t) > left + 14 && x(t) < right - 8);
     const strong = zones.filter(z => Math.abs(z[2]) === 2 && z[1] >= from);
-    // One pair of arrows for each strong signal, the longest ones first when they do not all fit
+    // Arrows stand on the price where a strong signal began, the longest ones first when they do not all fit
     const arrows = [];
-    for (const z of strongStretches(zones, marks, phases, from).sort((a, b) => (b.to - b.from) - (a.to - a.from))) {
-      const at = Math.min(right - 10, Math.max(left + 10, x((z.from + z.to) / 2)));
-      if (arrows.every(other => Math.abs(other.at - at) >= ARROWS)) arrows.push({ at, tier: z.tier });
+    for (const s of strongStarts(zones, row['m' + key], phases, from).sort((a, b) => b.length - a.length)) {
+      const mid = mids[lower(times, s.ts)], at = Math.min(right - 10, Math.max(left + 10, x(s.ts)));
+      if (!ok(mid) || arrows.some(other => Math.abs(other.at - at) < ARROWS)) continue;
+      const up = s.tier > 0, level = y(mid), below = level + 20;
+      arrows.push({ at, x: x(s.ts), y: level, tier: s.tier, text: up && below < bottom ? below : Math.max(12, level - 10) });
     }
+    const spread = band && domain ? spreadShape(times, band, x, y, reach, gaps) : '';
     const label = end - from <= 26 * 3600 ? hour : day;
     geo = { x, y, left, right, bottom, middle, width: w, height };
     root.innerHTML = `<svg class="signal-plot" viewBox="0 0 ${w} ${height}" width="${w}" height="${height}" role="slider" tabindex="0"
         aria-label="Price and signal over time" aria-valuemin="0" aria-valuemax="${last}">
-      ${strong.map(z => `<rect ${band(z[0], z[1])} y="0" height="${bottom}" fill="${hue(z[2])}" opacity=".13"/>`).join('')}
+      ${strong.map(z => `<rect ${stretch(z[0], z[1])} y="0" height="${bottom}" fill="${hue(z[2])}" opacity=".13"/>`).join('')}
       <rect data-hover y="0" height="${height - DATES}" fill="#beb6ff" opacity=".1" width="0"/>
       <rect data-phase y="0" height="${height - DATES}" fill="#beb6ff" opacity=".14" width="0"/>
-      ${ticks.map(t => `<path d="M${left} ${px(y(t))}H${right}" stroke="#fff" opacity=".07"/><text x="${w}" y="${px(y(t) + 4)}" text-anchor="end">${t.toFixed(digits)}</text>`).join('')}
+      ${levels.map(t => `<path d="M${left} ${px(y(t))}H${right}" stroke="#fff" opacity=".07"/><text x="${w}" y="${px(y(t) + 4)}" text-anchor="end">${t.toFixed(digits)}</text>`).join('')}
       <path d="M${left} ${middle}H${right}" stroke="#fff" opacity=".22"/>
       ${signalHills(times, scores, zones, { x, middle, half: LANE / 2 - 1, reach, gaps })}
-      ${arrows.map(({ at, tier }) =>
-        `<text class="${tier > 0 ? 'up' : 'down'}" x="${px(at)}" y="${tier > 0 ? middle + 14 : middle - 6}" text-anchor="middle">${tierArrow(tier)}</text>`).join('')}
       <text x="${w}" y="${middle + 4}" text-anchor="end">signal</text>
+      ${spread}
       <path d="${price.d}" fill="none" stroke="#e6eefc" stroke-width="1.7" stroke-linejoin="round"/>
       ${price.dots.map(([a, b]) => `<circle cx="${px(a)}" cy="${px(b)}" r="2" fill="#e6eefc"/>`).join('')}
+      ${arrows.map(a => `<circle cx="${px(a.x)}" cy="${px(a.y)}" r="3.5" fill="#0d121d" stroke="${hue(a.tier)}" stroke-width="2"/>
+        <text class="${a.tier > 0 ? 'up' : 'down'}" x="${px(a.at)}" y="${px(a.text)}" text-anchor="middle">${tierArrow(a.tier)}</text>`).join('')}
       ${domain ? '' : `<text x="${(left + right) / 2}" y="${bottom / 2}" text-anchor="middle">No price data in this range</text>`}
       ${dates.map(t => `<text x="${px(x(t))}" y="${height - 4}" text-anchor="middle">${label.format(t * 1000)}</text>`).join('')}
       <path data-pick stroke="#a5b4fc" stroke-dasharray="4 3" pointer-events="none"/>
@@ -119,7 +135,7 @@ export function signalPlot(root, data, code, horizon, hours, { selected = null, 
     const tier = missing ? null : tiers[cursor];
     svg.setAttribute('aria-valuenow', cursor);
     svg.setAttribute('aria-valuetext', stamp(ts) + (missing ? ', no data at this time' : `, price ${midText(mids[cursor])}, ${ok(tier) ? tierWord(tier) : 'no signal data'}`));
-    onCursor?.({ ts, missing, mid: missing ? null : mids[cursor], tier, index: cursor, live: cursor === last && at == null });
+    onCursor?.({ ts, missing, mid: missing ? null : mids[cursor], ticks: missing ? null : ticks?.[cursor], tier, index: cursor, live: cursor === last && at == null });
   }
 
   const rest = () => { const i = home(); show(i, true); };

@@ -46,6 +46,8 @@ export const fadeCell = v => Array.isArray(v?.f) && v.f.length === 5 && v.f.ever
 /** Room to profit of one item now, from analytics.json. */
 export const roomNow = r => object(r) && Number.isFinite(r.spread_pct) && ['24h', '6h'].every(h =>
   Number.isFinite(r['move_' + h]) && [0, 1, 2].includes(r['level_' + h])) ? r : null;
+/** Spread of every sample in ticks, from analytics_history.json. Without it the chart has no band. */
+export const spreadRow = (row, n) => Array.isArray(row?.w) && row.w.length === n && row.w.every(v => v === null || integer(v)) ? row.w : null;
 export const latestMid = (d, code) => {
   const mid = object(d.latest_mid) ? d.latest_mid[code] : null;
   return Number.isFinite(mid) && mid > 0 ? mid : null;

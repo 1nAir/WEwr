@@ -40,18 +40,52 @@ export function zonesOf(times, tiers, gaps = new Set()) {
 }
 
 /**
- * One stretch for each strong signal: the longest of its zones after `from`. A level that drops to one arrow
- * and comes back is still the same signal. Without marks the phases tell signals apart.
+ * Where each strong signal began, and how long its longest strong stretch was. A level that drops to one arrow
+ * and comes back is still the same signal. Without marks (null) the phases tell signals apart, and with marks
+ * a stretch that has none is left out: its beginning is not known.
  */
-export function strongStretches(zones, marks, phases, from) {
-  const starts = marks.filter(m => m[1] === 1), found = new Map();
+export function strongStarts(zones, marks, phases, from) {
+  const starts = marks?.filter(m => m[1] === 1), found = new Map();
   for (const [a, b, tier] of zones) {
-    if (Math.abs(tier) !== 2 || b < from) continue;
-    const key = starts.findLast(m => m[0] <= a)?.[0] ?? phases.find(p => a >= p.from && a <= p.to)?.from;
-    const zone = { from: Math.max(from, a), to: b, tier }, known = found.get(key);
-    if (!known || zone.to - zone.from > known.to - known.from) found.set(key, zone);
+    if (Math.abs(tier) !== 2) continue;
+    const phase = phases.find(p => a >= p.from && a <= p.to);
+    const key = starts ? starts.findLast(m => m[0] <= a && m[0] >= (phase?.from ?? a))?.[0] : phase?.from;
+    if (key == null) continue;
+    const known = found.get(key);
+    if (known) known.length = Math.max(known.length, b - a);
+    else found.set(key, { ts: starts ? key : a, tier, length: b - a });
   }
-  return [...found.values()];
+  return [...found.values()].filter(s => s.ts >= from);
+}
+
+const median = a => a.sort((x, y) => x - y)[a.length >> 1];
+const average = a => a.reduce((x, y) => x + y, 0) / a.length;
+
+/**
+ * Bid and Ask around the price, calm enough to read: the median of two hours, then the average of one.
+ * The window is in time, so sparse old samples stay as they are.
+ */
+export function spreadBand(times, mids, ticks) {
+  const around = (values, reach, pick) => {
+    let a = 0, b = 0;
+    return values.map((v, i) => {
+      while (times[a] < times[i] - reach) a++;
+      while (b < times.length && times[b] <= times[i] + reach) b++;
+      return v === null ? null : pick(values.slice(a, b).filter(Number.isFinite));
+    });
+  };
+  const side = sign => {
+    const raw = mids.map((m, i) => Number.isFinite(m) && Number.isFinite(ticks[i]) ? m + sign * ticks[i] / 2000 : null);
+    return around(around(raw, 3600, median), 1800, average);
+  };
+  return { bid: side(-1), ask: side(1) };
+}
+
+/** The spread of one sample in percent, next to its price. */
+export function spreadText(mid, ticks) {
+  if (!Number.isFinite(mid) || !Number.isFinite(ticks) || mid <= 0) return '';
+  const pct = ticks / 10 / mid;
+  return ` · spread ${pct > 0 && pct < 0.095 ? pct.toFixed(2) : pct.toFixed(1)}%`;
 }
 
 const STRENGTH = { 2: '#34d399', 1: '#1f7f63', '-1': '#9b4152', '-2': '#fb7185' };
