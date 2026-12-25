@@ -2375,8 +2375,9 @@ class Storage:
             "production_lines": config.PRODUCTION_LINES,
         }
         results = forecast_results.build(forecast_log, analytics_history_payload, analytics_payload)
-        from src import signal_paths
-        which, performance = signal_paths.build(forecast_log, analytics_history_payload)
+        from src import signal_paths, signal_room
+        which, performance = signal_paths.build(forecast_log, analytics_history_payload, sig_hist)
+        signal_room.attach(analytics_payload, sig_hist, signal_paths.HOURS)
         watch = views.build_watchlist_history(forecast_log, sig_hist or {}, analytics_history_payload)
         for filename, payload in (("analytics_which_way", which), ("signal_performance", performance),
                                   ("watchlist_history", watch)):

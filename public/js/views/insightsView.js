@@ -1,10 +1,11 @@
 import { store } from '../store.js';
 import { insightFiles, latestMid } from '../contracts.js';
-import { aggregate, importantEvents, singleStep, usually } from '../utils/insights.js';
+import { aggregate, details, importantEvents, singleStep, usually } from '../utils/insights.js';
 import { keepPlace } from '../utils/dom.js';
 import { itemMenu } from '../components/itemMenu.js';
 import { escapeHtml } from '../utils/format.js';
 import { tierWord } from '../utils/series.js';
+import { ROOMS, roomIcon } from '../utils/signals.js';
 
 export { aggregate };
 
@@ -94,19 +95,25 @@ export class InsightsView {
 
   results() {
     const { data, state } = this, { period, item, side, strength, horizon, threshold, open = [] } = state;
-    const block = data.periods[period], limit = `±${data.thresholds[threshold] / 10}%`;
+    const block = data.periods[period], move = `${data.thresholds[threshold] / 10}%`, limit = `±${move}`;
     const keys = Object.keys(block.items).sort((a, b) => name(a).localeCompare(name(b)));
     const favorite = k => store.prefs.favorites.includes(k);
     const mine = keys.filter(favorite);
     const sum = aggregate(data, state, strength), { n, pending, missing } = sum || { n: 0 };
     const usual = sum && usually(data, state, strength);
+    const { rooms, fade } = n ? details(data, state, strength) : {};
     const title = escapeHtml(GROUPS[item] || store.getItemMeta(item).name);
     const changed = [item !== 'all_items' && title, side !== 'both' && SIDES[side], String(threshold) !== '4' && limit, period !== '30d' && PERIODS[period]].filter(Boolean);
-    const rows = [['worked', 'Enough to profit after the spread', 'with'], ['right', 'Right direction, but less than the spread', 'right'],
+    const rows = [['worked', `Enough to profit, ${move} or more after the spread`, 'with'], ['right', 'Right direction, but less than that', 'right'],
       ['against', 'Only against the signal', 'against'], ['flat', `Stayed within ${limit}`, '']];
-    const bar = ([key, label, cls]) => `<div class="way-bar ${cls}"><div><span>${label}</span><b>${Math.round(100 * sum[key] / n)}%</b>
-        ${usual ? `<small>usually ${Math.round(usual[key])}%</small>` : ''}</div>
-      <div class="way-track"><i style="width:${100 * sum[key] / n}%"></i>${usual ? `<u style="left:${usual[key]}%"></u>` : ''}</div></div>`;
+    const bar = (label, value, common, cls = 'with') => `<div class="way-bar ${cls}"><div><span>${label}</span><b>${Math.round(value)}%</b>
+        ${common == null ? '' : `<small>usually ${Math.round(common)}%</small>`}</div>
+      <div class="way-track"><i style="width:${value}%"></i>${common == null ? '' : `<u style="left:${common}%"></u>`}</div></div>`;
+    const more = !n ? '' : `${rooms ? `<h3>Chance to profit by room</h3><p>Room: how much the price usually moves against the spread</p>
+        ${[2, 1, 0].filter(i => rooms[i]).map(i => bar(`${roomIcon(i)} ${ROOMS[i]} · ${rooms[i].n} ${rooms[i].n === 1 ? 'signal' : 'signals'}`, rooms[i].worked, rooms[i].usual)).join('')}` : ''}
+      ${fade ? `<h3>Without guessing the best moment</h3><p>The trade is made when the signal fades</p>
+        ${bar('Own goods: sold or bought later at a better price', fade.own, fade.usualOwn)}
+        ${bar('Bought and sold: in profit after the spread', fade.round, fade.usualRound)}` : ''}`;
     const mid = keys.includes(item) ? latestMid(data, item) ?? store.cache.get('summary.json')?.items?.[item]?.mid : null;
     const panel = (id, label, body) => `<details data-panel="${id}" ${open.includes(id) ? 'open' : ''}><summary>${label}</summary>${body}</details>`;
     return `<section class="review-panel way">
@@ -114,7 +121,8 @@ export class InsightsView {
       <p>${title}${side === 'both' ? '' : ` · ${SIDES[side]} only`} · ${shortDay(block.coverage_start_ts)} – ${shortDay(block.coverage_end_ts)} · ${n} ${n === 1 ? 'signal' : 'signals'}${n && n < 30 ? ' <span class="sample">Small sample</span>' : ''}</p>
       <div class="way-top">${segments('horizon', [['6h', '6h'], ['24h', '24h']], horizon, 'Signal model')}
         ${segments('strength', [['regular', 'Regular'], ['strong', 'Strong']], strength, 'Signal strength')}</div>
-      ${n ? `${rows.map(bar).join('')}
+      ${n ? `${rows.map(([key, label, cls]) => bar(label, 100 * sum[key] / n, usual?.[key], cls)).join('')}
+        ${more}
         ${usual ? '<p class="way-key"><u></u>Usually: the same items at any time, signal or not</p>' : ''}
         ${singleStep(mid, data.thresholds[threshold] / 1000) ? `<p class="way-note">For low-priced items ${limit} is a single price step</p>` : ''}`
     : !sum ? '<p>Results appear after the next update.</p>' : '<p>No completed signals for this selection.</p><button type="button" class="action" data-broaden>Show all items and dates</button>'}
@@ -128,7 +136,9 @@ export class InsightsView {
         ${rows.map(([key, label]) => `<div class="perf-row"><span>${label}</span><span>${sum[key]} of ${n} · ${(100 * sum[key] / n).toFixed(1)}%</span></div>`).join('')}</div>` : ''}
         ${sum ? `<p>${pending} still open · ${missing} without full data · Model since ${date(Number(data.model_version))}${block.retention_limited ? ' · Limited by retention' : ''}</p>` : ''}
         <p>While a signal is on, it repeats its forecast with every update. So it is judged from its start until ${horizon} after it faded. A move against it before that is not a failure yet, and a turn after a good move does not spoil the result.</p>
-        <p>“Enough to profit” means the price moved with the signal by ${limit.slice(1)} or more, held for two updates in a row, and you could buy at Ask and later sell at Bid for more, or sell and buy back for less. It shows that there was a chance, not that everyone caught the best moment. Order size and any fees are not included.</p>
+        <p>“Enough to profit” means you could buy at Ask and later sell at Bid ${move} higher, or sell and buy back ${move} lower, at prices held for two updates in a row. It shows that there was a chance, not that everyone caught the best moment. Order size and any fees are not included.</p>
+        <p>Room is the average price move over ${horizon} in the 7 days before the signal, divided by the spread at its start. Below 1 is low, from 2 is high. It does not tell the direction. Signals of items with too little history have no room.</p>
+        <p>“Without guessing” starts one update after the signal and ends when it fades. Own goods are sold later on a Bull signal and bought later on a Bear signal, on the same side of the order book. The price move filter does not change these two lines.</p>
         <p>For cheap items one price step can be as large as the spread, so a profit there needs your own orders. Regular starts at one arrow, Strong at two arrows or the first upgrade. They are counted separately and may overlap.</p>`)}</section>`;
   }
 

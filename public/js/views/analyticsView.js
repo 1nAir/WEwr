@@ -1,6 +1,7 @@
 import { ForecastHistoryChart } from '../components/forecastHistoryChart.js';
 import { store } from '../store.js';
-import { PERIODS, levelText, readPref } from '../utils/signals.js';
+import { roomNow } from '../contracts.js';
+import { PERIODS, ROOMS, levelText, readPref, roomIcon } from '../utils/signals.js';
 import { shortAge, tierArrow, tierWord } from '../utils/series.js';
 import { WIDE, keepPlace, refreshHistory, syncParams } from '../utils/dom.js';
 import {
@@ -192,7 +193,7 @@ export class AnalyticsView {
       </div>`;
     }).join('');
     return `<tr tabindex="0" ${this.rowState(expanded)} data-an-row="${escapeHtml(it.code)}">
-      <td colspan="4"><div class="change-entry">
+      <td colspan="5"><div class="change-entry">
         <div class="product-cell"><span class="expand-caret">▶</span>
           <img src="assets/${escapeHtml(it.code)}.webp" alt="" class="item-icon" />
           ${renderItemName(meta)}
@@ -271,7 +272,8 @@ export class AnalyticsView {
         <div class="signal-filters" role="group" aria-label="Filter signals"></div>
         <div class="table-card"><table class="terminal-table signals-table">
           <thead><tr><th>Item</th>${sortable('score_6h', '6h', 'For timing an order')}${sortable('score_24h', '24h', 'For the day ahead')}
-            ${sortable('vol_spike_x', 'Vol 1h', 'Last hour against the 24h hourly average')}</tr></thead>
+            <th title="Room to profit in 24h: how much the price usually moves against the spread">Room</th>
+            ${sortable('vol_spike_x', 'Vol<small> 1h</small>', 'Last hour against the 24h hourly average')}</tr></thead>
           <tbody></tbody></table></div></div>
       <div class="signals-side"><div id="analytics-history-chart-mount"></div>
         <div class="signal-details" hidden></div></div></div>`;
@@ -353,11 +355,23 @@ export class AnalyticsView {
     return `<span class="signal-cell" title="${tierWord(f.tier)}"><b class="${tone(f.tier)}">${tierArrow(f.tier)}</b> ${shortAge(f.tier_age_sec, f.tier_age_lower_bound)}</span>`;
   }
 
+  /** Is the usual move larger than the spread? The strength of a signal does not tell this. */
+  renderRoom(it) {
+    const room = roomNow(it.room);
+    if (!room) return '';
+    const day = room.level_24h, short = room.level_6h;
+    const advice = ['Better for timing your own sale or purchase than for a quick trade.', 'A quick trade needs a good moment.', 'The usual move is well above the spread.'][day];
+    const signal = level(it.forecast_6h) || level(it.forecast_24h);
+    return `<div class="room-note">${roomIcon(day)} <b>Room to profit: ${ROOMS[day]}</b>${short === day ? '' : ` in 24h, ${ROOMS[short]} in 6h`}
+      <p>Usually moves ${room.move_24h.toFixed(1)}% in 24h and ${room.move_6h.toFixed(1)}% in 6h. The spread${room.order ? ' for 1,000 ₿' : ''} is ${room.spread_pct.toFixed(1)}%.${signal ? ' ' + advice : ''}</p></div>`;
+  }
+
   renderRow(it, meta, expanded) {
     const code = escapeHtml(it.code);
     return `<tr tabindex="0" ${this.rowState(expanded)} data-an-row="${code}">
       <td><div class="signal-item"><span class="expand-caret">▶</span><img src="assets/${code}.webp" alt="" width="22" height="22" loading="lazy"><span>${escapeHtml(meta.name)}</span></div></td>
       <td>${this.renderSignalCell(it.forecast_6h)}</td><td>${this.renderSignalCell(it.forecast_24h)}</td>
+      <td>${roomNow(it.room) ? roomIcon(it.room.level_24h) : '<span class="text-muted">—</span>'}</td>
       <td class="${it.is_hot_anomaly ? 'text-btc' : ''}">${Number.isFinite(it.vol_spike_x) ? it.vol_spike_x.toFixed(1) + '×' : '—'}</td></tr>`;
   }
 
@@ -367,8 +381,8 @@ export class AnalyticsView {
     tbody.innerHTML = items.map(it => {
       const meta = store.getItemMeta(it.code), expanded = !this.wide.matches && this.expandedItems.has(it.code);
       return (this.filter === 'changed' ? this.renderChangeRow(it, meta, expanded) : this.renderRow(it, meta, expanded)) +
-        (expanded ? `<tr class="drawer-row"><td colspan="4"><div class="signal-details">${this.renderDetails(it, meta)}</div></td></tr>` : '');
-    }).join('') || '<tr><td colspan="4" class="text-muted signals-empty">No items here right now.</td></tr>';
+        (expanded ? `<tr class="drawer-row"><td colspan="5"><div class="signal-details">${this.renderDetails(it, meta)}</div></td></tr>` : '');
+    }).join('') || '<tr><td colspan="5" class="text-muted signals-empty">No items here right now.</td></tr>';
     tbody.querySelectorAll('[data-an-row]').forEach(row => row.addEventListener('click', () => {
       const code = row.dataset.anRow;
       if (this.wide.matches) {
@@ -516,6 +530,7 @@ export class AnalyticsView {
       <div class="factor-bars-list">${this.renderFactorBars(bars)}</div></div>`;
     return `<div class="signal-levels"><div><p><b>24h</b> ${levelText(it.forecast_24h)}</p><p><b>6h</b> ${levelText(it.forecast_6h)}</p></div>
         <a class="action" data-history="${escapeHtml(it.code)}" href="#analytics/signals?item=${code}&horizon=${this.chartState.horizon}">Signal history</a></div>
+      ${this.renderRoom(it)}
       <div class="signal-facts">
         ${fact('Bid · Ask', `<b class="text-buy">${formatPrice(it.best_bid)}</b> · <b class="text-sell">${formatPrice(it.best_ask)}</b> · ${formatSpreadPct(it.best_bid, it.best_ask, it.spread_pct)}`)}
         ${fact('Buy pressure', share(it.bp_h1))}

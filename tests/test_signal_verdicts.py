@@ -2,6 +2,7 @@ import unittest
 from random import Random
 
 from src import signal_paths as paths
+from src import signal_room as room
 from src import signal_verdicts as sv
 
 HOUR = 6  # Samples in an hour
@@ -68,7 +69,8 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(self.result(3, [1950, 2000])[0], "flat", "One snapshot is not enough")
         self.assertEqual(self.result(3, [2100, 2000])[0], "flat", "The same for a move against")
         self.assertEqual(self.result(3, [1985] * 3, spread=20)[0], "right", "The spread took it")
-        self.assertEqual(self.result(3, [1975] * 3, spread=20)[0], "worked")
+        self.assertEqual(self.result(3, [1970] * 3, spread=20)[0], "worked", "0.503% after the spread")
+        self.assertEqual(self.result(3, [1971] * 3, spread=20)[0], "right", "0.45% after the spread")
         self.assertEqual(self.result(3, [1980] * 3, spread=20)[0], "right", "Break even is no profit")
 
     def test_directions_mirror(self):
@@ -111,7 +113,7 @@ class Verdicts(unittest.TestCase):
         for count, rows in ((30, {1: [[20, 5, 5]] * 12}), (60, {1: [[7, 13, 40]] * 12}), (70, {1: [[1, 26, 43]] * 12})):
             cell = sv.empty_cell()
             for _ in range(300):
-                sv.add(cell, (0, 21600, 9, 0, True, None), 21600, 1, [(count, rows)] * len(sv.EXTRA))
+                sv.add(cell, (0, 21600, 9, 0, 12, None, None), 21600, 1, [(count, rows)] * len(sv.EXTRA))
             sv.finish(cell)
             for row, source in zip(cell["u"], rows[1]):
                 self.assertLessEqual(sum(row), 300 + 0.001)
@@ -141,7 +143,7 @@ class Verdicts(unittest.TestCase):
             pairs = [(ticks[j], ticks[j + 1]) for j in range(i + 1, n - 1) if ts[j + 1] <= end]
             ahead = any(min(sign * (p - m) for p in x) * 200 >= m for x in pairs)
             back = any(min(-sign * (p - m) for p in x) * 200 >= m for x in pairs)
-            net = any(min(sign * (p - first) - 4 for p in x) > 0 for x in pairs)
+            net = any(min(sign * (p - first) - 4 for p in x) * 200 >= first for x in pairs)
             return 0 if ahead and net else 1 if ahead else 2 if back else 3
 
         for side, sign in (("bull", 1), ("bear", -1)):
@@ -169,6 +171,84 @@ class Verdicts(unittest.TestCase):
                 self.assertEqual(cell["t"][sv.DEFAULT], got[:3])
                 for a, b in zip(cell["u"][sv.DEFAULT], expected):
                     self.assertAlmostEqual(a, b, delta=0.01)
+
+    def test_trade_when_the_signal_faded(self):
+        # On for 5 samples: 1990 at the fade, a spread of 6 takes less than the move
+        cell = bear(5, [2000] + [1990] * 10, spread=6)[0]["bear"]["regular"]["v"]
+        self.assertEqual(cell["f"][:2], [1, 1])
+        cell = bear(5, [2000] + [1990] * 10, spread=20)[0]["bear"]["regular"]["v"]
+        self.assertEqual(cell["f"][:2], [1, 0], "Better to buy later, but no profit for a round trip")
+        cell = bear(5, [2000] + [2010] * 10, spread=6)[0]["bear"]["regular"]["v"]
+        self.assertEqual(cell["f"][:2], [0, 0])
+
+    def test_fade_in_the_newest_snapshot(self):
+        for on in (1, 5):
+            cell = bear(on, [1990] * on, tail=1)[0]["bear"]["regular"]["v"]
+            self.assertEqual(cell["c"], [0, 1, 0])
+            self.assertNotIn("f", cell)
+
+    def test_rooms_add_up(self):
+        rnd = Random(9)
+        n, price, tiers, ticks = 1500, 2000, [0], []
+        for _ in range(n):
+            price += rnd.choice((-9, -3, 0, 0, 3, 9)) - (price - 2000) // 60
+            ticks.append(price)
+        while len(tiers) < n:
+            tiers += [rnd.choice((-2, -1, 0, 0, 1, 2))] * rnd.randrange(1, 30)
+        log = log_of(tiers[:n], ticks, spread=8)
+        cells, _, records = run(log)
+        ts, first = log["labels"], log["labels"][0]
+
+        def brute(t):
+            moves = []
+            for i in range(0, n, 6):
+                if t - 7 * 86400 <= ts[i] and ts[i] + 21600 <= t:
+                    moves.append(abs(100 * (ticks[i + 36] / ticks[i] - 1)))
+            return sum(moves) / len(moves) if len(moves) >= 20 else None
+
+        moves = room.Moves(ts, ticks, 21600)
+        self.assertIsNone(moves.at(first + 20 * 3600), "Too little history")
+        for r in records:
+            self.assertAlmostEqual(moves.at(r[0]) or 0, brute(r[0]) or 0, places=9)
+        for side, sign in (("bull", 1), ("bear", -1)):
+            for strength, kind in (("regular", "reg"), ("strong", "str")):
+                cell = cells[side][strength]["v"]
+                done = [r for r in records if r[1] == kind and r[2] * sign > 0 and brute(r[0])]
+                boxes = [b for b in cell["r"] if b]
+                self.assertLessEqual(sum(b[0] for b in boxes), len(done))
+                self.assertGreater(sum(b[0] for b in boxes), 2)
+                for level in range(12):
+                    self.assertLessEqual(sum(b[1][level] for b in boxes), cell["t"][level][0])
+                for b in boxes:
+                    self.assertTrue(all(0 <= u <= b[0] + 0.001 for u in b[2]))
+
+    def test_levels(self):
+        self.assertEqual([room.level(m, 1) for m in (None, 0.99, 1, 1.99, 2)], [None, 0, 1, 1, 2])
+        self.assertAlmostEqual(room.spread(1990, 2010), 1)
+        self.assertEqual(room.spread(2000, 2000), room.NARROWEST)
+
+    def test_past_prices_reach_the_first_signals(self):
+        prices = {"labels": list(range(0, 10000, 600)), "items": {"steel": {}}}
+        count = len(prices["labels"])
+        prices["items"]["steel"] = {"best_bid": [2] * count, "best_ask": [2.002] * count}
+        ts, mids = room.with_past([9000, 9600], [1, 1], prices, "steel")
+        self.assertEqual((ts[-3:], mids[-3:]), ([8400, 9000, 9600], [4002, 1, 1]))
+        self.assertEqual(room.with_past([9000], [1], None, "steel"), ([9000], [1]))
+
+    def test_room_now(self):
+        labels = [600 * i for i in range(300)]
+        # 1% up and back every 6 hours
+        bid = [2 if i // 36 % 2 else 2.02 for i in range(300)]
+        item = {"best_bid": bid, "best_ask": [b + 0.002 for b in bid], "vwap_bid_1k": [None] * 299 + [bid[-1] - 0.009],
+                "vwap_ask_1k": [None] * 299 + [bid[-1] + 0.011]}
+        analytics = {"items": {"steel": {}, "iron": {}}}
+        room.attach(analytics, {"labels": labels, "items": {"steel": item}}, paths.HOURS)
+        now = analytics["items"]["steel"]["room"]
+        self.assertAlmostEqual(now["spread_pct"], 1, delta=0.02, msg="The spread of a 1,000 coin order")
+        self.assertEqual(now["order"], 1000)
+        self.assertAlmostEqual(now["move_6h"], 1, delta=0.05)
+        self.assertEqual(now["level_6h"], room.level(now["move_6h"], now["spread_pct"]))
+        self.assertIsNone(analytics["items"]["iron"]["room"])
 
 
 if __name__ == "__main__":

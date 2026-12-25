@@ -35,6 +35,16 @@ const shares = (rows, limit, ok) => Array.isArray(rows) && rows.length === 12 &&
   Array.isArray(r) && r.length === 3 && r.every(ok) && r[0] + r[1] + r[2] <= limit + 0.01);
 export const verdictCell = v => object(v) && Array.isArray(v.c) && v.c.length === 3 && v.c.every(integer) &&
   (!v.c[0] || (shares(v.t, v.c[0], integer) && (v.u == null || shares(v.u, v.c[0], n => Number.isFinite(n) && n >= 0))));
+const positive = n => Number.isFinite(n) && n >= 0;
+/** The signals of a cell by room to profit: low, medium, high. Each is null or [signals, 12 worked, 12 usually]. */
+export const roomCell = v => Array.isArray(v?.r) && v.r.length === 3 && v.r.every(b => b === null || (Array.isArray(b) && b.length === 3 &&
+  integer(b[0]) && Array.isArray(b[1]) && b[1].length === 12 && b[1].every(n => integer(n) && n <= b[0]) &&
+  (b[2] === null || (Array.isArray(b[2]) && b[2].length === 12 && b[2].every(positive))))) ? v.r : null;
+/** A trade made when the signal faded: own side better, round trip paid, and both usually. */
+export const fadeCell = v => Array.isArray(v?.f) && v.f.length === 4 && v.f.every((n, i) => (i > 1 && n === null) || positive(n)) ? v.f : null;
+/** Room to profit of one item now, from analytics.json. */
+export const roomNow = r => object(r) && Number.isFinite(r.spread_pct) && ['24h', '6h'].every(h =>
+  Number.isFinite(r['move_' + h]) && [0, 1, 2].includes(r['level_' + h])) ? r : null;
 export const latestMid = (d, code) => {
   const mid = object(d.latest_mid) ? d.latest_mid[code] : null;
   return Number.isFinite(mid) && mid > 0 ? mid : null;

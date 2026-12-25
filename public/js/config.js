@@ -76,20 +76,23 @@ export const GUIDE_CONTENT = {
     </div>
   `,
   favorites: `<p>Each card shows the price, its change over the chosen range and how both signals lean. The hills below the price are the 24h signal: grey is no signal, dim colour is regular, bright is strong. Open a card for the chart, buy pressure and the time needed to clear the walls. Bid is what buyers offer now, Ask is what sellers want. Your choice of items stays on this device.</p>`,
-  signals: `<p>Arrows show where the order book and production lean. One arrow is a regular signal, two are strong. On the chart the hills below the price show the same: grey is no signal, dim colour is regular, bright is strong. The time next to them is how long that level has held. 6h is for timing an order, 24h for the day ahead. Vol 1h compares the last hour with the daily average. Open an item to see why.</p>
+  signals: `<p>Arrows show where the order book and production lean. One arrow is a regular signal, two are strong. On the chart the hills below the price show the same: grey is no signal, dim colour is regular, bright is strong. The time next to them is how long that level has held. 6h is for timing an order, 24h for the day ahead. Room shows how much the price usually moves in 24h against the spread: with low room even a right signal rarely pays for a quick trade. Vol 1h compares the last hour with the daily average. Open an item to see why.</p>
     <details class="guide-formulas"><summary>Formulas</summary>
       <div><strong>24h signal</strong>: Buy Pressure against its last 72 hours, 24h order flow, distance from the 7-day average, 3-day production change and relative margin.</div>
       <div><strong>6h signal</strong>: Buy Pressure (<code>H = 1%</code>), Depth balance (<code>H = 1%</code> minus <code>H = 5%</code>), Buy Pressure against its last 72 hours and 6h order flow.</div>
       <div><strong>Buy Pressure</strong>: share of bids in the order book. An order loses half its weight for each 1% away from the best price.</div>
       <div><strong>Wall</strong>: orders near the best price, half weight for each 2% (<code>H = 2%</code>). Time to clear divides the wall by the average hourly volume of the last 24 hours.</div>
+      <div><strong>Room to profit</strong>: the average price move over 24h or 6h in the last 7 days, divided by the spread of a 1,000 ₿ order. Below 1 is low, from 2 is high. It does not tell the direction.</div>
       <div><strong>Hot volume</strong>: the last hour is at least 3× the average and at least 5,000 ₿.</div>
       <div>Each factor is compared with its 30-day group average. Cases and Scraps have no production data, so their 24h signal is less reliable.</div>
     </details>`,
   results: `<p>For every past signal we check whether it gave a chance to profit. A signal is judged from its first arrow until 6 or 24 hours after it faded. The white mark shows how often the same items do this at any time. Green well above the mark means the signal helped.</p>
     <details class="guide-formulas"><summary>Formulas</summary>
-      <div><strong>Enough to profit</strong>: the price moved with the signal by the chosen limit, held for two updates in a row, and covered the spread at market prices. It is the best moment in hindsight, not a promised profit.</div>
-      <div><strong>Right direction</strong>: the move was large enough, but the spread took it all. Your own orders could still help.</div>
+      <div><strong>Enough to profit</strong>: a trade at market prices could make the chosen limit or more after the spread, at prices held for two updates in a row. It is the best moment in hindsight, not a promised profit.</div>
+      <div><strong>Right direction</strong>: the move was large enough, but the spread left less than the limit. Your own orders could still help.</div>
       <div><strong>Only against</strong>: the price never moved with the signal by the limit, but did move against it.</div>
+      <div><strong>Room</strong>: the average price move in the 7 days before the signal, divided by the spread at its start. Below 1 is low, from 2 is high.</div>
+      <div><strong>Without guessing</strong>: a trade that starts one update after the signal and ends when it fades.</div>
       <div>Moves are measured from Mid, halfway between Bid and Ask. Strong starts at the first double arrow and is counted separately. Signals with a gap in price data are left out.</div>
       <div><strong>Usually</strong>: the same check started every two hours, with or without a signal, in windows of about the same length.</div>
     </details>`,

@@ -1,5 +1,5 @@
 /** Counting for Results and Events. No DOM. */
-import { verdictCell } from '../contracts.js';
+import { fadeCell, roomCell, verdictCell } from '../contracts.js';
 
 function cellsOf(data, { item, period, horizon, side }) {
   const items = data.periods[period].items;
@@ -41,6 +41,37 @@ export function usually(data, state, strength) {
   if (!n) return null;
   for (const key of RESULTS) sum[key] *= 100 / n;
   return { ...sum, flat: 100 - sum.worked - sum.right - sum.against };
+}
+
+/**
+ * What the file knows beyond the verdicts: the share that worked by room to profit, and trades made when the signal faded.
+ * Shares are in percent. A part is null when the file does not have it, `usual` when there is too little to compare with.
+ */
+export function details(data, state, strength) {
+  const rooms = [0, 1, 2].map(() => ({ n: 0, worked: 0, usual: 0 })), sum = [0, 0, 0, 0];
+  let n = 0, room = true, fade = true;
+  for (const { cell, sides } of cellsOf(data, state)) for (const side of sides) {
+    const v = cell[side][strength].v;
+    if (!v?.c[0]) continue;
+    n += v.c[0];
+    const f = fadeCell(v);
+    if (f) f.forEach((x, i) => { sum[i] = x === null || sum[i] === null ? null : sum[i] + x; }); else fade = false;
+    if (!v.r) continue; // Signals of the first day, their items had no history yet
+    const boxes = roomCell(v);
+    if (!boxes) { room = false; continue; }
+    boxes.forEach((box, i) => {
+      if (!box) return;
+      const total = rooms[i];
+      total.n += box[0];
+      total.worked += box[1][state.threshold];
+      total.usual = box[2] && total.usual !== null ? total.usual + box[2][state.threshold] : null;
+    });
+  }
+  const share = (x, of) => x === null ? null : 100 * x / of;
+  return {
+    rooms: room && rooms.some(r => r.n) ? rooms.map(r => r.n ? { n: r.n, worked: share(r.worked, r.n), usual: share(r.usual, r.n) } : null) : null,
+    fade: fade && n ? { own: share(sum[0], n), round: share(sum[1], n), usualOwn: share(sum[2], n), usualRound: share(sum[3], n) } : null,
+  };
 }
 
 /** One tick of Bid or Ask already moves the middle price by almost the whole threshold. */

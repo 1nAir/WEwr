@@ -4,7 +4,7 @@ from bisect import bisect_left, bisect_right
 from itertools import accumulate
 from math import isfinite
 
-from src import config, signal_verdicts
+from src import config, signal_room, signal_verdicts
 
 LIMITS = (1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 15, 20)
 RAW = ["iron", "lead", "wood", "limestone", "grain", "coca", "petroleum"]
@@ -297,7 +297,8 @@ def usual(ts, mids, faults, lower, starts):
     }
 
 
-def build(log, history):
+def build(log, history, prices=None):
+    """prices are signal_history, they give the days before the log to the room of its first signals."""
     ts = log.get("labels") or []
     ww = dict(
         **header(log),
@@ -351,7 +352,10 @@ def build(log, history):
         }
         starts = [p["coverage_start_ts"] for p in ww["periods"].values()]
         common = usual(ts, mids, fault_lists, lower, starts)
+        later = signal_verdicts.usual_later(quotes, starts)
+        past = signal_room.with_past(ts, mids, prices, code)
         for h, seconds in HOURS.items():
+            moves = signal_room.Moves(*past, seconds)
             tiers = v["tier_" + h]
             events, zones = scans[h][:2]
             faults = fault_lists[h]
@@ -364,13 +368,15 @@ def build(log, history):
             verdicts = perf["verdicts"][code][h] = []
             typical = signal_verdicts.usual(quotes, starts, seconds)
             periods = []
-            for p, cell, windows in zip(ww["periods"].values(), common[h], typical):
+            for p, cell, windows, at_fade in zip(
+                ww["periods"].values(), common[h], typical, later
+            ):
                 dest = p["items"].setdefault(code, {})[h] = {
                     side: {"regular": bucket(), "strong": bucket()}
                     for side in ("bull", "bear")
                 }
                 dest["usual"] = cell
-                periods.append((p["coverage_start_ts"], dest, windows))
+                periods.append((p["coverage_start_ts"], dest, windows, at_fade))
             for i, k, parent in events:
                 if k == 3:
                     continue
@@ -387,23 +393,34 @@ def build(log, history):
                 verdicts.append(judged[-1] if judged else None)
                 if k == 2 or ts[i] < lower:
                     continue
+                room = (
+                    signal_room.level(
+                        moves.at(ts[i]),
+                        signal_room.spread(quotes.sell[i], quotes.buy[i]),
+                    )
+                    if mids[i]
+                    else None
+                )
                 cells = [
                     (
                         dest["bull" if tiers[i] > 0 else "bear"][
                             "strong" if k else "regular"
                         ],
                         windows,
+                        at_fade,
                     )
-                    for start, dest, windows in periods
+                    for start, dest, windows, at_fade in periods
                     if ts[i] >= start
                 ]
-                for cell, windows in cells:
+                for cell, windows, at_fade in cells:
                     signal_verdicts.add(
                         cell.setdefault("v", signal_verdicts.empty_cell()),
                         judged,
                         seconds,
                         1 if tiers[i] > 0 else -1,
                         windows,
+                        at_fade,
+                        room,
                     )
                     cell["c"][state] += 1
                     if state:
@@ -417,7 +434,7 @@ def build(log, history):
                                 row[2] += 1
                         elif y:
                             row[1] += 1
-            for _, dest, _ in periods:
+            for _, dest, _, _ in periods:
                 for side in ("bull", "bear"):
                     for cell in dest[side].values():
                         signal_verdicts.finish(cell.get("v"))
