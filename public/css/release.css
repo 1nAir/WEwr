@@ -182,7 +182,7 @@ summary::-webkit-details-marker { display:none; }
 .sig-readout { min-height:20px; justify-content:space-between; font-size:13px; color:var(--text-secondary); font-variant-numeric:tabular-nums; }
 .sig-readout span b:not([class]) { color:var(--text-primary); }
 .sig-readout > b { min-width:26px; text-align:right; }
-@media (max-width:350px) { .sig-chart .sig-readout { font-size:11.5px; gap:5px; } }
+@media (max-width:350px) { .sig-chart .sig-readout { font-size:11px; gap:4px; white-space:nowrap; } .sig-chart .sig-readout > b { min-width:18px; } }
 .sig-chart .history-plot { height:270px; margin:0; overflow:hidden; }
 .sig-range { justify-content:space-between; flex-wrap:wrap; }
 .sig-range .segments { flex:1 1 280px; max-width:340px; }

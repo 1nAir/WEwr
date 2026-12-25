@@ -81,10 +81,11 @@ export function spreadBand(times, mids, ticks) {
   return { bid: side(-1), ask: side(1) };
 }
 
-/** The spread of one sample in percent, next to its price. */
+/** The spread of one sample in percent, next to its price. This is HTML. */
 export function spreadText(mid, ticks) {
   if (!Number.isFinite(mid) || !Number.isFinite(ticks) || mid <= 0) return '';
   const pct = ticks / 10 / mid;
+  if (pct > 0 && pct < 0.005) return ' · spread &lt;0.01%';
   return ` · spread ${pct > 0 && pct < 0.095 ? pct.toFixed(2) : pct.toFixed(1)}%`;
 }
 
