@@ -216,7 +216,9 @@ export class ForecastHistoryChart {
 
   renderResult(html = '') {
     const panel = this.mountEl.querySelector('.sig-result');
-    panel.innerHTML = this.lost ? '<p>Signal details unavailable</p>' : html;
+    // A volume spike links to a moment without a signal
+    const lost = this.historyData.labels.includes(this.lost) ? 'No signal started or ended at this time' : 'Signal details unavailable';
+    panel.innerHTML = this.lost ? `<p>${lost}</p>` : html;
     return panel;
   }
 

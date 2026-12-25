@@ -587,6 +587,8 @@ try {
   assert.equal(spreadText(0.1025, 1), ' · spread 1.0%');
   assert.equal(spreadText(1.5875, 1), ' · spread 0.06%');
   assert.equal(spreadText(2, 0), ' · spread 0.0%');
+  assert.equal(spreadText(34.15, 1), ' · spread &lt;0.01%', 'One tick is not zero');
+  assert.equal(spreadText(20, 1), ' · spread 0.01%');
   assert.equal(spreadText(2, null) + spreadText(2, undefined) + spreadText(null, 3), '');
   const { spreadRow } = await import('../public/js/contracts.js');
   assert.deepEqual(spreadRow({ w: [1, null, 0] }, 3), [1, null, 0]);
