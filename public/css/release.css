@@ -24,7 +24,6 @@
 .pick-grid button { display:flex; align-items:center; gap:6px; text-align:left; white-space:normal; overflow-wrap:anywhere; }
 .pick-grid img { flex:none; object-fit:contain; }
 .sources { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; }
-summary::-webkit-details-marker { display:none; }
 .column-labels { color: var(--text-secondary); font-size: max(11px,.76rem); min-height: 36px; }
 .sample { color: var(--color-btc-bright); background: var(--color-btc-bg); padding: 3px 7px; font-size: max(11px,.73rem); border-radius: 6px; }
 .big-stat > div { background: var(--bg-surface-alt); border-radius: 10px; border: 1px solid var(--border-subtle); padding: 12px; color: var(--text-secondary); }
@@ -122,6 +121,7 @@ summary::-webkit-details-marker { display:none; }
   .factor-bar-row { grid-template-columns: minmax(132px, 1.5fr) minmax(44px, 1fr) 44px; }
 }
 #companies-mount [data-comp-country-row] td:first-child {padding-right:1px}
+@media (max-width:374px) { #companies-mount [data-comp-country-row] .comp-share-bar-track { display:none; } } /* Taxes like 17.3% / 0.5% need this place */
 #companies-mount .market-subnav-bar {margin-bottom:8px}
 
 /* Equal sides, so the menu does not move when the age of the data gets longer */
@@ -318,7 +318,7 @@ summary::-webkit-details-marker { display:none; }
 .signal-item img { flex:none; object-fit:contain; }
 .signal-cell { white-space:nowrap; color:var(--text-secondary); }
 .signal-cell.pale { color:var(--text-muted); }
-.signal-cell.pale b, b.pale { opacity:.5; }
+.signal-cell.pale b, b.pale { opacity:.7; }
 .signals-table .signal-cell b { display:inline-block; min-width:30px; }
 .signals-empty { padding:28px; text-align:center; }
 .signals-table .change-entry { padding:6px; }
@@ -373,9 +373,9 @@ summary::-webkit-details-marker { display:none; }
 .review-panel .way-before { margin-top:16px; font-size:12.5px; line-height:1.45; color:var(--text-muted); }
 @media (max-width:600px) {
   .way-pick { width:100%; }
-  .way-pick .item-menu { flex:3 1 0; }
+  .way-pick .item-menu { flex:1 1 0; }
   .way-pick .item-menu-btn { width:100%; }
-  .review-panel .way-pick select { flex:2 1 0; min-width:0; }
+  .review-panel .way-pick select { flex:none; }
   .way-pick .item-menu-btn, .review-panel .way-pick select { min-height:40px; font-size:16px; }
   .way-legend { font-size:13px; }
   .way-legend span:nth-child(2) { text-align:center; }
@@ -383,6 +383,7 @@ summary::-webkit-details-marker { display:none; }
   .way-legend b { display:block; line-height:1.15; }
   .way-parts { grid-template-columns:1fr; }
 }
+@media (max-width:350px) { .way-pick .item-menu-btn { padding-inline:8px 24px; font-size:14px; } .review-panel .way-pick select { padding-inline:8px 4px; } }
 
 /* Events */
 .events { width:100%; max-width:760px; margin:auto; font-variant-numeric:tabular-nums; }
@@ -769,3 +770,5 @@ button.lb-item { cursor:pointer; }
 .short { display:none; }
 @media (max-width:400px) { .long { display:none; } .short { display:inline; } .ob-table .liquidity-bar-track { width:34px !important; } .ob-table .product-cell { gap:4px; } .ob-table .item-icon { width:19px; height:19px; } }
 @media (max-width:350px) { .item-menu-list button { gap:6px; padding:0 3px; font-size:13px; } .item-menu-list img { width:19px; height:19px; } .unit { display:none; } .entity-type-tag.type-country { display:none; } .ob-table .ob-bid-ask-line, .prof-table .bid-ask-inline { letter-spacing:-.07em; } .ob-table .ob-bid-ask-line .text-muted { padding:0; } .comp-share-bar-track { display:none; } .totals.two-lines { gap:8px; } .totals.two-lines small { font-size:11px; letter-spacing:-.02em; } }
+/* An iPhone zooms the page into a field with text under 16px, on its side too. After the rules of the screens, so it wins. */
+@media (pointer:coarse) { .multi-metric, .pp-day input, .search-box .search-input, .lb-search .search-input, .countries-toolbar .search-input, .review-panel .way-pick select { font-size:16px; } }

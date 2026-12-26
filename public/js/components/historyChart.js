@@ -30,7 +30,7 @@ function resizeAllLiveCharts() {
       liveChartWidgets.delete(widget);
       continue;
     }
-    if (widget.chartInstance) widget.chartInstance.resize();
+    widget.fit();
   }
 }
 
@@ -82,9 +82,9 @@ export class HistoryChartWidget {
     liveChartWidgets.delete(this);
   }
 
-  /** After the chart moved to another place on the page. */
+  /** Its place on the page may have another size. On a closed screen there is no size: the lines would slide in from the left later. */
   fit() {
-    this.chartInstance?.resize();
+    if (this.mountEl.getClientRects().length) this.chartInstance?.resize();
   }
 
   setData(historyData) {
@@ -407,7 +407,7 @@ export class HistoryChartWidget {
     this.syncControls(codes);
     if (window.Chart && this.times.length) this.draw();
     this.paint();
-    this.chartInstance?.resize(); // The plot can be taller or shorter now
+    this.fit(); // The plot can be taller or shorter now
   }
 
   syncControls(codes) {

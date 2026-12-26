@@ -4,6 +4,7 @@ import {
   formatInt,
   formatMoney,
   formatCompact,
+  formatVolume,
   formatBtcShort,
   formatPct,
   formatSpreadPct,
@@ -95,7 +96,7 @@ export class OrderBookView extends ItemTableView {
 
     if (ppPerUnit === 0) {
       return {
-        main: `${formatCompact(units, this.mobile.matches && units >= 1e5 ? 0 : 1)} pcs`,
+        main: `${formatVolume(units, this.mobile.matches)} pcs`,
         subHtml: `~${escapeHtml(formatBtcShort(btc))} ₿`,
       };
     }

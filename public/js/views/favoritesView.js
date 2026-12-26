@@ -29,7 +29,8 @@ export class FavoritesView {
     };
   }
 
-  async init() {
+  /** `again` is the refresh button: the list of items stays open. */
+  async init(force, subtab, again) {
     this.request = null;
     this.series = null;
     this.data = await store.fetchSlice('summary.json');
@@ -37,7 +38,7 @@ export class FavoritesView {
     this.codes = Object.keys(this.data.items).sort((a, b) => name(a).localeCompare(name(b)));
     await this.loadProfit();
     this.selected = new Set(store.prefs.favorites.filter(c => this.codes.includes(c)));
-    this.editing = !this.selected.size; // Nothing to show yet, so start from the list
+    this.editing = !this.selected.size || (again && this.editing); // Nothing to show yet, so start from the list
     this.render();
     this.seen();
   }
