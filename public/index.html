@@ -35,7 +35,7 @@
   <link rel="stylesheet" href="css/release.css" />
 
   <!-- Chart.js. The tables do not wait for it, a chart does: chartLibrary() -->
-  <script id="chart-library" src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js" async onerror="this.failed = true"></script>
+  <script id="chart-library" src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js" async onload="this.ended = true" onerror="this.ended = true"></script>
   <!-- Vercel Web Analytics -->
   <script>
     window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };

@@ -5,7 +5,7 @@ import { PREFS, store } from './store.js';
 import { timeAgo } from './utils/format.js';
 import { SECTIONS, checkAfter, freshness, nextCheck, sliceTime } from './utils/freshness.js';
 import { stamp as momentText } from './utils/signals.js';
-import { hasParams, userIsBusy } from './utils/dom.js';
+import { hasParams, setAddress, userIsBusy } from './utils/dom.js';
 import { ProfitabilityView } from './views/profitabilityView.js';
 import { OrderBookView } from './views/orderbookView.js';
 import { TradesView } from './views/tradesView.js';
@@ -54,6 +54,7 @@ export class WealthrateApp {
     this._routeSeq = 0;
     this.loadedViews = new Set();
     this._lastRouteKey = null;
+    this._followed = false; // The screen has opened what its address names
     this._quiet = 0; // Answers in a row without a newer snapshot
   }
 
@@ -141,26 +142,27 @@ export class WealthrateApp {
     }, HIDDEN_CHECK);
   }
 
+  /** An old or a mistyped address opens the nearest screen and is replaced with the address of that screen. */
   parseHash() {
-    if (location.hash.split('?')[0] === '#market/analytics') {
-      history.replaceState(null, '', location.hash.replace('#market/analytics','#analytics/signals'));
-    }
-    const [path, query] = location.hash.slice(1).split('?');
+    const [path, query] = location.hash.slice(1).replace(/^market\/analytics(?=\?|$)/, 'analytics/signals').split('?');
     const [area, tab] = path.split('/');
     const routes = {
       profitability: [], market: ['orderbook','trades','leaderboards'],
       analytics: ['signals','results','events'], companies: ['items','countries'], favorites: [],
     };
-    const known = Object.hasOwn(routes, area), section = known ? area : 'profitability';
-    if (area && !known) history.replaceState(null, '', '#profitability' + (query ? '?' + query : ''));
-    const options = routes[section];
-    return {section, subtab: options.includes(tab) ? tab : options[0], params: new URLSearchParams(query)};
+    const section = Object.hasOwn(routes, area) ? area : 'profitability', options = routes[section];
+    const subtab = options.includes(tab) ? tab : options[0];
+    const address = '#' + section + (subtab ? '/' + subtab : '') + (query ? '?' + query : '');
+    if (path && path !== section && address !== location.hash) setAddress(address);
+    return {section, subtab, params: new URLSearchParams(query)};
   }
 
   async handleRouteChange(force = false) {
     document.querySelector('.chart-expanded [aria-label="Exit fullscreen"]')?.click();
     document.querySelector('#modal-guide:not([hidden]) #btn-close-guide')?.click(); // It is about the screen that was open
     if (!force) this.releasePage?.();
+    const kept = force && this._followed; // The refresh button brings new data, everything that was chosen stays
+    this._followed = kept;
     const seq = ++this._routeSeq;
     const {section, subtab, params} = this.parseHash();
     const key = ['analytics','market'].includes(section) ? subtab : section;
@@ -206,7 +208,7 @@ export class WealthrateApp {
         panel.classList.add('active');
       }
       if (refresh) {
-        await view.init(false, subtab, again);
+        await view.init(false, subtab, kept);
         if (seq !== this._routeSeq) return;
         this.loadedViews.add(key);
       } else {
@@ -220,9 +222,10 @@ export class WealthrateApp {
       if (key === 'leaderboards') {
         if (hasParams(params)) view.applyDeepLink({item:target,mode:params.get('mode'),window:params.get('window'),player:params.get('player')});
       } else if (key === 'trades' && hasParams(params)) view.focusItem(target,params.get('window'));
-      else if (target && Object.hasOwn(store.meta.items,target) && subtab !== 'countries') {
+      else if (target && !kept && Object.hasOwn(store.meta.items,target) && subtab !== 'countries') {
         view.focusItem?.(target, params);
       }
+      this._followed = true;
       if (!hasParams(params)) view.syncUrl?.();
       if (key === 'events' && view.returnTo) {
         const {y, href} = view.returnTo;
@@ -414,10 +417,15 @@ export class WealthrateApp {
           this._quiet = 0;
           this._checkedAt = Date.now();
           this.loadedViews.clear();
-          const y = window.scrollY, seq = this._routeSeq + 1;
+          // The right column of a wide screen and the row of filters on a phone scroll by themselves
+          const boxes = () => [...document.querySelectorAll('.view-section.active :is(.side,.signals-side,.signal-filters)')].filter(el => el.getClientRects().length);
+          const y = window.scrollY, places = boxes().map(el => [el.scrollLeft, el.scrollTop]), seq = this._routeSeq + 1;
           this.holdPage();
           await this.handleRouteChange(true);
-          if (seq === this._routeSeq) window.scrollTo({top:y, behavior:'instant'}); // No other screen was opened meanwhile
+          if (seq === this._routeSeq) { // No other screen was opened meanwhile
+            window.scrollTo({top:y, behavior:'instant'});
+            boxes().forEach((el, i) => el.scrollTo(...places[i] || [0, 0]));
+          }
         } finally {
           setTimeout(() => refreshBtn.classList.remove('spinning'), 350);
         }

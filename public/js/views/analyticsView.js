@@ -48,13 +48,17 @@ export class AnalyticsView {
     this.chartState = { item: null, ...readPref(store.prefs.chartPrefs, 'signals', { period: ['3d', PERIODS.map(p => p.key)] }) };
   }
 
-  async init(forceRefresh = false) {
+  /** `kept` is the refresh button: the chart stays until the new history comes, a link to a signal still opens it. */
+  async init(forceRefresh = false, subtab = null, kept = false) {
     await store.ensureMeta(forceRefresh);
-    this.pendingJump = null;
+    if (!kept) this.pendingJump = null;
     this.data = await store.fetchSlice('analytics.json', forceRefresh);
-    this.historyData = null;
     if (this.data.items?.[store.state.item]) this.chartState.item = store.state.item;
-    this.render();
+    if (kept && this.historyData) this.refreshTable();
+    else {
+      this.historyData = null;
+      this.render();
+    }
     this.loadHistory();
   }
 
@@ -87,10 +91,10 @@ export class AnalyticsView {
 
   /** Back on this screen: the item may have been chosen on another one. A link says for itself what to open. */
   resume(params) {
-    const code = store.state.item;
-    if (hasParams(params) || !this.data?.items?.[code] || code === this.chartState.item) return;
+    const code = store.state.item, wide = this.wide.matches;
+    if (hasParams(params) || !this.data?.items?.[code] || (code === this.chartState.item && (wide || this.expandedItems.has(code)))) return;
     this.selectItem(code);
-    if (!this.wide.matches) this.expandedItems.add(code);
+    if (!wide) this.expandedItems.add(code);
     this.refreshTable();
   }
 
@@ -113,8 +117,9 @@ export class AnalyticsView {
       return;
     }
     this.pendingJump = null;
+    const beside = this.wide.matches && code === this.chartState.item; // On the right already, so Back does not touch the filter
     this.selectItem(code);
-    this.filter = 'all';
+    if (!beside && !this.matches(this.data.items[code], this.filter)) this.filter = 'all';
     if (!this.wide.matches) this.expandedItems.add(code);
     this.refreshTable();
     this.row(code)?.scrollIntoView({ block: this.wide.matches ? 'nearest' : 'center' });
@@ -137,8 +142,8 @@ export class AnalyticsView {
 
   /** F5 and a shared link open the same item, as on the other screens. A link to one signal stays whole. */
   syncUrl() {
-    const code = store.state.item, open = code === this.chartState.item && (this.wide.matches || this.expandedItems.has(code));
-    if (code && !/[?&]ts=/.test(location.hash)) syncParams({ item: open ? code : null });
+    const code = store.state.item;
+    if (!/[?&]ts=/.test(location.hash)) syncParams({ item: code === this.chartState.item ? code : null });
   }
 
   row(code) {
@@ -292,8 +297,8 @@ export class AnalyticsView {
       ...this.chartState,
       item: this.chartState.item || topItem,
       onStateChange: state => {
-        // Not the first item the chart opens by itself
-        if (this.chartState.item && state.item && state.item !== this.chartState.item) {
+        // Not the first item, the chart opens it by itself
+        if (state.item && state.item !== (this.chartState.item || topItem)) {
           store.state.item = state.item;
           syncParams({ item: state.item });
         }
@@ -301,7 +306,8 @@ export class AnalyticsView {
         this.showSelected();
       },
     });
-    this.historyChart.mountAt(chartMount, this.historyData, topItem);
+    // The page is shorter for a moment, until the signal is drawn again
+    keepPlace(this.mountEl, () => this.historyChart.mountAt(chartMount, this.historyData, topItem));
   }
 
   renderFilters(counts) {
@@ -377,8 +383,10 @@ export class AnalyticsView {
         this.selectItem(code);
         return;
       }
-      if (this.expandedItems.delete(code)) this.syncUrl();
-      else {
+      if (this.expandedItems.delete(code)) {
+        if (store.state.item === code) store.state.item = null;
+        this.syncUrl();
+      } else {
         this.expandedItems.add(code);
         this.selectItem(code);
       }

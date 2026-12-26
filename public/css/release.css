@@ -360,6 +360,7 @@
 .way-pick { display:flex; gap:8px; }
 .way-pick .item-menu-btn, .review-panel .way-pick select { min-height:36px; border:1px solid var(--border-default); border-radius:8px; background-color:var(--bg-elevated); font-size:13px; font-weight:400; }
 .review-panel .way-pick select { appearance:none; padding:6px 28px 6px 10px; background:var(--bg-elevated) var(--arrow-down) no-repeat right 10px center; }
+.way-pick option { background:var(--bg-elevated); }
 .way-legend { display:flex; justify-content:space-between; gap:8px; font-size:13.5px; color:var(--text-secondary); }
 .way-legend b { margin-right:2px; font-size:22px; color:#c3cddd; }
 .way-legend .with b { color:var(--color-buy-bright); }
@@ -520,7 +521,7 @@
   .signals-side:has(.chart-expanded) { z-index:1200; }
   /* On a laptop screen the plot gives way, so the reasons stay in view without scrolling. */
   .signals { --plot:clamp(180px,calc(100dvh - 492px),330px); }
-  .signals-side #analytics-history-chart-mount { min-height:calc(var(--plot) + 126px); }
+  .signals-side #analytics-history-chart-mount { min-height:calc(var(--plot) + 148px); }
   .signals-side #analytics-history-chart-mount:not(.chart-expanded) .history-plot { height:var(--plot); }
   .signals-side #analytics-history-chart-mount:not(.chart-expanded) .sig-chart { border:0; background:none; }
   .signals-side .signal-details { border-top:1px solid var(--border-subtle); }
