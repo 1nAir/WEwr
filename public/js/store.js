@@ -12,6 +12,9 @@ const REMOTE_DATA_BASE =
 
 export const PREFS = 'wealthrate_prefs_v1';
 
+/** Until when the data come through the site and not straight from GitHub, see load(). */
+const DETOUR = 'wealthrate_detour_until', HOUR = 3600000;
+
 /** Saved choices of the user, with a default for everything missing or broken. */
 function cleanPrefs(saved) {
   const { favorites, chartPrefs, last_seen_events_ts: seen, sort, mineOnly, detailsClosed, sideTab, historyPeriod, pp } = saved || {};
@@ -33,6 +36,7 @@ function cleanPrefs(saved) {
  * - On localhost: reads static JSON slices from local `data/*.json`.
  * - On production (Vercel): reads live JSON slices directly from the GitHub `data` branch
  *   so data updates every 10 minutes without triggering any Vercel redeployments.
+ *   Where GitHub is blocked, the same files come through the site: `live/` in vercel.json.
  */
 class DataStore {
   constructor() {
@@ -42,6 +46,8 @@ class DataStore {
     catch { this.sessionOnly = true; }
     this.inflight = new Map();
     this.meta = null;
+    try { this.detourUntil = Number(localStorage.getItem(DETOUR)); }
+    catch { this.detourUntil = 0; }
     this.state = {
       section: 'profitability',
       marketSubtab: 'orderbook',
@@ -90,24 +96,51 @@ class DataStore {
     }
   }
 
+  /** For an hour the site itself brings the files from GitHub. The next visit remembers it. */
+  takeDetour(on) {
+    this.detourUntil = on ? Date.now() + HOUR : 0;
+    try { localStorage.setItem(DETOUR, this.detourUntil); } catch { /* Only for this visit then */ }
+  }
+
+  /**
+   * GitHub goes first. Some providers block it without an error, so after 3 seconds of silence the site is
+   * asked as well: live/ brings the same file from GitHub. The first good answer wins, and when it is the one
+   * of the site, the next files start there. data/ is as old as the last deploy, for when both have failed.
+   */
   async load(filename, force) {
-    const bases = IS_LOCAL ? ['data', REMOTE_DATA_BASE] : [REMOTE_DATA_BASE, 'data'];
-    for (const base of bases) {
+    const left = this.detourUntil - Date.now(), detour = left > 0 && left <= HOUR;
+    const [first, second] = IS_LOCAL ? ['data', REMOTE_DATA_BASE] : detour ? ['live', REMOTE_DATA_BASE] : [REMOTE_DATA_BASE, 'live'];
+    const version = force ? Date.now() : Math.floor(Date.now() / 60000), asked = [];
+    const ask = async (base, heard) => {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 12000);
+      asked.push(controller);
       try {
-        const version = force ? Date.now() : Math.floor(Date.now() / 60000);
         const response = await fetch(`${base}/${filename}?v=${version}`, {
           cache: force ? 'no-store' : 'default', signal: controller.signal,
         });
-        if (!response.ok) continue;
-        const data = await response.json();
-        if (!validSlice(filename, data)) continue;
+        heard?.();
+        const data = response.ok ? await response.json() : null;
+        if (!data || !validSlice(filename, data)) throw new Error('No data');
         return data;
-      } catch { /* Try the other data source, including after timeout. */ }
-      finally { clearTimeout(timeout); }
-    }
-    throw new Error(`Unable to load ${filename}`);
+      } finally { clearTimeout(timeout); }
+    };
+    try {
+      let patience;
+      const silence = new Promise(resolve => { patience = setTimeout(resolve, 3000, 'silence'); });
+      const answer = ask(first, () => clearTimeout(patience));
+      const early = await Promise.race([answer.catch(() => null), silence]);
+      clearTimeout(patience);
+      if (early && early !== 'silence') return early;
+      const other = ask(second).then(data => {
+        if (!IS_LOCAL && (detour || early)) this.takeDetour(!detour);
+        return data;
+      });
+      return await (early ? Promise.any([answer, other]) : other);
+    } catch {
+      try { if (!IS_LOCAL) return await ask('data'); } catch { /* Nothing has answered */ }
+      throw new Error(`Unable to load ${filename}`);
+    } finally { for (const controller of asked) controller.abort(); }
   }
 
   /**
