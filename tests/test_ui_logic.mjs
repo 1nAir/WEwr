@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { priceDomain, niceTicks, change, linePath, lineGap, shortAge, arrowText, strengthText, tone, midText } from '../public/js/utils/series.js';
 import { SECTIONS, checkAfter, nextCheck, freshness, sliceTime, mayReplace } from '../public/js/utils/freshness.js';
 import { store } from '../public/js/store.js';
@@ -107,6 +107,104 @@ try {
 } finally {
   globalThis.fetch = realFetch;
   store.clearCache();
+}
+// GitHub is blocked for a visitor: nothing answers and there is no error. The site brings the same file by itself
+{
+  const { mock } = await import('node:test');
+  const file = { timestamp: 1, items: { steel: {} } }, good = () => new Response(JSON.stringify(file)), broken = () => { throw new Error('refused'); };
+  const settle = async () => { for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve)); };
+  let answers, asked;
+  const set = (github, live, data = broken) => { answers = { github, live, data }; asked = []; };
+  const never = (_, { signal }) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('stopped'))));
+  const load = () => store.load('orderbook.json').then(data => assert.deepEqual(data, file));
+  globalThis.fetch = async (url, options) => {
+    const from = url.includes('raw.githubusercontent.com/') ? 'github' : url.split('/')[0];
+    asked.push(from);
+    return answers[from](url, options);
+  };
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1e12 });
+  try {
+    store.takeDetour(false);
+    set(good, broken);
+    await load();
+    assert.deepEqual(asked, ['github'], 'While GitHub answers, the site is not asked at all');
+
+    set(broken, good);
+    await load();
+    await load();
+    assert.deepEqual(asked, ['github', 'live', 'github', 'live'], 'An error takes no time, so GitHub is tried again');
+
+    set(never, good);
+    const first = load();
+    await settle();
+    mock.timers.tick(2999);
+    await settle();
+    assert.deepEqual(asked, ['github']);
+    mock.timers.tick(1);
+    await first;
+    await load();
+    assert.deepEqual(asked, ['github', 'live', 'live'], 'After 3 seconds of silence, and the next file at once');
+
+    mock.timers.tick(3600000);
+    set(good, broken);
+    await load();
+    assert.deepEqual(asked, ['github'], 'An hour later GitHub goes first again');
+
+    store.takeDetour(true);
+    set(good, broken);
+    await load();
+    await load();
+    assert.deepEqual(asked, ['live', 'github', 'github'], 'The site does not answer: straight back to GitHub');
+
+    // A slow network: GitHub answers a little later than the site is asked
+    let late;
+    set(() => new Promise(resolve => { late = () => resolve(good()); }), never);
+    const slow = load();
+    await settle();
+    mock.timers.tick(3000);
+    await settle();
+    late();
+    await slow;
+    set(good, broken);
+    await load();
+    assert.deepEqual(asked, ['github'], 'The first good answer wins, nothing is remembered');
+
+    // Both answers come at the same moment, GitHub is a step ahead
+    const held = [], hold = () => new Promise(resolve => { held.push(() => resolve(good())); });
+    set(hold, hold);
+    const tie = load();
+    await settle();
+    mock.timers.tick(3000);
+    await settle();
+    for (const answer of held) answer();
+    await tie;
+    await settle();
+    set(good, broken);
+    await load();
+    assert.deepEqual(asked, ['github'], 'The answer that came second changes nothing');
+
+    set(broken, broken, good);
+    await load();
+    assert.deepEqual(asked, ['github', 'live', 'data'], 'The files of the last deploy are old and come last');
+    set(broken, broken);
+    await assert.rejects(store.load('orderbook.json'), /Unable to load/);
+  } finally {
+    mock.timers.reset();
+    globalThis.fetch = realFetch;
+    store.takeDetour(false);
+  }
+
+  // Vercel gives a file of the deploy before it looks at the rewrites. data/ is in every deploy, live/ must never be
+  const config = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8'));
+  assert.ok(config.rewrites.some(rule => rule.source === '/live/:file*'));
+  assert.equal(existsSync(new URL('../public/live', import.meta.url)), false);
+  // Only pictures stay in the browser for a week: old and new code must not mix after a deploy. And only those that exist:
+  // Vercel sends the same header with a 404, so the picture of a new item would be missing for a week after it was added
+  const [icons, tab, ...others] = config.headers.map(rule => rule.source);
+  assert.deepEqual([tab, others], ['/favicon.webp', []]);
+  const names = /^\/assets\/\(([\w|]+)\)\.webp$/.exec(icons)[1].split('|');
+  assert.ok(names.length > 20);
+  for (const name of names) assert.ok(existsSync(new URL(`../public/assets/${name}.webp`, import.meta.url)), name);
 }
 // Signals: the cell of a table, words, navigation and what came of one
 {
