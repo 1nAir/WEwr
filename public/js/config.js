@@ -47,7 +47,7 @@ export const GUIDE_CONTENT = {
       <div><strong class="text-btc">My PP per day</strong> — Enter the PP you spend on production in a day. The site multiplies it by Min and Max, shows the result in ₿/day and remembers the number on this device. Taxes and wages are not included.</div>
       <div><strong class="text-btc">Signal (↑ / ↑↑)</strong> — Where the price is likely to go first. Two arrows mark a strong signal. The time next to them is how long the signal has been on. Pale arrows are quiet: the signal closes after 3 quiet hours. A dash is no signal. Open a row for the reasons, or <strong>Analytics → Signals</strong> for the chart, walls and volume.</div>
       <div><strong>🔥</strong> — A volume spike: in the last hour the item traded at least 3× more than in a usual hour, and at least 5,000 ₿.</div>
-      <div><strong>History</strong> — The chart is below the table. On a wide screen the History tab next to Details brings it up beside the table. A click on a row highlights the item on the chart. The period is shared by the history charts of all tables. On a wide screen the last 24 hours of the chosen item are also under its details. Esc closes the details.</div>
+      <div><strong>History</strong> — The chart is below the table. On a wide screen the History tab next to Details brings it up beside the table. A click on a row highlights the item on the chart. The period is shared by the history charts of all tables. An open item shows its last 24 hours above the details. Esc closes the details.</div>
     </div>
   `,
   orderbook: `
@@ -59,7 +59,7 @@ export const GUIDE_CONTENT = {
       <div class="text-muted" style="font-size:max(11px,0.78rem)">Orders far from the market (from 2× the Ask, under half of the Bid) are one line at the bottom.</div>
     </div>
   `,
-  trades: `<p>24h rolls with the scan. 7D and 30D use complete UTC days. Changes compare equal windows only when both are available. PP excludes cases. Press <strong>PP ⇄</strong> to count pieces and compare all items.</p>
+  trades: `<p>24h rolls with the scan. 7D and 30D use complete UTC days. Changes compare equal windows only when both are available. PP excludes cases and scraps. Press <strong>PP ⇄</strong> to count pieces and compare all items.</p>
     <div style="display:flex;flex-direction:column;gap:8px;font-size:max(11px,0.83rem)">
       <div><strong>VWAP (₿)</strong> — Average price weighted by volume (<code>turnover ÷ pieces</code>).</div>
       <div><strong class="text-btc">POC</strong> — The price with the largest traded volume.</div>
@@ -72,7 +72,7 @@ export const GUIDE_CONTENT = {
       <div><strong class="text-pp">Selling now / Buying now</strong> — 25 participants with the largest active orders.</div>
       <div><strong class="text-btc">Top buyers / Top sellers</strong> — 25 participants with the largest completed trades in the chosen period.</div>
       <div>Open a participant to see their items. On a phone the link to the game profile is inside the opened row. Active orders and the last 24 hours show every price, the amber bar is the largest. Longer periods show pieces and the average price by day.</div>
-      <div><strong>Find a player</strong> — every top 25 with this name, across all items. Press a place to open that board.</div>
+      <div><strong>Find a player</strong> — every top 25 with this name, across all items, now and in the chosen period. Press a place to open that board.</div>
     </div>
   `,
   favorites: `<p>Each card shows the price, its change over the chosen range and the signal. The hills below the price are the signal over time: grey is no signal, bright green and red are strong ones. Pale arrows are quiet: the signal closes after 3 quiet hours. The number on the star and in the title of the browser tab counts your items with a new signal since you last looked here or at Events. Open a card for the chart with the spread, buy pressure and the time needed to clear the walls. Bid is what buyers offer now, Ask is what sellers want. Your choice of items stays on this device.</p>`,

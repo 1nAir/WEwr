@@ -48,16 +48,33 @@ export function renderKeepingFocus(root, control, render) {
   if (selector) refocus(root.querySelector(selector));
 }
 
+/** Resolves when window.Chart is there, or when it will not come: then the chart says so itself. A blocker can send an empty file. */
+export const chartLibrary = () => new Promise(done => {
+  const script = document.getElementById('chart-library');
+  if (window.Chart || !script || script.ended) return done();
+  for (const end of ['load', 'error']) script.addEventListener(end, done, { once: true });
+});
 
-/** Writes view choices into the address without a new history entry. `null` removes a name. */
+/** Instead of params.size: Safari has it only since version 17, so an iPhone with iOS 16 lost the item from the address. */
+export const hasParams = params => Boolean(params && String(params));
+
+/** Changes the address without a new history entry. Safari allows it 100 times in 10 seconds and then throws, a held arrow key makes more. */
+export function setAddress(hash) {
+  try {
+    history.replaceState(null, '', hash);
+    return true;
+  } catch {
+    return false; // The next choice gets into the address
+  }
+}
+
+/** Writes view choices into the address. `null` removes a name. */
 export function syncParams(values) {
   const [path, query] = location.hash.split('?'), params = new URLSearchParams(query);
   for (const [name, value] of Object.entries(values)) value == null ? params.delete(name) : params.set(name, value);
-  if (!path && !params.size) return;
-  const next = (path || '#profitability') + (params.size ? '?' + params : ''); // The site opens without a hash
-  if (next === location.hash) return;
-  history.replaceState(null, '', next);
-  window.dispatchEvent(new Event('address'));
+  if (!path && !hasParams(params)) return;
+  const next = (path || '#profitability') + (hasParams(params) ? '?' + params : ''); // The site opens without a hash
+  if (next !== location.hash && setAddress(next)) window.dispatchEvent(new Event('address'));
 }
 
 /** Swapping data must not pull a chart, a list or a text field from under the user. */
@@ -89,10 +106,14 @@ export function nearViewport(element, margin = 220) {
   return box.bottom > -margin && box.top < window.innerHeight + margin;
 }
 
-/** Rebuilds part of a screen with fresh data. Scroll position and focus stay where they were. */
+/**
+ * Rebuilds part of a screen with fresh data. Scroll position and focus stay where they were.
+ * The right column of a wide screen scrolls by itself, with another item it starts from the top.
+ */
 export function keepPlace(root, render) {
   const active = root.contains(document.activeElement) ? document.activeElement : null;
-  const y = window.scrollY;
+  const y = window.scrollY, column = () => root.querySelector('.side, .signals-side');
+  const side = column(), top = side?.scrollTop, code = side?.dataset.code;
   let selector = '';
   if (active) {
     const names = active.getAttributeNames().filter(n => n === 'id' || n === 'name' || n === 'href' || n.startsWith('data-'));
@@ -100,6 +121,7 @@ export function keepPlace(root, render) {
   }
   render();
   if (active && !active.isConnected && selector) refocus(root.querySelector(active.tagName + selector));
+  if (top && column()?.dataset.code === code) column().scrollTop = top;
   if (window.scrollY !== y) window.scrollTo({ top: y, behavior: 'instant' });
 }
 

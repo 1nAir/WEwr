@@ -49,6 +49,9 @@ export function formatCompact(val, decimals = 1) {
   return n.toLocaleString('en-US', { maximumFractionDigits: 2 });
 }
 
+/** On a phone the decimal stays only where it tells something: 5.5M, but 427K and 120M. */
+export const formatVolume = (val, narrow) => formatCompact(val, narrow && (val >= 1e8 || (val >= 1e5 && val < 1e6)) ? 0 : 1);
+
 /** An axis label must say its exact value: 1.25M, where the short form would round it to 1.3M. */
 export function exactText(text, val) {
   const found = /[\d,.]+/.exec(text), scale = { K: 1e3, M: 1e6, B: 1e9 }[text[found?.index + found?.[0].length]] || 1;

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { priceDomain, niceTicks, change, linePath, lineGap, shortAge, arrowText, strengthText, tone, midText } from '../public/js/utils/series.js';
 import { SECTIONS, checkAfter, nextCheck, freshness, sliceTime, mayReplace } from '../public/js/utils/freshness.js';
 import { store } from '../public/js/store.js';
@@ -157,8 +158,14 @@ try {
   assert.deepEqual(outcomeOf(past({ result: 'against', side: 1 })), ['Went against the arrow: down by 0.5% or more after 2h 30m', 'text-sell']);
   assert.match(outcomeOf(past({ moved: h(9) }))[0], /after 8h, when it was already closed$/);
   assert.doesNotMatch(outcomeOf(past({ moved: h(9), end: null }))[0], /closed/);
-  assert.match(outcomeOf(past({ result: 'still', moved: null }))[0], /did not move by 0\.5% in 12 hours/);
-  assert.match(outcomeOf(past({ result: 'open', moved: null }))[0], /^No move by 0\.5% yet/);
+  const calm = { result: 'still', moved: null, high: 0.3, low: -0.1 }, partly = 'Bid and Ask did not both move by 0.5% and hold it in 12 hours';
+  assert.equal(outcomeOf(past(calm))[0], 'The price did not move by 0.5% in 12 hours');
+  assert.match(outcomeOf(past({ ...calm, result: 'open' }))[0], /^No move by 0\.5% yet/);
+  // Only Bid or only Ask moved: the next sentence shows 0.5% or more, so this one must not deny it
+  assert.deepEqual([{ high: 0.5 }, { low: -0.7 }].map(patch => outcomeOf(past({ ...calm, ...patch }))[0]), [partly, partly]);
+  assert.match(outcomeOf(past({ ...calm, result: 'open', high: 0.9 }))[0], /^Bid and Ask have not both moved by 0\.5% and held it yet/);
+  assert.match(outcomeOf(past({ ...calm, high: 1.1, high_at: h(14) }))[0], /^The price did not move/, 'It moved later than 12 hours');
+  assert.match(outcomeOf(past({ ...calm, high: null, low: null }))[0], /^The price did not move/);
   assert.match(outcomeOf(past({ result: 'lost', moved: null }))[0], /gap/);
   assert.equal(outcomeOf(past({ result: 'later' }))[0], 'Signal details unavailable', 'A word that this page does not know');
   assert.equal(pathOf(past()), 'Price until it closed: at best −2.4% after 5h, at worst +0.3%, at the close −1.1%.');
@@ -294,7 +301,7 @@ try {
   assert.equal(app.shownTime(), 100);
 
   // The second file arrives
-  Object.assign(view, { render() {}, seen() {}, root: { contains: () => false } });
+  Object.assign(view, { render() {}, seen() {}, root: { contains: () => false, querySelector: () => null } });
   globalThis.scrollY = 0;
   store.cache.set(file, T1);
   store.paired = async (a, b, data) => [data, {}];
@@ -317,6 +324,83 @@ try {
   signals.historyData = {};
   signals.jump();
   assert.deepEqual(jumps, [link, link]);
+}
+
+// Signals: a filter stays while it shows the item of a link, and when the item is on the right already
+{
+  const { WealthrateApp } = await import('../public/js/app.js');
+  const { AnalyticsView } = await import('../public/js/views/analyticsView.js');
+  const { keepPlace } = await import('../public/js/utils/dom.js');
+  const keepHistory = globalThis.history, chosen = store.state.item;
+  globalThis.history = { replaceState: (a, b, hash) => { location.hash = hash; } };
+  const on = { side: 1, level: 1, best: 1, started: 1, lit: 1 };
+  const screen = (wide, more) => Object.assign(Object.create(AnalyticsView.prototype), {
+    data: { items: { iron: { code: 'iron', signal: on }, wood: { code: 'wood', signal: null } } }, filter: 'on', wide: { matches: wide }, sortField: 'signal', sortDesc: true,
+    chartState: { item: null, period: '3d' }, expandedItems: new Set(), showSelected() {}, refreshTable() {}, row: () => null, ...more,
+  });
+  const after = (wide, code, item = null) => { const view = screen(wide, { chartState: { item, period: '3d' } }); view.focusItem(code); return view.filter; };
+  assert.deepEqual([after(false, 'iron'), after(false, 'wood'), after(false, 'wood', 'wood')], ['on', 'all', 'all'], 'A narrow screen shows the item in the list');
+  assert.deepEqual([after(true, 'iron'), after(true, 'wood'), after(true, 'wood', 'wood')], ['on', 'all', 'on'], 'A wide screen has it on the right');
+
+  // The menu of the chart is a choice, the item that the chart opens by itself is not
+  const column = { dataset: {} }, mount = { contains: () => false, querySelector: () => null, set innerHTML(html) { column.scrollTop = globalThis.scrollY = 0; } };
+  const root = { contains: () => false, querySelector: q => q[0] === '#' ? mount : root.column, column };
+  const phone = () => { const view = screen(false, { filter: 'all', mountEl: root, historyData: { items: {}, labels: [] } }); store.state.item = null; location.hash = '#analytics/signals'; view.mountHistoryChart(); return view; };
+  let view1 = phone();
+  view1.historyChart.onStateChange({ item: 'iron', period: '7d' });
+  assert.deepEqual([location.hash, store.state.item], ['#analytics/signals', null], 'Only the period was changed');
+  view1 = phone();
+  view1.historyChart.onStateChange({ item: 'wood', period: '3d' });
+  assert.deepEqual([location.hash, store.state.item], ['#analytics/signals?item=wood', 'wood'], 'The first choice gets into the address');
+  // Another screen and back: the address without an item gets it again
+  location.hash = '#analytics/signals';
+  view1.syncUrl();
+  assert.equal(location.hash, '#analytics/signals?item=wood');
+  store.state.item = null; // Closed
+  view1.syncUrl();
+  assert.equal(location.hash, '#analytics/signals');
+  location.hash = '#analytics/signals?item=wood&ts=5';
+  view1.syncUrl();
+  assert.equal(location.hash, '#analytics/signals?item=wood&ts=5', 'A link to one signal stays whole');
+  store.state.item = chosen;
+  // A newer history builds the chart again, the page and the column stay where they were
+  const { scrollTo: scroll } = globalThis;
+  globalThis.scrollTo = ({ top }) => { globalThis.scrollY = top; };
+  column.scrollTop = 300;
+  globalThis.scrollY = 700;
+  view1.mountHistoryChart();
+  assert.deepEqual([globalThis.scrollY, column.scrollTop], [700, 300]);
+  // The other tables build the column itself again. With another item it starts from the top
+  const side = (code, scrollTop) => ({ dataset: { code }, scrollTop }), rebuilt = code => { root.column = side('iron', 300); keepPlace(root, () => { root.column = side(code, 0); }); return root.column.scrollTop; };
+  assert.deepEqual([rebuilt('iron'), rebuilt('wood')], [300, 0]);
+  Object.assign(globalThis, { scrollTo: scroll, scrollY: 0 });
+
+  // The refresh button brings data and does not follow the address again. A link that did not load is followed by Retry
+  const el = () => ({ classList: { add() {}, remove() {}, toggle() {} }, setAttribute() {}, removeAttribute() {}, querySelector: () => button }), button = {};
+  const { getElementById, querySelector, querySelectorAll } = document, { ensureMeta, fetchSlice, meta } = store, { scrollTo } = globalThis;
+  Object.assign(document, { getElementById: el, querySelector: s => s === '.terminal-footer' ? el() : null, querySelectorAll: () => [] });
+  const calls = [], file = { broken: false };
+  Object.assign(store, { ensureMeta: async () => {}, fetchSlice: async () => { if (file.broken) throw new Error('offline'); }, meta: { items: { iron: {} } } });
+  globalThis.scrollTo = () => {};
+  const router = Object.assign(Object.create(WealthrateApp.prototype), {
+    views: { signals: { init: async (force, subtab, kept) => { calls.push(kept ? 'data' : 'open'); }, focusItem: code => { calls.push(code); }, resume() {} } },
+    loadedViews: new Set(), _followed: false, _routeSeq: 0, updateTimestampDisplay() {}, updateTitle() {}, watchFreshness() {},
+  });
+  const step = async force => { calls.length = 0; await router.handleRouteChange(force); return calls.join(); };
+  location.hash = '#analytics/signals?item=iron';
+  file.broken = true;
+  assert.equal(await step(), '');
+  file.broken = false;
+  assert.equal(await step(true), 'open,iron', 'Retry follows the link');
+  assert.equal(await step(true), 'data', 'The button keeps the screen');
+  file.broken = true;
+  assert.equal(await step(true), '');
+  file.broken = false;
+  assert.equal(await step(true), 'data', 'Retry after the button keeps it too');
+  assert.equal(await step(), 'iron', 'The same link again');
+  Object.assign(document, { getElementById, querySelector, querySelectorAll });
+  Object.assign(store, { ensureMeta, fetchSlice, meta });
+  Object.assign(globalThis, { history: keepHistory, scrollTo });
 }
 
 // Events: Mine, All items and one chosen item replace each other
@@ -402,12 +486,41 @@ try {
   view.query = '';
 
   // The site opens without a hash: the item still goes after it
-  const { syncParams } = await import('../public/js/utils/dom.js');
+  const { hasParams, syncParams } = await import('../public/js/utils/dom.js');
   location.hash = '';
   syncParams({ item: null });
   assert.equal(location.hash, '');
   syncParams({ item: 'iron' });
   assert.equal(location.hash, '#profitability?item=iron');
+  // Safari before 17 has no size of URLSearchParams, the item still gets into the address
+  const size = Object.getOwnPropertyDescriptor(URLSearchParams.prototype, 'size');
+  delete URLSearchParams.prototype.size;
+  syncParams({ item: 'steel' });
+  assert.equal(location.hash, '#profitability?item=steel');
+  assert.deepEqual([undefined, '', 'item=iron'].map(q => hasParams(q === undefined ? q : new URLSearchParams(q))), [false, false, true]);
+  syncParams({ item: null });
+  assert.equal(location.hash, '#profitability');
+  Object.defineProperty(URLSearchParams.prototype, 'size', size);
+  // Safari throws after 100 changes in 10 seconds
+  const { replaceState } = history;
+  history.replaceState = () => { throw new Error('SecurityError'); };
+  assert.doesNotThrow(() => syncParams({ item: 'iron' }));
+  const { WealthrateApp } = await import('../public/js/app.js'), { parseHash } = WealthrateApp.prototype;
+  location.hash = '#nothing';
+  assert.equal(parseHash().section, 'profitability');
+  history.replaceState = replaceState;
+
+  // An old or a mistyped address is replaced with the address of the screen that opens
+  for (const [from, to, screen] of [
+    ['', '', 'profitability'], ['#?item=iron', '#?item=iron', 'profitability'], ['#/', '#profitability', 'profitability'], ['#nothing?item=iron', '#profitability?item=iron', 'profitability'],
+    ['#__proto__', '#profitability', 'profitability'], ['#profitability/x', '#profitability', 'profitability'], ['#market', '#market', 'orderbook'], ['#market/x?item=iron', '#market/orderbook?item=iron', 'orderbook'],
+    ['#market/trades?window=7d', '#market/trades?window=7d', 'trades'], ['#market/analytics?item=iron', '#analytics/signals?item=iron', 'signals'], ['#market/analytics', '#analytics/signals', 'signals'],
+    ['#analytics/x', '#analytics/signals', 'signals'], ['#analytics/results/x', '#analytics/results', 'results'], ['#companies/countries', '#companies/countries', 'countries'],
+  ]) {
+    location.hash = from;
+    const { section, subtab } = parseHash();
+    assert.deepEqual([location.hash, subtab || section], [to, screen], from);
+  }
 
   const sell = (total_pp, total_units) => ({ sell: { total_pp, total_units } });
   const book = Object.assign(Object.create(OrderBookView.prototype),
@@ -417,6 +530,34 @@ try {
   }
   store.meta = meta;
   globalThis.history = keepHistory;
+}
+
+// Nothing from another site holds the page: a chart waits for its library, the rest does not
+{
+  const page = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+  const outside = page.match(/<(?:script|link)\b[^>]*(?:src="https:|href="https:[^"]*"[^>]*rel="stylesheet")[^>]*>/g);
+  assert.equal(outside.length, 2);
+  for (const tag of outside) assert.match(tag, /^<script[^>]* async onload="this\.ended = true" onerror="this\.ended = true"| media="print" onload="this\.media = 'all'"/);
+
+  const { chartLibrary } = await import('../public/js/utils/dom.js');
+  const script = new EventTarget(), { getElementById } = document, { Chart } = window;
+  document.getElementById = id => id === 'chart-library' ? script : null;
+  delete window.Chart;
+  for (const end of ['load', 'error']) {
+    let over = false;
+    const wait = chartLibrary().then(() => { over = true; });
+    await new Promise(setImmediate);
+    assert.equal(over, false);
+    script.dispatchEvent(new Event(end));
+    await wait;
+  }
+  script.ended = true; // Before the chart asked: it failed, or a blocker sent an empty file
+  await chartLibrary();
+  script.ended = false;
+  window.Chart = class {};
+  await chartLibrary();
+  Object.assign(document, { getElementById });
+  Object.assign(window, { Chart });
 }
 
 // Prices of the trades become round ranges, a short list stays as it is
@@ -534,7 +675,9 @@ try {
 }
 
 {
-  const { exactText, formatBtcShort, formatCompact } = await import('../public/js/utils/format.js');
+  const { exactText, formatBtcShort, formatCompact, formatVolume } = await import('../public/js/utils/format.js');
+  assert.deepEqual([5_460_666, 427_000, 16_900, 120e6].map(v => formatVolume(v, true)), ['5.5M', '427K', '16.9K', '120M'], 'A phone does not turn 5.5M into 5M');
+  assert.deepEqual([5_460_666, 427_000].map(v => formatVolume(v, false)), ['5.5M', '427.0K']);
   const axis = v => exactText(`${formatBtcShort(v)} ₿`, v);
   assert.deepEqual([1750000, 1500000, 1250000, 1000000, 750000, 112500, 2250, 0, -1250000].map(axis),
     ['1.75M ₿', '1.5M ₿', '1.25M ₿', '1.0M ₿', '750K ₿', '112.5K ₿', '2.25K ₿', '0 ₿', '-1.25M ₿']);

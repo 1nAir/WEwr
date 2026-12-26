@@ -5,6 +5,7 @@ import {
   formatMoney,
   formatBtcShort,
   formatCompact,
+  formatVolume,
   escapeHtml,
   formatDateRange,
   delta,
@@ -183,7 +184,7 @@ export class TradesView extends ItemTableView {
   renderCells(code, it) {
     const meta = store.getItemMeta(code), pp = this.volumeUnit === 'PP' && meta.pp > 0;
     const count = this.mobile.matches ? formatCompact : formatInt; // Long periods have millions of pieces
-    const volume = value => formatCompact(value, this.mobile.matches && (value >= 1e8 || (value >= 1e5 && value < 1e6)) ? 0 : 1);
+    const volume = value => formatVolume(value, this.mobile.matches);
     return `${this.itemCell(code)}
       <td class="text-right"><span class="metric-primary text-buy nowrap">${pp ? `${volume(it.total_pp)} PP` : `${volume(it.total_units)} pcs`}</span>
         ${pp && meta.pp > 1 ? `<span class="metric-sub nowrap">${count(it.total_units)}<span class="long"> pcs</span></span>` : ''}</td>

@@ -275,7 +275,7 @@ export class LeaderboardsView {
 
   renderFound() {
     const players = this.findPlayers(), period = WINDOWS[this.window];
-    if (!players.length) return '<p class="lb-none">Nobody with this name in the top 25 of any board.</p>';
+    if (!players.length) return `<p class="lb-none">Nobody with this name in any top 25, now or over ${this.window === 'all' ? 'all time' : period}. Try another period.</p>`;
     const icon = code => code ? `<img src="assets/${escapeHtml(code)}.webp" width="22" height="22" alt="">` : ALL_ICON;
     return players.slice(0, FOUND_LIMIT).map(({ entry, places }) => `<section class="lb-found">
         <h3>${renderEntityInline(entry, true)}<small>${places.length} ${places.length === 1 ? 'place' : 'places'}</small></h3>
