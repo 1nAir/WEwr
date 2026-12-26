@@ -132,11 +132,10 @@ class DataStore {
       const early = await Promise.race([answer.catch(() => null), silence]);
       clearTimeout(patience);
       if (early && early !== 'silence') return early;
-      const other = ask(second).then(data => {
-        if (!IS_LOCAL && (detour || early)) this.takeDetour(!detour);
-        return data;
-      });
-      return await (early ? Promise.any([answer, other]) : other);
+      const other = ask(second).then(data => ({ data, turn: true }));
+      const won = await (early ? Promise.any([answer.then(data => ({ data })), other]) : other);
+      if (won.turn && !IS_LOCAL && (detour || early)) this.takeDetour(!detour);
+      return won.data;
     } catch {
       try { if (!IS_LOCAL) return await ask('data'); } catch { /* Nothing has answered */ }
       throw new Error(`Unable to load ${filename}`);

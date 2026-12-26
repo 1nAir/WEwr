@@ -169,6 +169,20 @@ try {
     await load();
     assert.deepEqual(asked, ['github'], 'The first good answer wins, nothing is remembered');
 
+    // Both answers come at the same moment, GitHub is a step ahead
+    const held = [], hold = () => new Promise(resolve => { held.push(() => resolve(good())); });
+    set(hold, hold);
+    const tie = load();
+    await settle();
+    mock.timers.tick(3000);
+    await settle();
+    for (const answer of held) answer();
+    await tie;
+    await settle();
+    set(good, broken);
+    await load();
+    assert.deepEqual(asked, ['github'], 'The answer that came second changes nothing');
+
     set(broken, broken, good);
     await load();
     assert.deepEqual(asked, ['github', 'live', 'data'], 'The files of the last deploy are old and come last');
