@@ -1,6 +1,6 @@
 import { store } from '../store.js';
 import { escapeHtml, renderItemName } from '../utils/format.js';
-import { WIDE, keepPlace, observeOnce, refreshHistory, renderKeepingFocus, syncParams } from '../utils/dom.js';
+import { WIDE, chartLibrary, keepPlace, observeOnce, refreshHistory, renderKeepingFocus, syncParams } from '../utils/dom.js';
 import { HistoryChartWidget } from './historyChart.js';
 import { ownHeight, ownHistory } from './ownHistory.js';
 
@@ -440,7 +440,7 @@ export class ItemTableView {
       try {
         await this.beforeChart();
         if (!mount.isConnected) return true;
-        const history = await store.fetchSlice(this.historyFile);
+        const [history] = await Promise.all([store.fetchSlice(this.historyFile), chartLibrary()]);
         if (!mount.isConnected) return true;
         this.chartWidget = new HistoryChartWidget({ mountEl: mount, state: this.chartState ||= {}, ...this.chartOptions() });
         this.followChart();

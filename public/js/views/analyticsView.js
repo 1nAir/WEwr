@@ -5,7 +5,7 @@ import { roomNow, signalNow } from '../contracts.js';
 import { tidyEvents } from '../utils/insights.js';
 import { PERIODS, ROOMS, nowText, readPref, roomIcon, signalCell } from '../utils/signals.js';
 import { arrowText, shortAge, tone } from '../utils/series.js';
-import { WIDE, keepPlace, refreshHistory, syncParams } from '../utils/dom.js';
+import { WIDE, hasParams, keepPlace, refreshHistory, syncParams } from '../utils/dom.js';
 import {
   formatPrice,
   formatBtcShort,
@@ -88,7 +88,7 @@ export class AnalyticsView {
   /** Back on this screen: the item may have been chosen on another one. A link says for itself what to open. */
   resume(params) {
     const code = store.state.item;
-    if (params?.size || !this.data?.items?.[code] || code === this.chartState.item) return;
+    if (hasParams(params) || !this.data?.items?.[code] || code === this.chartState.item) return;
     this.selectItem(code);
     if (!this.wide.matches) this.expandedItems.add(code);
     this.refreshTable();
@@ -127,11 +127,18 @@ export class AnalyticsView {
     this.showSelected();
     if (!this.historyChart) {
       // The chart keeps the address in step, but its history is still loading.
-      if (new URLSearchParams(location.hash.split('?')[1]).has('item')) syncParams({ item: code, ts: null, horizon: null });
+      syncParams({ item: code, ts: null, horizon: null });
       return;
     }
     if (this.historyChart.period !== this.chartState.period) this.historyChart.setPeriod(this.chartState.period);
     this.historyChart.selectItem(code);
+    syncParams({ item: code });
+  }
+
+  /** F5 and a shared link open the same item, as on the other screens. A link to one signal stays whole. */
+  syncUrl() {
+    const code = store.state.item, open = code === this.chartState.item && (this.wide.matches || this.expandedItems.has(code));
+    if (code && !/[?&]ts=/.test(location.hash)) syncParams({ item: open ? code : null });
   }
 
   row(code) {
@@ -286,7 +293,10 @@ export class AnalyticsView {
       item: this.chartState.item || topItem,
       onStateChange: state => {
         // Not the first item the chart opens by itself
-        if (this.chartState.item && state.item && state.item !== this.chartState.item) store.state.item = state.item;
+        if (this.chartState.item && state.item && state.item !== this.chartState.item) {
+          store.state.item = state.item;
+          syncParams({ item: state.item });
+        }
         Object.assign(this.chartState, state);
         this.showSelected();
       },
@@ -367,7 +377,8 @@ export class AnalyticsView {
         this.selectItem(code);
         return;
       }
-      if (!this.expandedItems.delete(code)) {
+      if (this.expandedItems.delete(code)) this.syncUrl();
+      else {
         this.expandedItems.add(code);
         this.selectItem(code);
       }

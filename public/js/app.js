@@ -5,7 +5,7 @@ import { PREFS, store } from './store.js';
 import { timeAgo } from './utils/format.js';
 import { SECTIONS, checkAfter, freshness, nextCheck, sliceTime } from './utils/freshness.js';
 import { stamp as momentText } from './utils/signals.js';
-import { userIsBusy } from './utils/dom.js';
+import { hasParams, userIsBusy } from './utils/dom.js';
 import { ProfitabilityView } from './views/profitabilityView.js';
 import { OrderBookView } from './views/orderbookView.js';
 import { TradesView } from './views/tradesView.js';
@@ -218,12 +218,12 @@ export class WealthrateApp {
         if (seq !== this._routeSeq) return;
       }
       if (key === 'leaderboards') {
-        if (params.size) view.applyDeepLink({item:target,mode:params.get('mode'),window:params.get('window'),player:params.get('player')});
-      } else if (key === 'trades' && params.size) view.focusItem(target,params.get('window'));
+        if (hasParams(params)) view.applyDeepLink({item:target,mode:params.get('mode'),window:params.get('window'),player:params.get('player')});
+      } else if (key === 'trades' && hasParams(params)) view.focusItem(target,params.get('window'));
       else if (target && Object.hasOwn(store.meta.items,target) && subtab !== 'countries') {
         view.focusItem?.(target, params);
       }
-      if (!params.size) view.syncUrl?.();
+      if (!hasParams(params)) view.syncUrl?.();
       if (key === 'events' && view.returnTo) {
         const {y, href} = view.returnTo;
         view.returnTo = null;

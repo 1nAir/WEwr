@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { priceDomain, niceTicks, change, linePath, lineGap, shortAge, arrowText, strengthText, tone, midText } from '../public/js/utils/series.js';
 import { SECTIONS, checkAfter, nextCheck, freshness, sliceTime, mayReplace } from '../public/js/utils/freshness.js';
 import { store } from '../public/js/store.js';
@@ -408,12 +409,26 @@ try {
   view.query = '';
 
   // The site opens without a hash: the item still goes after it
-  const { syncParams } = await import('../public/js/utils/dom.js');
+  const { hasParams, syncParams } = await import('../public/js/utils/dom.js');
   location.hash = '';
   syncParams({ item: null });
   assert.equal(location.hash, '');
   syncParams({ item: 'iron' });
   assert.equal(location.hash, '#profitability?item=iron');
+  // Safari before 17 has no size of URLSearchParams, the item still gets into the address
+  const size = Object.getOwnPropertyDescriptor(URLSearchParams.prototype, 'size');
+  delete URLSearchParams.prototype.size;
+  syncParams({ item: 'steel' });
+  assert.equal(location.hash, '#profitability?item=steel');
+  assert.deepEqual([undefined, '', 'item=iron'].map(q => hasParams(q === undefined ? q : new URLSearchParams(q))), [false, false, true]);
+  syncParams({ item: null });
+  assert.equal(location.hash, '#profitability');
+  Object.defineProperty(URLSearchParams.prototype, 'size', size);
+  // Safari throws after 100 changes in 10 seconds
+  const { replaceState } = history;
+  history.replaceState = () => { throw new Error('SecurityError'); };
+  assert.doesNotThrow(() => syncParams({ item: 'iron' }));
+  history.replaceState = replaceState;
 
   const sell = (total_pp, total_units) => ({ sell: { total_pp, total_units } });
   const book = Object.assign(Object.create(OrderBookView.prototype),
@@ -423,6 +438,34 @@ try {
   }
   store.meta = meta;
   globalThis.history = keepHistory;
+}
+
+// Nothing from another site holds the page: a chart waits for its library, the rest does not
+{
+  const page = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+  const outside = page.match(/<(?:script|link)\b[^>]*(?:src="https:|href="https:[^"]*"[^>]*rel="stylesheet")[^>]*>/g);
+  assert.equal(outside.length, 2);
+  for (const tag of outside) assert.match(tag, /^<script[^>]* async | media="print" onload="this\.media = 'all'"/);
+
+  const { chartLibrary } = await import('../public/js/utils/dom.js');
+  const script = new EventTarget(), { getElementById } = document, { Chart } = window;
+  document.getElementById = id => id === 'chart-library' ? script : null;
+  delete window.Chart;
+  for (const end of ['load', 'error']) {
+    let over = false;
+    const wait = chartLibrary().then(() => { over = true; });
+    await new Promise(setImmediate);
+    assert.equal(over, false);
+    script.dispatchEvent(new Event(end));
+    await wait;
+  }
+  script.failed = true; // Before the chart asked
+  await chartLibrary();
+  script.failed = false;
+  window.Chart = class {};
+  await chartLibrary();
+  Object.assign(document, { getElementById });
+  Object.assign(window, { Chart });
 }
 
 // Prices of the trades become round ranges, a short list stays as it is
