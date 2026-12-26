@@ -18,6 +18,8 @@ const TITLES = {
   signals: 'Signals', results: 'Signal Results', events: 'Events', favorites: 'My Market',
 };
 
+const HIDDEN_CHECK = 600000; // New data comes every 10 minutes
+
 /**
  * Main Application Controller & Hash Router.
  */
@@ -86,6 +88,7 @@ export class WealthrateApp {
     setInterval(() => this.updateTimestampDisplay(), 60000);
     const wake = () => {
       this.updateTimestampDisplay();
+      this.watchHidden();
       if (document.hidden) return clearTimeout(this._freshTimer);
       this._quiet = 0;
       this.watchFreshness(true);
@@ -109,13 +112,33 @@ export class WealthrateApp {
       history.replaceState(null, '', location.pathname + '#profitability' + location.search);
     }
     await this.handleRouteChange();
+    // Opened in a tab that nobody looks at yet
+    this.watchHidden();
   }
 
   /** Bookmarks and the browser history tell the screens and items apart. */
   updateTitle() {
     const code = this.parseHash().params.get('item'), items = store.meta?.items || {};
     const item = Object.hasOwn(items, code || '') ? `${items[code].name} · ` : '';
-    document.title = `${item}${TITLES[this.routeKey]} | Wealthrate`;
+    const fresh = this.newSignals();
+    document.title = `${fresh ? `(${fresh}) ` : ''}${item}${TITLES[this.routeKey]} | Wealthrate`;
+  }
+
+  /** Watched items with a signal that came after the last look at My Market or Events. */
+  newSignals() {
+    const { favorites, last_seen_events_ts: seen } = store.prefs, newest = store.meta?.last_signal_ts_by_item;
+    return favorites.filter(code => newest?.[code] > seen).length;
+  }
+
+  /** A tab in the background only asks for the small meta.json, so its title can tell about new signals. */
+  watchHidden() {
+    clearTimeout(this._hiddenTimer);
+    if (!document.hidden) return;
+    this._hiddenTimer = setTimeout(async () => {
+      if (store.prefs.favorites.length) await store.refreshMeta().catch(() => null);
+      this.updateTimestampDisplay();
+      this.watchHidden();
+    }, HIDDEN_CHECK);
   }
 
   parseHash() {
@@ -315,8 +338,12 @@ export class WealthrateApp {
     document.getElementById('footer-sync-info').textContent = ts ? 'Snapshot · ' + momentText(ts) : '—';
     const fav = document.getElementById('my-market');
     fav.classList.toggle('active', section === 'favorites');
-    fav.classList.toggle('unread', store.prefs.favorites.some(code =>
-      meta?.last_strong_ts_by_item?.[code] > store.prefs.last_seen_events_ts));
+    const fresh = this.newSignals();
+    fav.classList.toggle('unread', fresh > 0);
+    fav.dataset.fresh = fresh || '';
+    fav.title = fresh ? `My Market · new signals: ${fresh}` : 'My Market';
+    fav.setAttribute('aria-label', fav.title);
+    if (this.routeKey) this.updateTitle();
     document.querySelectorAll('[data-watch]').forEach(el => {
       const on = store.prefs.favorites.includes(decodeURIComponent(el.dataset.watch));
       el.setAttribute('aria-pressed', String(on));

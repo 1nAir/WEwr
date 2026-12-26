@@ -198,7 +198,7 @@ class DataStore {
   }
 
   markRead(source) {
-    const newest = Math.max(0, ...['last_event_ts_by_item', 'last_strong_ts_by_item'].flatMap(key => Object.values(source?.[key] || {})));
+    const newest = Math.max(0, ...Object.values(source?.last_signal_ts_by_item || {}));
     const seen = this.prefs.last_seen_events_ts;
     // A first visit without any events must be remembered too.
     if (seen == null || newest > seen) this.save({last_seen_events_ts: newest});

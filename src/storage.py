@@ -8,7 +8,16 @@ import os
 import statistics
 from typing import Any
 
-from src import config, forecast_results, market_exports as views, research_archive as research
+from src import (
+    config,
+    forecast_results,
+    market_exports as views,
+    one_signal,
+    research_archive as research,
+    signal_feed,
+    signal_paths,
+    signal_room,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -2247,6 +2256,58 @@ class Storage:
         }
 
     @staticmethod
+    def update_signals(forecast_log: dict[str, Any], history: dict[str, Any]) -> bool:
+        """Adds the newest reading of the one signal to the log. An error here must not stop prices and orders."""
+        try:
+            return one_signal.update(forecast_log, history)
+        except Exception:
+            logger.exception("Signals: the new reading was not counted")
+            print("::warning::Signals were not updated, see the log of this run")
+            return False
+
+    @staticmethod
+    def write_signals(
+        forecast_log: dict[str, Any],
+        history: dict[str, Any],
+        results: dict[str, Any],
+        analytics: dict[str, Any],
+        meta: dict[str, Any],
+        watch: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Writes the files of the one signal and adds it to the shared ones. Returns the signal of each item now."""
+        head = signal_paths.header(forecast_log)
+        journal = forecast_log.get("signal") or {}
+        if not journal or journal["labels"][-1] != head["snapshot_ts"]:
+            logger.warning("Signals: no reading for %s, the files of the site stay as they are", head["snapshot_ts"])
+            print("::warning::Signal files were not updated, there is no reading for the newest prices")
+            return {}
+        try:
+            feed = signal_feed.build(forecast_log, history, head)
+            events = feed["events"] + [
+                {"item": e["item"], "ts": e["ts"], "kind": "volume", "times": round(e["hot_vol"]["vol_spike_x"], 1)}
+                for e in results["events"]
+                if e.get("hot_vol")
+            ]
+            events.sort(key=lambda e: (-e["ts"], e["item"]))
+            signal_feed.add_to_watchlist(watch, feed["chart"])
+            files = {
+                "signals_history": feed["chart"],
+                "signal_results": feed["results"],
+                "signal_events": {**head, "events": events, "last_signal_ts_by_item": feed["newest"]},
+            }
+        except Exception:
+            logger.exception("Signals: the files of the site were not built")
+            print("::warning::Signal files were not updated, see the log of this run")
+            return {}
+        for filename, payload in files.items():
+            Storage._write_json(os.path.join(config.PUBLIC_DATA_DIR, filename + ".json"), payload)
+        meta["last_signal_ts_by_item"] = feed["newest"]
+        for code, signal in feed["now"].items():
+            if code in analytics["items"]:
+                analytics["items"][code]["signal"] = signal
+        return feed["now"]
+
+    @staticmethod
     def build_frontend_data() -> None:
         """
         Generates the 8 compact JSON files in `public/data/` for the modular static frontend.
@@ -2293,12 +2354,13 @@ class Storage:
             forecast_log, log_changed = Storage.append_forecast_log(
                 forecast_log, analytics_payload
             )
-            if log_changed:
+            signals_changed = Storage.update_signals(forecast_log, sig_hist)
+            if log_changed or signals_changed:
                 Storage.save_forecast_log(forecast_log)
-                if research.current:
-                    research.current.archive(
-                        forecast_log, analytics_payload, sig_hist, prof_snap, comp_snap, trades_snap,
-                        dict(orderbook=ob_ts, trades=trades_ts, profitability=prof_ts, companies=comp_ts))
+            if log_changed and research.current:
+                research.current.archive(
+                    forecast_log, analytics_payload, sig_hist, prof_snap, comp_snap, trades_snap,
+                    dict(orderbook=ob_ts, trades=trades_ts, profitability=prof_ts, companies=comp_ts))
         analytics_history_payload = Storage.build_analytics_history_slice(
             forecast_log,
             analytics_payload,
@@ -2386,10 +2448,10 @@ class Storage:
             "production_lines": config.PRODUCTION_LINES,
         }
         results = forecast_results.build(forecast_log, analytics_history_payload, analytics_payload)
-        from src import signal_paths, signal_room
         which, performance = signal_paths.build(forecast_log, analytics_history_payload, sig_hist)
         signal_room.attach(analytics_payload, sig_hist, signal_paths.HOURS)
         watch = views.build_watchlist_history(forecast_log, sig_hist or {}, analytics_history_payload)
+        signals_now = Storage.write_signals(forecast_log, sig_hist, results, analytics_payload, meta_payload, watch)
         for filename, payload in (("analytics_which_way", which), ("signal_performance", performance),
                                   ("watchlist_history", watch)):
             Storage._write_json(os.path.join(config.PUBLIC_DATA_DIR, filename + ".json"), payload)
@@ -2437,6 +2499,9 @@ class Storage:
             }
             if forecast_24h_compact is not None:
                 prof_entry["forecast_24h"] = forecast_24h_compact
+            if code in signals_now:
+                prof_entry["signal"] = signals_now[code]
+                prof_entry["hot_vol"] = an_it.get("vol_spike_x") if an_it.get("is_hot_anomaly") else None
             prof_items_out[code] = prof_entry
 
         Storage._write_json(
@@ -2650,6 +2715,8 @@ class Storage:
         summary = views.overview(meta_payload, analytics_payload, prof_snap, ob_snap,
                                  frontend_trades, comp_items_out)
         summary.update(signal_paths.header(forecast_log, 2))
+        for code, signal in signals_now.items():
+            summary["items"][code]["signal"] = signal_feed.brief(signal)
         summary["coverage_start_ts"] = summary["snapshot_ts"]
         Storage._write_json(os.path.join(config.PUBLIC_DATA_DIR,"summary.json"),summary)
         comp_summary = dict((comp_snap or {}).get("summary") or {})

@@ -45,7 +45,7 @@ export const GUIDE_CONTENT = {
       <div><strong class="text-pp">Min ₿/PP · Right now</strong> — Net profit for 1 PP when you buy raw materials from the 3 best sell orders (Ask) and sell the product to the 3 best buy orders (Bid).</div>
       <div><strong class="text-buy">Max ₿/PP · With own orders</strong> — Net profit for 1 PP when your own orders get filled: raw materials at the Bid, the product at the Ask.</div>
       <div><strong class="text-btc">My PP per day</strong> — Enter the PP you spend on production in a day. The site multiplies it by Min and Max, shows the result in ₿/day and remembers the number on this device. Taxes and wages are not included.</div>
-      <div><strong class="text-btc">24h (↑↑ / ↑ / • / ↓ / ↓↓)</strong> — Where the price leans for the day ahead. One arrow is a regular signal, two are strong, a dot is neutral. It looks at buy pressure, order flow, the distance from the 7-day average, production and profit. Open a row for the reasons, or <strong>Analytics → Signals</strong> for the 6h signal, walls and volume.</div>
+      <div><strong class="text-btc">Signal (↑ / ↑↑)</strong> — Where the price is likely to go first. Two arrows mark a strong signal. The time next to them is how long the signal has been on. Pale arrows are quiet: the signal closes after 3 quiet hours. A dash is no signal. Open a row for the reasons, or <strong>Analytics → Signals</strong> for the chart, walls and volume.</div>
       <div><strong>🔥</strong> — A volume spike: in the last hour the item traded at least 3× more than in a usual hour, and at least 5,000 ₿.</div>
       <div><strong>History</strong> — The chart is below the table. On a wide screen the History tab next to Details brings it up beside the table. A click on a row highlights the item on the chart. The period is shared by the history charts of all tables. On a wide screen the last 24 hours of the chosen item are also under its details. Esc closes the details.</div>
     </div>
@@ -75,32 +75,35 @@ export const GUIDE_CONTENT = {
       <div><strong>Find a player</strong> — every top 25 with this name, across all items. Press a place to open that board.</div>
     </div>
   `,
-  favorites: `<p>Each card shows the price, its change over the chosen range and how both signals lean. The hills below the price are the 24h signal: grey is no signal, dim colour is regular, bright is strong. Open a card for the chart, buy pressure and the time needed to clear the walls. Bid is what buyers offer now, Ask is what sellers want. Your choice of items stays on this device.</p>`,
-  signals: `<p>Arrows show where the order book and production lean. One arrow is a regular signal, two are strong. On the chart a circle with arrows marks where a strong signal began, and the hills below the price show its strength: grey is no signal, dim colour is regular, bright is strong. The band around the price is the spread, Ask red and Bid green: a move smaller than the band does not pay for a quick trade. The time next to them is how long that level has held. 6h is for timing an order, 24h for the day ahead. Room shows how much the price usually moves in 24h against the spread: with low room even a right signal rarely pays for a quick trade. Vol 1h compares the last hour with the daily average. Items where 6h and 24h agree and the room is not low come first. Open an item to see why.</p>
+  favorites: `<p>Each card shows the price, its change over the chosen range and the signal. The hills below the price are the signal over time: grey is no signal, bright green and red are strong ones. Pale arrows are quiet: the signal closes after 3 quiet hours. The number on the star and in the title of the browser tab counts your items with a new signal since you last looked here or at Events. Open a card for the chart with the spread, buy pressure and the time needed to clear the walls. Bid is what buyers offer now, Ask is what sellers want. Your choice of items stays on this device.</p>`,
+  signals: `<p>An arrow shows where the price is likely to go first, up or down by 0.5% or more. Two arrows mark a strong signal: after them the price moved more often and sooner. The time next to the arrows is how long the signal has been on. When its reasons fade the arrows turn pale, the signal is quiet. It closes after 3 quiet hours, or at once when the arrow turns.</p>
+    <p>On the chart a circle with arrows marks where a signal began. The background is coloured while it was on and fainter while it was quiet. The hills below the price are the score: an arrow lights up when a hill crosses the dotted line. If the hill stays grey there, a move was not likely enough. The band around the price is the spread, Ask red and Bid green: a move smaller than the band does not pay for a quick trade. Press a signal to see how it ended.</p>
+    <p>Room shows how much the price usually moves in 24h against the spread: with low room even a right signal rarely pays for a quick trade. Vol 1h compares the last hour with the daily average. Open an item to see what its signal is made of.</p>
     <details class="guide-formulas"><summary>Formulas</summary>
-      <div><strong>24h signal</strong>: Buy Pressure against its last 72 hours, 24h order flow, distance from the 7-day average, 3-day production change and relative margin.</div>
-      <div><strong>6h signal</strong>: Buy Pressure (<code>H = 1%</code>), Depth balance (<code>H = 1%</code> minus <code>H = 5%</code>), Buy Pressure against its last 72 hours and 6h order flow.</div>
+      <div><strong>Score</strong>: the average of several measures over the last hour. Raw materials: buy pressure, the best bid against the best ask, the best orders against their usual size, how long the walls would last against the trades, buy pressure while the price stands. Craft: buy pressure, buy pressure against its usual level, orders near the price against the deep ones, walls against trades, buyers against sellers, distance from the 7-day average price, orders and trades that agree. Cases and Scraps go without the first and the last of these.</div>
+      <div><strong>Arrow</strong>: it lights up when the score is among the largest 12% of its group (raw materials, craft or cases) over the last 14 days and the chance of a move is at least 20%. It stays on while the score is among the largest 25%. On the chart and in the reasons the first border is 1.00.</div>
+      <div><strong>Chance</strong>: how likely the price is to move to that side by 0.5% within 6 hours, learned from 5–25 December. It counts the score, how often this item moves, the best order in the way and buy pressure. From 40% the signal is strong.</div>
+      <div><strong>Move by 0.5%</strong>: the best Bid and the best Ask both shift to one side and hold it for two updates. One order that jumps ahead does not count.</div>
       <div><strong>Buy Pressure</strong>: share of bids in the order book. An order loses half its weight for each 1% away from the best price.</div>
-      <div><strong>Wall</strong>: orders near the best price, half weight for each 2% (<code>H = 2%</code>). Time to clear divides the wall by the average hourly volume of the last 24 hours.</div>
-      <div><strong>Room to profit</strong>: the average price move over 24h or 6h in the last 7 days, divided by the spread of a 1,000 ₿ order. Below 1 is low, from 2 is high. It does not tell the direction.</div>
+      <div><strong>Wall</strong>: orders near the best price, half weight for each 2%. Time to clear divides the wall by the average hourly volume of the last 24 hours.</div>
+      <div><strong>Room to profit</strong>: the average price move over 24h in the last 7 days, divided by the spread of a 1,000 ₿ order. Below 1 is low, from 2 is high. It does not tell the direction.</div>
       <div><strong>Spread band</strong>: Bid and Ask smoothed over about two hours, so a short jump of the price can leave it. The exact spread of each moment is next to the price.</div>
       <div><strong>Hot volume</strong>: the last hour is at least 3× the average and at least 5,000 ₿.</div>
-      <div>Each factor is compared with its 30-day group average. Cases and Scraps have no production data, so their 24h signal is less reliable.</div>
     </details>`,
-  results: `<p>For every past signal we check whether it gave a chance to profit. A signal is judged from its first arrow until 6 or 24 hours after it faded. The white mark shows how often the same items do this at any time. Green well above the mark means the signal helped.</p>
+  results: `<p>For every signal we check where the price went first: with the arrow, against it, or nowhere in 12 hours.</p>
+    <p>Strength tells how often the price goes with the arrow. Room to profit tells how often the move is large enough to pay for the spread. The small number is how many signals there were.</p>
     <details class="guide-formulas"><summary>Formulas</summary>
-      <div><strong>Enough to profit</strong>: a trade at market prices could make the chosen limit or more after the spread, at prices held for two updates in a row. It is the best moment in hindsight, not a promised profit.</div>
-      <div><strong>Right direction</strong>: the move was large enough, but the spread left less than the limit. Your own orders could still help.</div>
-      <div><strong>Only against</strong>: the price never moved with the signal by the limit, but did move against it.</div>
-      <div><strong>Room</strong>: the average price move in the 7 days before the signal, divided by the spread at its start. Below 1 is low, from 2 is high.</div>
-      <div><strong>Without guessing</strong>: a trade that starts one update after the signal and ends when it fades.</div>
-      <div>Moves are measured from Mid, halfway between Bid and Ask. Strong starts at the first double arrow and is counted separately. Signals with a gap in price data are left out.</div>
-      <div><strong>Usually</strong>: the same check started every two hours, with or without a signal, in windows of about the same length.</div>
+      <div><strong>Move</strong>: the best Bid and the best Ask both shift by 0.5% to one side and hold it for two updates. It is counted from the update after the arrow. Up to a price of 0.2 ₿ one step is already that much.</div>
+      <div><strong>Strength</strong>: the arrows at the start of the signal.</div>
+      <div><strong>Trade</strong>: bought at Ask when an up signal starts and sold at Bid when it closes. For a down signal sold first and bought back. Order size is not included.</div>
+      <div><strong>Room to profit</strong>: the average price move over 24h in the 7 days before the signal, divided by the spread at its start. Below 1 is low, from 2 is high. It does not tell the direction.</div>
+      <div>Signals that are too new to judge or have a gap in price data are left out.</div>
     </details>`,
-  events: `<p>Signal changes over the last 24 hours. Important shows strong signals, their end, reversals, new signals that lasted, and volume spikes. For all items it leaves out items with low room to profit, volume spikes stay. Your items and a chosen item keep them. Every change shows each arrow change.</p>
+  events: `<p>Signal changes over the last 24 hours. Important shows signals when they begin, become strong, turn or close, and volume spikes. For all items it leaves out items with low room to profit, volume spikes stay. Your items and a chosen item keep them. Every change also shows signals that went quiet, came back or got weaker. Press a line to see the signal on the chart.</p>
     <details class="guide-formulas"><summary>Formulas</summary>
-      <div>A new regular signal is important when it held for an hour or is still the latest change for that item and model.</div>
-      <div>A volume spike means the last hour was at least 3× the 24h hourly average and at least 5,000 ₿.</div>
+      <div><strong>Closed</strong>: three hours without an arrow. The percent next to it is how the price changed from the start of the signal to its close.</div>
+      <div><strong>Turned</strong>: the arrow changed its side, so one signal closed and another began.</div>
+      <div><strong>Volume</strong>: the last hour was at least 3× the 24h hourly average and at least 5,000 ₿.</div>
     </details>`,
   companies: `
     <div style="display:flex;flex-direction:column;gap:8px;font-size:max(11px,0.83rem)">

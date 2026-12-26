@@ -1,39 +1,62 @@
 import assert from 'node:assert/strict';
 import { AnalyticsView } from '../public/js/views/analyticsView.js';
+import { store } from '../public/js/store.js';
 globalThis.matchMedia = () => ({ matches: false, addEventListener() {} });
-const view = new AnalyticsView(null);
-const sample=(prev_tier,tier,tier_age_sec=60,tier_age_lower_bound=false)=>({prev_tier,tier,tier_age_sec,tier_age_lower_bound});
-for(let from=-2;from<=2;from++)for(let to=-2;to<=2;to++){
- const item={forecast_6h:sample(from,to,3600)};
- assert.equal(view.changed(item),from!==to);
-}
-for(const f of [sample(3,0),sample(-2,-3),sample(1,0,3601), sample(1,2,-1),sample(null,2),sample(2,null),sample(1,0,10,true),sample(1,0,null)]){
- assert.equal(view.changed({forecast_24h:f}),false);
-}
-const a={code:'a',forecast_6h:sample(-2,0,100),forecast_24h:sample(1,2,20)};
-const b={code:'b',forecast_6h:sample(-2,2,10)};
-view.data={items:{a,b}};
-view.filter='changed';
-assert.equal(view.getFilterCounts().changed,2);
-assert.deepEqual(view.getFilteredSortedItems(),[b,a]);
-assert.deepEqual(view.recentChanges(a).map(x=>x.horizon),['24h','6h']);
-console.log('Transitions, boundary checks, counts and sorting passed');
 
-assert.ok(view.changed({forecast_6h:sample(1,2,3599)}));
-assert.ok(view.changed({forecast_6h:sample(-1,0,0)}));
-const fixture=JSON.parse(await (await import('node:fs/promises')).readFile(new URL('changes-1797857595.json',import.meta.url)));
-view.data={items:fixture};
-assert.equal(view.getFilteredSortedItems().length,9);
-assert.deepEqual(view.recentChanges(fixture.concrete).map(x=>x.f.tier),[0,0]);
-view.filter='all';
-view.data={items:[2.13,2.38,-2.15,-2.5].map(score=>({forecast_24h:{score}}))};
-assert.deepEqual(view.getFilteredSortedItems().map(x=>x.forecast_24h.score),[-2.5,2.38,-2.15,2.13]);
-// Level first, then score, then name. Missing scores stay last in both directions.
-const row=(code,tier,score,vol)=>({code,forecast_24h:{tier,score},vol_spike_x:vol});
-view.data={items:[row('e',0,null,1),row('d',1,1.1,2),row('c',-2,-.9,3),row('b',1,.6,0),row('a',-1,-.6,4)]};
-const order=()=>view.getFilteredSortedItems().map(x=>x.code).join('');
-assert.equal(order(),'cdabe');
-view.sortDesc=false;
-assert.equal(order(),'abdce');
-view.sortField='vol_spike_x';view.sortDesc=true;
-assert.equal(order(),'acdeb');
+// The table of signals: what is on now comes first, then what fades, whatever the order is
+const T = 1_798_000_000, view = new AnalyticsView(null);
+const on = (side, level, started, news = []) => ({ side, level, best: level, started, lit: T, news });
+const quiet = (side, best, lit) => ({ side, level: 0, best, started: lit - 7200, lit, news: [] });
+const none = { side: 0, level: 0, best: 0, started: null, lit: null, news: [] };
+const row = (code, signal, level_24h, move_24h, vol_spike_x) => ({ code, signal, vol_spike_x, room: level_24h === null ? null : { spread_pct: 1, move_24h, level_24h } });
+const rows = [
+  row('a', none, 2, 2.5, 9),
+  row('b', on(1, 1, T - 600), 0, 0.5, 1),
+  row('c', on(-1, 2, T - 9000), 1, 1.2, 0.5),
+  row('d', quiet(1, 2, T - 6000), 2, 4, 5),
+  row('e', on(1, 2, T - 1200), 1, 1.9, 2),
+  row('f', quiet(-1, 1, T - 600), null, null, null),
+  row('g', none, 0, 0.1, null),
+  row('h', undefined, 2, 9, 3), // A file of the time before the signals
+];
+view.data = { timestamp: T, items: Object.fromEntries(rows.map(it => [it.code, it])) };
+const order = (field, desc) => {
+  Object.assign(view, { sortField: field, sortDesc: desc });
+  return view.getFilteredSortedItems().map(it => it.code).join('');
+};
+assert.equal(order('signal', true), 'ecb' + 'fd' + 'ag' + 'h', 'Strongest, then newest. Quiet ones by the time they went quiet');
+assert.equal(order('signal', false), 'bce' + 'df' + 'ag' + 'h');
+assert.equal(order('room', true), 'ecb' + 'df' + 'ag' + 'h', 'How many times the move covers the spread, no data goes last');
+assert.equal(order('room', false), 'bce' + 'df' + 'ga' + 'h');
+assert.equal(order('vol_spike_x', true), 'ebc' + 'df' + 'ag' + 'h');
+assert.equal(order('vol_spike_x', false), 'cbe' + 'df' + 'ag' + 'h', 'No data stays last in both directions');
+
+store.prefs.favorites = ['c', 'g', 'zinc'];
+rows[4].is_hot_anomaly = true;
+assert.deepEqual(view.getFilterCounts(), { all: 8, on: 3, changed: 0, mine: 2, hot: 1 });
+view.filter = 'on';
+assert.equal(order('signal', true), 'ecb');
+view.filter = 'mine';
+assert.equal(order('signal', true), 'cg');
+
+// Changes of the last hour: the newest first, a turn is one line although it closes one signal and begins another
+const change = (kind, side, from, level, ago, more = {}) => ({ kind, side, from, level, ts: T - ago, start: T - 9000, ...more });
+rows[2].signal.news = [change('closed', 1, 2, 0, 600, { turned: true }), change('new', -1, 0, 2, 600, { start: T - 600 }), change('quiet', 1, 2, 0, 1800)];
+rows[1].signal.news = [change('new', 1, 0, 1, 300)];
+rows[5].signal.news = [change('level', -1, 2, 1, 1200), change('quiet', -1, 1, 0, 600)];
+view.filter = 'changed';
+assert.equal(view.getFilterCounts().changed, 3);
+assert.equal(order('vol_spike_x', true), 'bcf', 'By time only');
+assert.deepEqual(view.recentChanges(rows[2]).map(e => [e.kind, e.from, e.to, e.start]), [['turned', 2, -2, T - 600], ['quiet', 2, 0, T - 9000]]);
+assert.deepEqual(view.recentChanges(rows[5]).map(e => [e.kind, e.from, e.to]), [['quiet', -1, 0], ['level', -2, -1]]);
+assert.deepEqual(view.recentChanges(rows[0]), []);
+assert.deepEqual(view.recentChanges(rows[7]), []);
+const lines = view.renderChangeRow({ ...rows[5], best_bid: 1, best_ask: 2 }, { name: 'F' }, false);
+assert.match(lines, /level--1">↓<\/span> → <span class="level-badge level-0">–<[\s\S]*Quiet[\s\S]*10m[\s\S]*level--2">↓↓<[\s\S]*Weaker[\s\S]*20m/);
+
+// Rows of the table
+const cells = view.renderRow(rows[4], { name: 'E' }, false);
+assert.match(cells, />↑↑<\/b> 20m/);
+assert.match(view.renderRow(rows[3], { name: 'D' }, false), /signal-cell pale[\s\S]*>↑↑<\/b> quiet 1h/);
+assert.match(view.renderRow(rows[7], { name: 'H' }, false), /—/);
+console.log('Order of signals, changes and rows passed');

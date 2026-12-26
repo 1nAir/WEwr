@@ -469,5 +469,7 @@ def build_watchlist_history(log, signals, history):
         data = {k:row[k][start:] for k in ("mid","s6","s24","t6","t24")}
         data["bp"] = [pressure[j] if 0 <= j < len(pressure) and t-src[j] <= 900 else None
                       for j,t in zip(indices, times)]
+        if "w" in row:
+            data["w"] = row["w"][start:]
         out["items"][code] = data
     return out

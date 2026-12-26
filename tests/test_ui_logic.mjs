@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { priceDomain, niceTicks, change, linePath, lineGap, shortAge, tierWord, midText } from '../public/js/utils/series.js';
+import { priceDomain, niceTicks, change, linePath, lineGap, shortAge, arrowText, strengthText, tone, midText } from '../public/js/utils/series.js';
 import { SECTIONS, checkAfter, nextCheck, freshness, sliceTime, mayReplace } from '../public/js/utils/freshness.js';
 import { store } from '../public/js/store.js';
 
@@ -44,7 +44,9 @@ assert.deepEqual(linePath(mixed, mixed.map(() => 1), id, id, lineGap(mixed)).seg
 assert.deepEqual([0, 59, 3599, 3600, 86399, 86400, 260000].map(s => shortAge(s)), ['0m', '0m', '59m', '1h', '23h', '1d', '3d']);
 assert.equal(shortAge(7300, true), '≥2h');
 assert.equal(shortAge(null), '—');
-assert.deepEqual([2, 1, 0, -1, -2, null].map(tierWord), ['Strong bullish', 'Bullish', 'Neutral', 'Bearish', 'Strong bearish', '—']);
+assert.deepEqual([2, 1, 0, -2, null].map(arrowText), ['↑↑', '↑', '–', '↓↓', '–']);
+assert.deepEqual([2, 1, 0, -1, -2, null].map(strengthText), ['Strong up', 'Up', 'No signal', 'Down', 'Strong down', '—']);
+assert.deepEqual([2, 0, -0.1, null].map(tone), ['text-buy', 'text-muted', 'text-sell', 'text-muted']);
 assert.deepEqual([1.9945, 1.885, 8.4, null].map(midText), ['1.9945', '1.885', '8.400', '—']);
 
 // Freshness: thresholds, background schedule and back-off
@@ -64,7 +66,7 @@ assert.equal(sliceTime('trades_history.json', { labels: [1, 7] }), 7);
 assert.equal(mayReplace('analytics.json', { timestamp: 99 }, 100), false);
 assert.equal(mayReplace('analytics.json', { timestamp: 100 }, 100), true);
 assert.equal(mayReplace('watchlist_history.json', { snapshot_ts: 99, labels: [99] }, 100), false);
-assert.equal(mayReplace('analytics_history.json', { snapshot_ts: 101, labels: [101] }, 100), true);
+assert.equal(mayReplace('signals_history.json', { snapshot_ts: 101, labels: [101] }, 100), true);
 for (const file of ['profitability_history', 'orderbook_history', 'trades_history', 'companies_history']) {
   assert.equal(mayReplace(file + '.json', { labels: [40, 60] }, 100, { labels: [40, 50] }), true);
   assert.equal(mayReplace(file + '.json', { labels: [40, 50] }, 100, { labels: [40, 50] }), true);
@@ -77,7 +79,7 @@ try {
   const book = ts => ({ timestamp: ts, items: { steel: {} } });
   store.clearCache();
   store.cache.set('orderbook.json', book(100));
-  store.cache.set('rev/signal_performance_100.json', {});
+  store.cache.set('rev/watchlist_history_100.json', {});
   let body = book(100);
   globalThis.fetch = async () => new Response(JSON.stringify(body));
   assert.equal(await store.replaceSlice('orderbook.json', 200), null, 'an old CDN copy must not replace the screen');
@@ -105,130 +107,115 @@ try {
   globalThis.fetch = realFetch;
   store.clearCache();
 }
-// Signal phases, navigation and result texts
+// Signals: the cell of a table, words, navigation and what came of one
 {
-  const { levelText, describeSignal, findMark, periodFor, phaseOf, phasesOf, readPref, rowsFor, signalCounter, signalList, startAt, stepSignal, zonesOf } =
+  const { momentsOf, nowText, outcomeOf, pathOf, periodFor, readPref, signalAt, signalCell, signalCounter, stepSignal, tradeOf, zonesOf } =
     await import('../public/js/utils/signals.js');
-  const T = 1_790_000_000, h = n => T + n * 3600;
-  const zones = [[h(1), h(2), 1], [h(2) + 600, h(4), 2], [h(6), h(7), -1]];
-  const phases = phasesOf(zones);
-  assert.deepEqual(phases.map(p => [p.from, p.to, p.sign]), [[h(1), h(4), 1], [h(6), h(7), -1]]);
-  assert.deepEqual(zonesOf([0, 600, 1200, 1800, 9000], [1, 1, 0, 2, 2]), [[0, 600, 1], [1800, 1800, 2], [9000, 9000, 2]]);
-  const marks = [[h(1), 0, 1, 10], [h(2) + 600, 1, 2, 10], [h(3), 2, 1, 10], [h(4) + 600, 3, 0, 11], [h(6), 0, -1, 11], [h(7) + 600, 3, 0, 11]];
-  assert.equal(phaseOf(phases, marks[3]), phases[0]);
-  assert.equal(startAt(marks, h(4))[1], 1, 'Strong start wins');
-  assert.equal(startAt(marks, h(1) + 60)[1], 0, 'Only starts before the pointer');
-  assert.equal(startAt(marks, h(5)), null, 'Nothing is open after a fade');
-  assert.equal(startAt([[1, 1, 2, 1], [5, 0, -1, 1]], 6)[2], -1, 'A reversal closes the opposite signal');
-  const strong = signalList(marks, 0), all = signalList(marks, 0, true), regular = signalList(marks, h(5));
-  assert.deepEqual([strong.name, strong.list.length, all.list.length, regular.name, regular.list.length], ['Strong', 1, 5, 'Regular', 1]);
-  assert.equal(signalCounter(strong, marks[1]), 'Strong · 1 / 1');
-  assert.equal(signalCounter(strong, marks[3]), 'Strong · – / 1');
-  assert.equal(signalCounter({ name: 'Regular', list: [] }, null), 'No signals');
-  assert.equal(stepSignal(strong.list, marks[3][0], -1), marks[1], 'From a fade back to the strong signal before it');
-  assert.equal(stepSignal(strong.list, marks[3][0], 1), null);
-  assert.equal(stepSignal(strong.list, Infinity, -1), marks[1]);
-  assert.equal(findMark([[5, 2, 1, 1], [5, 3, 0, 1], [5, 0, 1, 1]], 5)[1], 0);
-  assert.equal(findMark(marks, 1), null);
+  const T = 1_790_000_000, h = n => T + n * 3600, now = h(100);
+  const live = (patch = {}) => ({ side: 1, level: 1, best: 2, started: now - 2400, lit: now, ended: null, ...patch });
+  const plain = html => html.replace(/<[^>]*>/g, '').trim();
+  assert.equal(plain(signalCell(live(), now)), '↑ 40m');
+  assert.equal(plain(signalCell(live({ side: -1, level: 2, started: now }), now)), '↓↓ new', 'Not a strange 0m');
+  assert.equal(plain(signalCell(live({ started: now - 600 }), now)), '↑ 10m');
+  assert.equal(plain(signalCell(live({ level: 0, lit: now - 3600 }), now)), '↑↑ quiet 1h', 'A quiet signal keeps its best strength');
+  assert.equal(plain(signalCell(live({ level: 0, lit: now - 3600 }), now, true)), '↑↑ quiet', 'A narrow table has no place for the age');
+  assert.match(signalCell(live({ level: 0, lit: now - 3600 }), now), /class="signal-cell pale"/);
+  assert.deepEqual([{ side: 0, level: 0 }, null].map(s => plain(signalCell(s, now))), ['–', '—'], 'No signal is not the same as no data');
+
+  assert.equal(nowText(live(), now), 'Up · on for 40m');
+  assert.equal(nowText(live({ side: -1, level: 2, started: now }), now), 'Strong down · new');
+  assert.equal(nowText(live({ level: 0, lit: now - 5400 }), now), 'Quiet for 1h, closes in 1h 30m unless it comes back');
+  assert.equal(nowText({ side: 0, level: 0, ended: [-1, 2, now - 7200] }, now), 'No signal. The last one, ↓↓, closed 2h ago');
+  assert.equal(nowText({ side: 0, level: 0 }, now), 'No signal');
+  assert.match(nowText(null, now), /next update/);
+
+  // A turn closes one signal and begins the next at the same moment
+  const list = [{ start: h(1), end: h(4) }, { start: h(4), end: h(9) }, { start: h(20), end: null }];
+  assert.deepEqual([h(0), h(1), h(4), h(9), h(10), h(50)].map(at => list.indexOf(signalAt(list, at))), [-1, 0, 1, 1, -1, 2]);
+  assert.equal(stepSignal(list, h(12), -1), list[1], 'Between two signals both neighbours are found');
+  assert.equal(stepSignal(list, h(12), 1), list[2]);
+  assert.equal(stepSignal(list, h(20), 1), null);
+  assert.equal(stepSignal(list, Infinity, -1), list[2]);
+  assert.equal(signalCounter(list, { start: h(4) }), 'Signal 2 / 3');
+  assert.deepEqual([signalCounter(list, null), signalCounter(list.slice(0, 1), null), signalCounter([], null)], ['3 signals', '1 signal', 'No signals']);
+  assert.equal(signalCounter(list.slice(1), list[0]), '2 signals', 'The chosen one is outside of the range');
+  assert.deepEqual(zonesOf([0, 600, 1200, 1800, 9000], [1, 1, 0, 2, 1]), [[0, 1200, 1], [1800, 2400, 2], [9000, 9600, 1]], 'A level holds until the next sample');
+
   const end = h(1000);
   assert.equal(periodFor(end - 23.5 * 3600, end, '24h'), '3d', 'An hour of room at the left edge');
   assert.equal(periodFor(end - 22 * 3600, end, '24h'), '24h');
   assert.equal(periodFor(end - 22 * 3600, end, '30d'), '30d', 'A period that fits is kept');
   assert.equal(periodFor(end - 900 * 3600, end, '7d'), 'all');
-  const rules = { period: ['7d', ['24h', '7d']], horizon: ['24h', ['6h', '24h']] };
-  assert.deepEqual(readPref({ signals: { period: '24h', horizon: 'x' } }, 'signals', rules), { period: '24h', horizon: '24h' });
-  assert.deepEqual(readPref({ signals: 5 }, 'signals', rules), { period: '7d', horizon: '24h' });
-  assert.deepEqual(readPref(undefined, 'signals', rules), { period: '7d', horizon: '24h' });
+  const rules = { period: ['7d', ['24h', '7d']], side: ['up', ['up', 'down']] };
+  assert.deepEqual(readPref({ signals: { period: '24h', side: 'x', horizon: '6h' } }, 'signals', rules), { period: '24h', side: 'up' });
+  assert.deepEqual(readPref({ signals: 5 }, 'signals', rules), { period: '7d', side: 'up' });
+  assert.deepEqual(readPref(undefined, 'signals', rules), { period: '7d', side: 'up' });
 
-  assert.equal(levelText({ tier: -2, tier_age_sec: 25235, dir_age_sec: 32413, prev_tier: -1 }), 'Bearish for 9h, strong for 7h');
-  assert.equal(levelText({ tier: 2, tier_age_sec: 600, dir_age_sec: 600, prev_tier: 0 }), 'Strong bullish for 10m');
-  assert.equal(levelText({ tier: 1, tier_age_sec: 600, dir_age_sec: 7200, prev_tier: 2 }), 'Bullish for 2h, no longer strong');
-  assert.equal(levelText({ tier: 0, tier_age_sec: 3700, dir_age_sec: null, prev_tier: -1, tier_age_lower_bound: true }), 'Neutral for ≥1h, was bearish');
-  assert.equal(levelText(null), 'No data');
+  // Moves are counted with the arrow, a player reads them as the change of the price
+  const past = (patch = {}) => ({ start: h(1), lit: h(5), end: h(8), side: -1, level: 2, best: 2, result: 'with', moved: h(3.5), high: 2.4, high_at: h(6), low: -0.31, last: 1.1, trip: -0.2, runs: [0, 1], ...patch });
+  assert.deepEqual(outcomeOf(past()), ['Went with the arrow: down by 0.5% or more after 2h 30m', 'text-buy']);
+  assert.deepEqual(outcomeOf(past({ result: 'against', side: 1 })), ['Went against the arrow: down by 0.5% or more after 2h 30m', 'text-sell']);
+  assert.match(outcomeOf(past({ moved: h(9) }))[0], /after 8h, when it was already closed$/);
+  assert.doesNotMatch(outcomeOf(past({ moved: h(9), end: null }))[0], /closed/);
+  assert.match(outcomeOf(past({ result: 'still', moved: null }))[0], /did not move by 0\.5% in 12 hours/);
+  assert.match(outcomeOf(past({ result: 'open', moved: null }))[0], /^No move by 0\.5% yet/);
+  assert.match(outcomeOf(past({ result: 'lost', moved: null }))[0], /gap/);
+  assert.equal(outcomeOf(past({ result: 'later' }))[0], 'Signal details unavailable', 'A word that this page does not know');
+  assert.equal(pathOf(past()), 'Price until it closed: at best −2.4% after 5h, at worst +0.3%, at the close −1.1%.');
+  assert.equal(pathOf(past({ side: 1, end: null, high: 0, high_at: null, low: -0.47, last: 0 })), 'Price so far: never above the start, at worst −0.47%, now the same as at the start.', '0.47% must not look like 0.5%');
+  assert.equal(pathOf(past({ high: null })), '');
+  assert.deepEqual(tradeOf(past()), ['Sold at the start, bought back at the close', '−0.2%', 'text-sell']);
+  assert.deepEqual(tradeOf(past({ side: 1, trip: 0.03 })), ['Bought at the start, sold at the close', '+0.03%', 'text-buy']);
+  assert.deepEqual(tradeOf(past({ trip: 0 })).slice(1), ['0.0%', 'text-muted']);
+  assert.equal(tradeOf(past({ trip: null })), null, 'Not closed yet');
 
-  const row = (patch = {}) => Object.values({ t: h(1), k: 'str', v: -2, mid: 10, end: h(24), reason: 'neutral', close: 10, move: -1.9, hi: 0.3, ht: h(2), lo: -2.8, lt: h(9), result: 'against_first', cross: h(3), parent: null, ...patch });
-  const judged = (patch, tier = -2, now = Infinity, kind = 'str') => describeSignal([...row({ v: tier, k: kind }), patch && Object.values({
-    result: 'worked', best: 3.1, bestAt: h(23), before: -2.4, net: 1.2, worst: -2.4, last: 2.9, faded: h(17), until: h(41), ...patch })], '24h', now);
-  let d = judged({});
-  assert.deepEqual([d.outcome, d.tone], ['Worked: price fell 3.1%, 1.2% after the spread', 'text-buy']);
-  assert.equal(d.path, 'Lowest after 22h. Before that it rose 2.4%. 24h after the signal faded: 2.9% below the start.');
-  d = judged({ before: -0.2, last: -1.6 }, 2);
-  assert.equal(d.outcome, 'Worked: price rose 3.1%, 1.2% after the spread');
-  assert.equal(d.path, 'Highest after 22h. 24h after the signal faded: 1.6% below the start.', 'A turn later does not change the result');
-  assert.equal(judged({ result: 'right', net: -0.3 }).outcome, 'Right direction, but less than the spread: price fell 3.1%');
-  assert.equal(judged({ result: 'right', net: 0.31 }).outcome, 'Right direction, but only 0.3% after the spread: price fell 3.1%');
-  d = judged({ result: 'against', best: 0.2, worst: -6.75, last: -2.4 });
-  assert.deepEqual([d.outcome, d.tone], ['Did not work: price rose 6.8%', 'text-sell']);
-  assert.equal(d.path, 'At best it fell 0.2%. 24h after the signal faded: 2.4% above the start.');
-  assert.match(judged({ result: 'worked', bestAt: h(1) + 5 * 3600 + 50 * 60 }).path, /after 5h 50m\./, 'Minutes are not cut off');
-  assert.equal(judged({ result: 'flat', best: 0, last: 0 }, 1).path, 'It never went up. 24h after the signal faded: at the starting price.');
-  assert.equal(judged({ result: 'flat', best: 0.496 }).path.slice(0, 21), 'At best it fell 0.49%', 'Below 0.5% never reads as 0.5%');
-  d = judged({ result: 'open', best: 0.1, faded: null, until: null, last: -1 });
-  assert.equal(d.outcome, 'Still on, too early to judge');
-  assert.equal(d.path, 'At best it fell 0.1%. At worst it rose 2.4%. Now 1.0% above the start.');
-  assert.match(judged({ result: 'open' }, -2, h(20)).outcome, /^Faded, judged until /);
-  assert.match(judged({ faded: null, until: null }).path, /Now 2\.9% below the start, the signal is still on\.$/);
-  assert.match(judged({}, -2, h(20)).path, /Now 2\.9% below the start\.$/);
-  assert.match(judged({ result: 'missing', best: null }).outcome, /gap/);
-  assert.match(judged(null).outcome, /next update/, 'A file without verdicts');
-  assert.match(judged(null, 1, 0, 'chg').outcome, /^Signal strength changed/);
-  const rows = [row({ t: h(1), k: 'reg', end: h(4) + 600 }), row({ t: h(2) + 600, end: h(4) + 600 }), row({ t: h(3), k: 'chg', end: h(4) + 600 })];
-  assert.equal(rowsFor(rows, marks[3], marks).length, 2, 'A fade closes both runs');
-  assert.equal(rowsFor([row({ t: h(6), k: 'reg', end: h(6) + 60, reason: 'horizon_cap' })], marks[5], marks).length, 1, 'Window ended before the fade');
+  // The same question at every moment while the arrow was on
+  let bar = momentsOf(past({ lit: h(2.5), runs: [0, 0, 20, 1, 80, 3, 90, 2] }), h(4));
+  assert.deepEqual(bar.parts, [{ state: 0, left: 0, width: 20 }, { state: 1, left: 20, width: 60 }, { state: 3, left: 80, width: 10 }, { state: 2, left: 90, width: 10 }]);
+  assert.deepEqual([bar.share, bar.open], [0.75, true], 'Pauses and moments that are too fresh do not count');
+  bar = momentsOf(past({ lit: h(1), runs: [0, 1] }), h(90));
+  assert.deepEqual([bar.share, bar.open, bar.parts], [1, false, [{ state: 1, left: 0, width: 100 }]], 'One reading holds until the next one');
+  assert.equal(momentsOf(past({ runs: [0, 2] }), h(3)), null, 'Nothing is known yet');
+  for (const runs of [undefined, null, [1, 1], [0], [0, 4], [0, 1, 5, 0, 3, 1], [0, 1, 2.5, 0]]) assert.equal(momentsOf(past({ runs }), h(9)), null);
 }
 
-// Results against the usual level, important events, the dot on the star
+// Results of a selection, important events, the dot on the star
 {
-  const { importantEvents, singleStep, usually } = await import('../public/js/utils/insights.js');
-  const { latestMid, roomNow } = await import('../public/js/contracts.js');
-  const { aggregate, details } = await import('../public/js/utils/insights.js');
-  const lines = row => Array.from({ length: 12 }, () => row);
-  const cell = (n, t, u) => n ? { c: [n, 0, 0], v: { c: [n, 1, 2], t: lines(t), u: u && lines(u) } } : { c: [0, 0, 0] };
-  const item = (bull, bear = cell(0)) => ({ '6h': { bull: { regular: bull }, bear: { regular: bear } } });
-  const data = items => ({ groups: { raw: ['a'] }, periods: { all: { items } } });
-  const state = { item: 'all_items', period: 'all', horizon: '6h', side: 'both', threshold: 4 };
-  const a = item(cell(3, [2, 0, 1], [1.5, 0.3, 0.6])), b = item(cell(0), cell(1, [0, 1, 0], [0.1, 0.1, 0.4]));
-  assert.deepEqual(aggregate(data({ a, b }), state, 'regular'), { n: 4, pending: 2, missing: 4, worked: 2, right: 1, against: 1, flat: 0 });
-  const all = usually(data({ a, b }), state, 'regular');
-  assert.deepEqual(Object.values(all).map(x => Math.round(x * 100) / 100), [40, 10, 25, 25]);
-  assert.equal(usually(data({ a, b: item(cell(1, [1, 0, 0], null)) }), state, 'regular'), null, 'One item without a usual level');
-  assert.equal(aggregate(data({ a: item({ c: [2, 0, 0] }) }), state, 'regular'), null, 'A file without verdicts');
-  assert.equal(aggregate(data({ a: item(cell(2, [2, 1, 0])) }), state, 'regular'), null, 'More results than signals');
-  assert.equal(aggregate(data({ a: item(cell(0)) }), state, 'regular').n, 0);
-  // By room and at the fade
-  const rich = (n, r, f) => { const x = cell(n, [n, 0, 0], [0, 0, 0]); Object.assign(x.v, { r, f }); return x; };
-  const box = (n, worked, usual) => [n, Array(12).fill(worked), usual === null ? null : Array(12).fill(usual)];
-  const both = data({ a: item(rich(4, [box(3, 1, 0.6), null, box(1, 1, 0.5)], [2, 1, 1.2, 0.4, 3])), b: item(cell(0), rich(1, [box(1, 1, 0.2), null, null], [1, 0, 0.3, 0.1, 1])) });
-  let extra = details(both, state, 'regular');
-  assert.deepEqual(extra.rooms.map(r => r && [r.n, r.worked, Math.round(r.usual)]), [[4, 50, 20], null, [1, 100, 50]]);
-  assert.deepEqual(Object.values(extra.fade).map(Math.round), [4, 75, 25, 38, 13], 'One of five signals faded too early to trade');
-  extra = details(data({ a: item(rich(2, [null, null, null], [0, 0, 0, 0, 0]), rich(1, null, [1, 0, 0.5, 0.2, 1])) }), state, 'regular');
-  assert.deepEqual([extra.fade.n, extra.fade.own], [1, 100], 'An item without such trades does not hide the others');
-  extra = details(data({ a: item(rich(2, [box(2, 1, null), null, null], [1, 1, null, null, 2])) }), state, 'regular');
-  assert.deepEqual([extra.rooms[0].usual, extra.fade.usualOwn], [null, null], 'Too little to compare with');
-  assert.deepEqual(details(data({ a }), state, 'regular'), { rooms: null, fade: null }, 'A file without these fields');
-  assert.equal(details(data({ a: item(rich(2, [box(2, 3, 1), null, null], [1, 1, 1, 1, 2])) }), state, 'regular').rooms, null, 'More worked than signals');
-  const room = { spread_pct: 1, order: 1000, move_24h: 2, move_6h: 0.4, level_24h: 2, level_6h: 0 };
-  assert.equal(roomNow(room), room);
-  for (const bad of [null, undefined, { ...room, move_6h: null }, { ...room, level_24h: 3 }]) assert.equal(roomNow(bad), null);
-  assert.equal(singleStep(0.1, 0.005), true);
-  assert.equal(singleStep(0.1045, 0.005), false);
-  assert.equal(singleStep(0.104, 0.005), true);
-  assert.equal(singleStep(null, 0.005), false);
-  assert.equal(latestMid({ latest_mid: { a: 1.5, b: '2', c: -1 } }, 'a'), 1.5);
-  for (const [d, code] of [[{}, 'a'], [{ latest_mid: [] }, 'a'], [{ latest_mid: { b: '2' } }, 'b'], [{ latest_mid: { c: -1 } }, 'c']]) assert.equal(latestMid(d, code), null);
+  const { choose, important, tidyEvents, totals } = await import('../public/js/utils/insights.js');
+  const DAY = 86400, now = 100 * DAY;
+  const names = ['start', 'side', 'level', 'result', 'trip', 'room'];
+  const line = (days, patch = {}) => { const s = { start: now - days * DAY, side: 1, level: 2, result: 'with', trip: 0.5, room: 2, ...patch }; return names.map(name => s[name]); };
+  const data = items => ({ snapshot_ts: now, live_from: now - 2 * DAY, signal_fields: names, groups: { raw: ['a'], craft: ['b'] }, items });
+  const state = { item: 'all_items', period: 'all' };
+  const file = data({
+    a: [line(40), line(20, { result: 'against', trip: -2, room: 0, level: 1 }), line(1, { side: -1, level: 1, result: 'still', trip: 0, room: 1 })],
+    b: [line(6, { result: 'lost' }), line(1, { result: 'open', trip: null }), line(1, { trip: null })],
+  });
+  const count = patch => choose(file, { ...state, ...patch }).length;
+  assert.deepEqual([count({}), count({ item: 'raw' }), count({ item: 'b' }), count({ item: 'gone' })], [6, 3, 3, 0]);
+  assert.deepEqual([count({ period: '30d' }), count({ period: '7d' }), count({ period: 'new' })], [5, 4, 3], 'New: what the site has shown itself');
+  const all = totals(choose(file, state)), row = x => [x.value, x.n, x.share];
+  assert.equal(all.n, 4, 'Signals without an answer do not count');
+  assert.equal(all.from, now - 40 * DAY);
+  assert.equal(totals(choose(data({ a: [line(9, { result: 'lost' }), line(3)] }), state)).from, now - 3 * DAY, '... and out of the dates');
+  assert.deepEqual(all.ways, [{ key: 'with', share: 50 }, { key: 'still', share: 25 }, { key: 'against', share: 25 }]);
+  assert.deepEqual(all.levels.map(row), [[2, 2, 100], [1, 2, 0]], 'With the arrow');
+  assert.deepEqual(all.rooms.map(row), [[2, 1, 100], [1, 1, 0], [0, 1, 0]], 'Only closed signals, the same money is not a profit');
+  assert.deepEqual(totals(choose(data({ a: [line(3, { room: null }), line(2, { room: 0 })] }), state)).rooms.map(row), [[0, 1, 100]], 'An item without a history has no room');
+  assert.deepEqual([totals([]), totals(choose(data({ a: [line(1, { result: 'open' })] }), state))], [{ n: 0 }, { n: 0 }]);
 
-  const ev = (ts, from_tier, to_tier, horizon = '6h', code = 'x') => ({ item: code, ts, changes: [{ horizon, from_tier, to_tier }] });
-  const kept = events => importantEvents(events).map(e => e.ts);
-  assert.deepEqual(kept([ev(9000, 1, 2), ev(8000, 2, 1)]), [9000], 'A weaker signal is not news');
-  assert.deepEqual(kept([ev(9000, 1, -1)]), [9000]);
-  assert.deepEqual(kept([ev(9000, 2, 0), ev(8000, 1, 0)]), [9000]);
-  assert.deepEqual(kept([ev(9000, 0, 1)]), [9000], 'The latest change stays');
-  assert.deepEqual(kept([ev(9000, 1, 0), ev(5401, 0, 1)]), []);
-  assert.deepEqual(kept([ev(9000, 1, 0), ev(5400, 0, 1)]), [5400], 'Held exactly an hour');
-  assert.deepEqual(kept([ev(9000, 1, 0, '24h'), ev(8900, 0, 1, '6h'), ev(8800, 1, 0, '6h', 'y')]), [8900], 'Models and items are separate');
-  assert.deepEqual(importantEvents([{ ...ev(9000, 1, 0), hot_vol: { vol_spike_x: 3 } }]), [{ item: 'x', ts: 9000, changes: [], hot_vol: { vol_spike_x: 3 } }]);
-  assert.deepEqual(importantEvents([{ item: 'x', ts: 1, changes: [], hot_vol: {} }]).length, 1);
+  const ev = (kind, side, from, level, more = {}) => ({ item: 'x', ts: 9000, start: 100, kind, side, from, level, ...more });
+  assert.deepEqual(tidyEvents([ev('new', -1, 0, 2)]).map(e => [e.kind, e.from, e.to]), [['new', 0, -2]]);
+  assert.deepEqual(tidyEvents([ev('closed', 1, 2, 0, { turned: true, move: -1.2 }), ev('new', -1, 0, 1, { start: 9000 }), ev('new', -1, 0, 1, { item: 'y', start: 9000 })])
+    .map(e => [e.item, e.kind, e.from, e.to, e.start]), [['x', 'turned', 2, -1, 9000], ['y', 'new', 0, -1, 9000]], 'A turn of one item does not take the signal of another');
+  assert.deepEqual(tidyEvents([ev('new', -1, 0, 1, { start: 9000 }), ev('closed', 1, 2, 0, { turned: true })]).map(e => e.kind), ['turned'], 'Whatever comes first in the file');
+  assert.deepEqual(tidyEvents([ev('closed', 1, 2, 0, { turned: true })]).map(e => [e.kind, e.to]), [['closed', 0]], 'The new signal is not in the file');
+  const volume = { item: 'x', ts: 5, kind: 'volume', times: 3.4 };
+  assert.deepEqual(tidyEvents([volume]), [volume]);
+  const kept = (...args) => important(tidyEvents([ev(...args)])[0]);
+  assert.deepEqual([kept('new', 1, 0, 1), kept('new', -1, 0, 2), kept('stronger', -1, 1, 2), kept('closed', 1, 1, 0), kept('level', 1, 2, 1), kept('quiet', 1, 2, 0), kept('back', 1, 0, 2)],
+    [true, true, true, true, false, false, false], 'When a signal begins, first becomes strong or ends');
+  assert.ok(important(volume) && important({ kind: 'turned', from: 1, to: -1 }));
 
   const { store } = await import('../public/js/store.js');
   let saves = 0;
@@ -237,9 +224,9 @@ try {
   store.prefs.last_seen_events_ts = null;
   store.markRead({});
   assert.deepEqual([saves, store.prefs.last_seen_events_ts], [1, 0], 'A first visit without events is remembered');
-  store.markRead({ last_event_ts_by_item: { a: 50 }, last_strong_ts_by_item: { a: 40, b: 60 } });
+  store.markRead({ last_signal_ts_by_item: { a: 40, b: 60 }, last_event_ts_by_item: { a: 90 } });
   assert.deepEqual([saves, store.prefs.last_seen_events_ts], [2, 60]);
-  store.markRead({ last_event_ts_by_item: { a: 60 } });
+  store.markRead({ last_signal_ts_by_item: { a: 60 } });
   store.markRead(null);
   assert.equal(saves, 2, 'Nothing newer, nothing saved');
   store.save = save;
@@ -319,9 +306,9 @@ try {
   // A link to a signal reaches the chart whole, now or after the history loads
   const jumps = [], chart = { period: '7d', jump: link => jumps.push(link), selectItem: () => assert.fail('This would rewrite the address') };
   const signals = Object.assign(Object.create(AnalyticsView.prototype), {
-    data: { items: { iron: {} } }, chartState: { item: 'wood', period: '7d', horizon: '24h' }, showSelected() {}, historyChart: chart, historyData: {},
+    data: { items: { iron: {} } }, chartState: { item: 'wood', period: '7d' }, showSelected() {}, historyChart: chart, historyData: {},
   });
-  const link = { item: 'iron', horizon: '6h', ts: 123, period: '7d' }, params = new URLSearchParams('item=iron&horizon=6h&ts=123');
+  const link = { item: 'iron', ts: 123, period: '7d' }, params = new URLSearchParams('item=iron&horizon=6h&ts=123'); // An old link had a model
   signals.focusItem('iron', params);
   assert.deepEqual(jumps, [link]);
   signals.historyData = null;
@@ -341,7 +328,7 @@ try {
   const view = new InsightsView('events');
   Object.assign(view, {
     set(patch) { Object.assign(this.state, patch); },
-    data: { events: ['iron', 'steel'].map(item => ({ item, ts: 1, changes: [{ horizon: '6h', from_tier: 0, to_tier: 2 }] })) },
+    data: { events: ['iron', 'steel'].map(item => ({ item, ts: 1, start: 1, kind: 'new', side: 1, from: 0, level: 2 })) },
   });
   Object.assign(view.state, { scope: 'favorites', kind: 'every' });
   const shown = () => view.selection().map(e => e.item).join();
@@ -362,6 +349,18 @@ try {
   pick('iron');
   pick('all_items');
   assert.equal(shown(), 'iron,steel');
+  // Low room hides a signal of all items, own and chosen ones keep it
+  view.rooms = { iron: { room: { spread_pct: 1, move_24h: 0.5, level_24h: 0 } } };
+  view.state.kind = 'important';
+  assert.equal(shown(), 'steel');
+  pick('iron');
+  assert.equal(shown(), 'iron');
+  const meta = store.meta;
+  store.meta = { items: { iron: { name: 'Iron' }, steel: { name: 'Steel' } } };
+  const html = view.events();
+  store.meta = meta;
+  assert.match(html, /href="#analytics\/signals\?item=iron&ts=1"/);
+  assert.match(html, /<b>New <span class="text-buy">↑↑<\/span><\/b>/);
   store.prefs.favorites = favorites;
 }
 
@@ -546,32 +545,33 @@ try {
 }
 
 {
-  // Hills: grey everywhere, dim for a regular signal, bright for a strong one, and no hole between two levels
+  // Hills: grey everywhere, brighter for a strong signal, and no hole between two levels
   const { signalHills, zonesOf } = await import('../public/js/utils/signals.js');
-  const times = [0, 600, 1200, 1800, 2400, 3000], tiers = [0, 1, 2, 2, 0, -1];
-  const draw = (scores, levels) => signalHills(times, scores, zonesOf(times, levels), { x: t => t / 10, middle: 10, half: 10, reach: 1800 });
-  const svg = draw([0.1, 0.8, 1.5, 3, 0.2, -1], tiers);
+  const times = [0, 600, 1200, 1800, 2400, 3000], arrows = [0, 1, 2, 2, 0, -1];
+  const draw = (scores, levels, line) => signalHills(times, scores, zonesOf(times, levels), { x: t => t / 10, middle: 10, half: 10, reach: 1800, line });
+  const svg = draw([0.1, 0.8, 1.5, 3, 0.2, -1], arrows);
   const rects = [...svg.matchAll(/<rect x="([\d.]+)" width="([\d.]+)" .*?fill="(.*?)"/g)].map(m => [Number(m[1]), Number(m[2]), m[3]]);
   assert.deepEqual(rects, [[0, 300, '#64748b'], [60, 60, '#1f7f63'], [120, 120, '#34d399'], [300, 0.6, '#9b4152']]);
   assert.match(svg, /180\.0 0\.0/, 'The highest score reaches the top');
-  assert.doesNotMatch(svg, /NaN/);
+  assert.doesNotMatch(svg, /NaN|stroke-dasharray/);
+  assert.match(draw([0, 1, 2, 1, 0, 0], arrows, true), /M0\.0 5\.0H300\.0M0\.0 15\.0H300\.0/, 'The line where an arrow lights up');
   assert.doesNotMatch(draw([null, 0.8, null, null, null, null], [null, 1, null, null, null, null]), /NaN/);
   const id = s => /clipPath id="(.*?)"/.exec(s)[1];
-  assert.notEqual(id(svg), id(draw([1, 1, 1, 1, 1, 1], tiers)), 'Charts on one page must not share a clip');
+  assert.notEqual(id(svg), id(draw([1, 1, 1, 1, 1, 1], arrows)), 'Charts on one page must not share a clip');
 }
 
 {
-  // Arrows stand where a strong signal began, once for each signal although its level blinks
-  const { strongStarts, phasesOf } = await import('../public/js/utils/signals.js');
-  const zones = [[0, 600, -1], [1200, 1800, -2], [2400, 2400, -1], [3000, 6000, -2], [6600, 6600, -1], [7200, 7800, -2], [90000, 90600, 2]];
-  const marks = [[0, 0, -1, 1], [1200, 1, -2, 1], [8400, 3, 0, 1], [90000, 0, 2, 1], [90000, 1, 2, 1]];
-  const strong = (list, from = 0) => strongStarts(zones, list, phasesOf(zones), from).map(s => [s.ts, s.tier, s.length]);
-  assert.deepEqual(strong(marks), [[1200, -2, 3000], [90000, 2, 600]]);
-  assert.deepEqual(strong(null), [[1200, -2, 3000], [90000, 2, 600]], 'The watchlist has no marks');
-  assert.deepEqual(strongStarts(zones, [[1200, 1, -2, 1.5]], phasesOf(zones), 0)[0].mid, 1.5, 'Thinned samples do not move the start');
-  assert.deepEqual(strong(marks, 1201), [[90000, 2, 600]], 'It began before the left edge');
-  assert.deepEqual(strong([marks[0], marks[2]]), [], 'The beginning is unknown');
-  assert.deepEqual(strong(marks.slice(0, 3)), [[1200, -2, 3000]], 'An earlier signal does not lend its start');
+  // What the score is made of
+  const { signalWhy } = await import('../public/js/components/signalWhy.js');
+  const html = signalWhy({ score: -1.2, stays: 0.75, why: { level: -0.4, own: 0.1, thin: -0.9, later: 1, race: null, people: 0.001 } });
+  assert.match(html, /Score <b class="text-sell">−1\.20<\/b>[\s\S]*±1\.00[\s\S]*±0\.75/);
+  assert.equal(html.match(/factor-bar-row/g).length, 4, 'A name that this page does not know is left out');
+  assert.deepEqual([...html.matchAll(/factor-bar-fill (\w+)" style="width:([\d.]+)%/g)].map(m => [m[1], Number(m[2])]), [['neg', 40], ['pos', 10], ['neg', 50], ['pos', 0]], 'The bar never leaves its half');
+  assert.equal(signalWhy(null) + signalWhy({ score: 1, why: {} }) + signalWhy({ score: null, why: { level: 1 } }), '');
+  const rule = more => /<\/b>\. (.*?)<\/p>/.exec(signalWhy({ side: 0, level: 0, score: 1.3, stays: 0.75, chance: null, why: { level: 1 }, ...more }))[1];
+  assert.equal(rule(), 'An arrow lights up beyond ±1.00 and stays on beyond ±0.75.');
+  assert.match(rule({ chance: 14 }), /^Large enough for an arrow, but .* only 14%\. An arrow needs 20%\.$/, 'A large score without an arrow is explained');
+  assert.match(rule({ side: 1, level: 1, chance: 14 }), /^An arrow lights up/, 'A signal that is on needs no chance to stay');
 }
 
 {
@@ -584,11 +584,11 @@ try {
   assert.deepEqual(old, { bid: [0.995, 1.99, 2.98], ask: [1.005, 2.01, 3.02] });
   const hole = spreadBand([0, 600, 1200], [1, null, 1], [10, null, 10]);
   assert.deepEqual(hole.ask, [1.005, null, 1.005]);
-  assert.equal(spreadText(0.1025, 1), ' · spread 1.0%');
-  assert.equal(spreadText(1.5875, 1), ' · spread 0.06%');
-  assert.equal(spreadText(2, 0), ' · spread 0.0%');
-  assert.equal(spreadText(34.15, 1), ' · spread &lt;0.01%', 'One tick is not zero');
-  assert.equal(spreadText(20, 1), ' · spread 0.01%');
+  assert.equal(spreadText(0.1025, 1), '1.0%');
+  assert.equal(spreadText(1.5875, 1), '0.06%');
+  assert.equal(spreadText(2, 0), '0.0%');
+  assert.equal(spreadText(34.15, 1), '&lt;0.01%', 'One tick is not zero');
+  assert.equal(spreadText(20, 1), '0.01%');
   assert.equal(spreadText(2, null) + spreadText(2, undefined) + spreadText(null, 3), '');
   const { spreadRow } = await import('../public/js/contracts.js');
   assert.deepEqual(spreadRow({ w: [1, null, 0] }, 3), [1, null, 0]);
