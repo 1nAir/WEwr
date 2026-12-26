@@ -11,18 +11,13 @@ export function choose(data, { item, period }) {
   return codes.flatMap(code => signalsOf(data, code)).filter(s => s.start >= from);
 }
 
-/** What the same items do at any time. Null when half of the signals or more have too little to compare with. */
-function usual(list, name) {
-  const known = list.map(s => s[name]).filter(Number.isFinite);
-  return known.length * 2 > list.length ? known.reduce((a, b) => a + b, 0) / known.length : null;
-}
 const share = (list, right) => 100 * list.filter(right).length / list.length;
 
 /** How the signals of a list ended. Shares are in percent, a signal without an answer is not counted. */
 export function totals(list) {
   const ended = list.filter(s => ['with', 'against', 'still'].includes(s.result)), n = ended.length;
   if (!n) return { n };
-  const closed = ended.filter(s => Number.isFinite(s.trip)), up = usual(ended, 'usual_with'), down = usual(ended, 'usual_against');
+  const closed = ended.filter(s => Number.isFinite(s.trip));
   const split = (list, name, values, right) => values.map(value => {
     const part = list.filter(s => s[name] === value);
     return { value, n: part.length, share: share(part, right) };
@@ -31,7 +26,6 @@ export function totals(list) {
     n,
     from: Math.min(...ended.map(s => s.start)),
     ways: ['with', 'still', 'against'].map(key => ({ key, share: share(ended, s => s.result === key) })),
-    usual: up === null || down === null ? null : [up, Math.max(0, 100 - up - down), down],
     levels: split(ended, 'level', [2, 1], s => s.result === 'with'),
     rooms: split(closed, 'room', [2, 1, 0], s => s.trip > 0),
   };

@@ -90,14 +90,13 @@ export const GUIDE_CONTENT = {
       <div><strong>Spread band</strong>: Bid and Ask smoothed over about two hours, so a short jump of the price can leave it. The exact spread of each moment is next to the price.</div>
       <div><strong>Hot volume</strong>: the last hour is at least 3× the average and at least 5,000 ₿.</div>
     </details>`,
-  results: `<p>For every signal we check where the price went first: with the arrow, against it, or nowhere in 12 hours. The thin bar shows how often the same items do this at any time. The longer the green part above it, the more the signals help.</p>
+  results: `<p>For every signal we check where the price went first: with the arrow, against it, or nowhere in 12 hours.</p>
     <p>Strength tells how often the price goes with the arrow. Room to profit tells how often the move is large enough to pay for the spread. The small number is how many signals there were.</p>
     <details class="guide-formulas"><summary>Formulas</summary>
       <div><strong>Move</strong>: the best Bid and the best Ask both shift by 0.5% to one side and hold it for two updates. It is counted from the update after the arrow. Up to a price of 0.2 ₿ one step is already that much.</div>
       <div><strong>Strength</strong>: the arrows at the start of the signal.</div>
       <div><strong>Trade</strong>: bought at Ask when an up signal starts and sold at Bid when it closes. For a down signal sold first and bought back. Order size is not included.</div>
       <div><strong>Room to profit</strong>: the average price move over 24h in the 7 days before the signal, divided by the spread at its start. Below 1 is low, from 2 is high. It does not tell the direction.</div>
-      <div><strong>Usually</strong>: the same item in the week before and after the signal, asked every two hours, with a signal or without.</div>
       <div>Signals that are too new to judge or have a gap in price data are left out.</div>
     </details>`,
   events: `<p>Signal changes over the last 24 hours. Important shows signals when they begin, become strong, turn or close, and volume spikes. For all items it leaves out items with low room to profit, volume spikes stay. Your items and a chosen item keep them. Every change also shows signals that went quiet, came back or got weaker. Press a line to see the signal on the chart.</p>

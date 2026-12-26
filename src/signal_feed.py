@@ -14,9 +14,6 @@ from src.signal_paths import GROUPS, mids_of, spread_ticks
 DAY = 86400
 WITHIN = 12 * 3600  # Time for the first real move
 HOLE = 3600  # What happened in a longer gap of the data is not known
-NEAR = 7 * DAY  # "Usually" is the same item a week before and after the signal
-STEP = 7200  # ... at every second hour
-ENOUGH = 20  # Moments to compare with
 RAW_DAYS, ARCHIVE_STEP = 31, 10800
 CHART_GAP = 1800
 
@@ -25,7 +22,7 @@ CHART_FIELDS = (
     "start", "lit", "end", "side", "level", "best", "price", "result", "moved", "high", "high_at", "low", "last",
     "trip", "room", "runs",
 )
-RESULT_FIELDS = ("start", "side", "level", "result", "trip", "room", "usual_with", "usual_against")
+RESULT_FIELDS = ("start", "side", "level", "result", "trip", "room")
 
 
 def side_of(arrows):
@@ -64,12 +61,6 @@ class Item:
             if known is not None and ts[i] - known > HOLE:
                 self.holes.append(i)
             known = ts[i]
-        self._first = {}
-        due, self.samples = 0, []
-        for i, t in enumerate(ts):
-            if t >= due and mids[i]:
-                self.samples.append(i)
-                due = t + STEP
 
     def hole(self, a, b):
         """Is a part of the prices between two samples lost?"""
@@ -79,38 +70,23 @@ class Item:
     def first(self, i):
         """(result, time) of the first real move after sample i. The result is its side, 0 for no move in
         twelve hours, "open" when it is too early to tell and "lost" when the prices have a hole."""
-        if i not in self._first:
-            ts, e = self.ts, i + 1
-            found = self.prices.first_move(i, WITHIN)
-            if e >= len(ts):
-                out = "open", None
-            elif found is None:
-                out = "lost" if self.hole(i, len(ts) - 1) or not self.quotes.mids[e] else "open", None
-            else:
-                side, at = found
-                last = at + 1 if side else bisect_right(ts, ts[e] + WITHIN) - 1
-                out = ("lost", None) if self.hole(i, last) or not self.quotes.mids[e] else (side, at and ts[at])
-            self._first[i] = out
-        return self._first[i]
+        ts, e = self.ts, i + 1
+        if e >= len(ts):
+            return "open", None
+        found, priced = self.prices.first_move(i, WITHIN), self.quotes.mids[e]
+        if found is None:
+            return "lost" if self.hole(i, len(ts) - 1) or not priced else "open", None
+        side, at = found
+        last = at + 1 if side else bisect_right(ts, ts[e] + WITHIN) - 1
+        if self.hole(i, last) or not priced:
+            return "lost", None
+        return side, at and ts[at]
 
     def room(self, i):
         q = self.quotes
         if not q.mids[i]:
             return None
         return signal_room.level(self.moves.at(self.ts[i]), signal_room.spread(q.sell[i], q.buy[i]))
-
-    def usual(self, i, side):
-        """Where the price of the same item went first in the two weeks around sample i, signal or not.
-
-        Returns the shares of this side and of the other one in percent, None when there is too little data.
-        """
-        a = bisect_left(self.samples, self.ts[i] - NEAR, key=self.ts.__getitem__)
-        b = bisect_right(self.samples, self.ts[i] + NEAR, key=self.ts.__getitem__)
-        found = [self.first(k)[0] for k in self.samples[a:b]]
-        known = [way for way in found if type(way) is int]
-        if len(known) < ENOUGH:
-            return None, None
-        return tuple(round(100 * known.count(way) / len(known), 1) for way in (side, -side))
 
 
 def judge(item, arrows, episode, shift):
@@ -135,7 +111,6 @@ def judge(item, arrows, episode, shift):
         moved=moved,
         room=item.room(start),
     )
-    out["usual_with"], out["usual_against"] = item.usual(start, side)
 
     # Each moment while the arrow was on: 1 the price then went with it first, 0 it did not, 2 not known, 3 a pause
     out["runs"] = runs = []

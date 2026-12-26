@@ -44,8 +44,8 @@ assert.ok(validSlice('watchlist_history.json',watch(stamp,{s:[1],t:[2],w:[3]})))
 assert.equal(validSlice('watchlist_history.json',watch(stamp,{bp:[]})),false);
 
 // Results of a selection
-const fields=['start','side','level','result','trip','room','usual_with','usual_against'];
-const signal=(i,result='with',room=i%3)=>[stamp-DAY-i*600,1,1+i%2,result,i%2?0.4:-0.2,room,20,25];
+const fields=['start','side','level','result','trip','room'];
+const signal=(i,result='with',room=i%3)=>[stamp-DAY-i*600,1,1+i%2,result,i%2?0.4:-0.2,room];
 const results=items=>({schema_version:1,...head(stamp),live_from:stamp-DAY/4,signal_fields:fields,groups:{raw:['iron'],craft:['steel'],cases:[]},items});
 const data=results({iron:[],steel:[signal(0),signal(1,'against'),signal(2,'still'),signal(3,'open'),signal(4,'lost')]});
 assert.ok(validSlice('signal_results.json',data));
@@ -56,7 +56,7 @@ const draw=(d,item='all_items')=>InsightsView.prototype.results.call({data:d,sta
 const words=html=>html.replace(/<option.*?<\/option>|<[^>]*>/g,' ').replace(/\s+/g,' ');
 let html=draw(data);
 assert.match(html,/3 signals <span class="sample">Small sample/);
-assert.match(words(html),/33% with the arrow 33% did not move 33% against it usually 20% usually 55% usually 25%/);
+assert.match(words(html),/33% with the arrow 33% did not move 33% against it Signals before/);
 assert.match(html,/were counted afterwards/);
 assert.doesNotMatch(html,/By strength|By room/,'Parts of a small sample say nothing');
 assert.doesNotMatch(draw({...data,live_from:0}),/counted afterwards/,'Only live signals are left');
@@ -73,11 +73,11 @@ for (const n of [0,1,29,30]) {
 assert.match(words(html),/By strength How often the price went with the arrow ↑↑ Strong 15 100% ↑ Regular 15 0%/);
 assert.match(words(html),/By room to profit How often a trade was in profit after the spread High 4 too few Low 26 50%/);
 assert.match(draw(results({iron:[signal(0,'open')],steel:[]})),/No completed signals/);
-// Signals that are not closed yet have no trades, and a new item has nothing to compare with
-const bare=i=>[stamp-DAY-i*600,-1,1,'with',null,null,null,null];
+// Signals that are not closed yet have no trades, and a new item has no room
+const bare=i=>[stamp-DAY-i*600,-1,1,'with',null,null];
 html=draw(results({iron:Array.from({length:30},(_,i)=>bare(i)),steel:[]}));
 assert.match(words(html),/100% with the arrow 0% did not move 0% against it By strength/);
-assert.doesNotMatch(html,/usually \d|By room|NaN|undefined|null/);
+assert.doesNotMatch(html,/By room|NaN|undefined|null/);
 
 const original=globalThis.fetch;
 const good={schema_version:1,...head(stamp),events:[{item:'steel',ts:stamp,kind:'new',side:1,level:1,from:0}]};

@@ -422,9 +422,8 @@ class Feed(unittest.TestCase):
     def test_a_signal_that_worked(self):
         # On for an hour from update 0 of the log, the price goes up at update 4 and stays there
         before, after = [1.0] * 1200, [1.0] * 4 + [1.02] * 80
-        out, signals, results = built([2] * 7 + [0] * 77, before + after)
+        out, (s,), (r,) = built([2] * 7 + [0] * 77, before + after)
         ts = out["chart"]["labels"]
-        (s,), (r,) = signals, results
         self.assertEqual((s["start"], s["lit"], s["end"]), (ts[0], ts[6], ts[24]))
         self.assertEqual((s["side"], s["level"], s["best"], s["price"]), (1, 2, 2, 1.001))
         self.assertEqual((s["result"], s["moved"]), ("with", ts[4]))
@@ -432,8 +431,7 @@ class Feed(unittest.TestCase):
         self.assertEqual(s["trip"], 1.8)  # Bought at 1.002 and sold at 1.02
         # The moments before the jump went with the arrow, the later ones did not
         self.assertEqual(s["runs"], [0, 1, 30, 0])
-        # The price stood still for a week. The jump is ahead of 7 of its 99 samples
-        self.assertEqual((r["usual_with"], r["usual_against"]), (7.1, 0))
+        self.assertEqual(r, {name: s[name] for name in feed.RESULT_FIELDS})  # Results say the same as the chart
 
     def test_down_arrow_counts_the_other_way(self):
         before, after = [1.0] * 1200, [1.0] * 4 + [0.98] * 60
@@ -457,7 +455,7 @@ class Feed(unittest.TestCase):
         flat = [1.0] * 1200
         _, (s,), (r,) = built([1] * 7, flat + [1.0] * 7)
         self.assertEqual((s["end"], s["result"], s["trip"], s["high"], s["runs"]), (None, "open", None, 0, [0, 2]))
-        self.assertEqual((r["result"], r["trip"], r["usual_with"]), ("open", None, 0))
+        self.assertEqual((r["result"], r["trip"]), ("open", None))
         # It has just begun: there is no next update yet
         _, (s,), _ = built([0] * 6 + [1], flat + [1.0] * 7)
         self.assertEqual((s["result"], s["high"], s["last"]), ("open", None, None))
@@ -467,33 +465,6 @@ class Feed(unittest.TestCase):
         # A move that came before the hole is known
         _, (s,), _ = built([1] * 7 + [0] * 100, flat + [1.0] * 2 + [1.02] * 10 + [None] * 12 + [1.02] * 83)
         self.assertEqual((s["result"], s["trip"]), ("with", None))
-
-    def test_usual_matches_a_plain_count(self):
-        rnd = Random(5)
-        price, prices = 2.0, []
-        for i in range(2600):
-            price *= 1 + (rnd.random() < 0.06) * rnd.choice((-0.004, -0.002, 0.002, 0.0045))
-            prices.append(None if i % 401 == 3 else round(price, 3))
-        arrows = [0] * 1400
-        for a in range(20, 1300, 97):
-            arrows[a : a + 25] = [rnd.choice((-2, -1, 1, 2))] * 25
-        log_data, history = log_for(arrows, prices, 0.008)
-        out = feed.build(log_data, history, {"snapshot_ts": 0})
-        ts = history["labels"]
-        row = history["items"]["steel"]
-        item = feed.Item(ts, row)
-        self.assertGreater(len(out["results"]["items"]["steel"]), 10)
-        starts, due = [], 0
-        for i, t in enumerate(ts):
-            if t >= due and row["best_bid"][i]:
-                starts.append(i)
-                due = t + 7200
-        for values in out["results"]["items"]["steel"]:
-            r = dict(zip(feed.RESULT_FIELDS, values))
-            near = [k for k in starts if abs(ts[k] - r["start"]) <= 7 * DAY]
-            known = [f for k in near if type(f := item.first(k)[0]) is int]
-            self.assertAlmostEqual(r["usual_with"], 100 * known.count(r["side"]) / len(known), delta=0.06)
-            self.assertAlmostEqual(r["usual_against"], 100 * known.count(-r["side"]) / len(known), delta=0.06)
 
     def test_events_tell_the_whole_story(self):
         # Regular, then strong, a pause, back as regular, strong again, regular, off, closed. Then a turn

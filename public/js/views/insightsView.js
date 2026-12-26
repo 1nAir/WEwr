@@ -111,13 +111,12 @@ export class InsightsView {
         <select name="period" aria-label="Dates">${Object.entries({ ...PERIODS, new: `From ${since}` }).map(([k, v]) => option(k, v)).join('')}</select></div></div>`;
     if (!n) return `<section class="review-panel way">${head}<button type="button" class="action" data-broaden>Show all items and dates</button></section>`;
 
-    const bar = shares => `<div class="way-stack" aria-hidden="true">${shares.map((x, i) => x < 0.5 ? '' : `<i class="${sum.ways[i].key}" style="flex-grow:${x}"></i>`).join('')}</div>`;
     const part = (heading, note, rows, label, color = '') => rows.length ? `<div><h3>${heading}</h3><p>${note}</p>${rows.map(x => `<div class="way-row"><span>${label(x.value)} <small>${x.n}</small></span>${
       x.n < 10 ? '<small>too few</small>' : `<b class="${color}">${percent(x.share)}</b>`}</div>`).join('')}</div>` : '';
     return `<section class="review-panel way">${head}
       <h3>Where the price went first</h3><p>By 0.5% or more, within 12 hours after the signal</p>
-      <div class="way-legend">${sum.ways.map(x => `<span class="${x.key}"><b>${percent(x.share)}</b> ${WAYS[x.key]}</span>`).join('')}</div>${bar(sum.ways.map(x => x.share))}
-      ${sum.usual ? `<div class="way-usual" title="The same items, signal or not">${bar(sum.usual)}<div class="way-legend">${sum.usual.map(x => `<span>usually ${percent(x)}</span>`).join('')}</div></div>` : ''}
+      <div class="way-legend">${sum.ways.map(x => `<span class="${x.key}"><b>${percent(x.share)}</b> ${WAYS[x.key]}</span>`).join('')}</div>
+      <div class="way-stack" aria-hidden="true">${sum.ways.map(x => x.share < 0.5 ? '' : `<i class="${x.key}" style="flex-grow:${x.share}"></i>`).join('')}</div>
       ${n < 30 ? '' : `<div class="way-parts">${part('By strength', 'How often the price went with the arrow', sum.levels, level => `${arrowText(level)} ${LEVELS[level]}`, 'text-buy')}
         ${part('By room to profit', 'How often a trade was in profit after the spread', sum.rooms, room => `${roomIcon(room)} ${ROOMS[room]}`)}</div>`}
       ${sum.from < data.live_from ? `<p class="way-before">Signals before ${since} were counted afterwards. Expect a little less from new ones.</p>` : ''}</section>`;

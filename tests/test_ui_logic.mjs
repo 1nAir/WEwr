@@ -179,17 +179,17 @@ try {
   for (const runs of [undefined, null, [1, 1], [0], [0, 4], [0, 1, 5, 0, 3, 1], [0, 1, 2.5, 0]]) assert.equal(momentsOf(past({ runs }), h(9)), null);
 }
 
-// Results against the usual level, important events, the dot on the star
+// Results of a selection, important events, the dot on the star
 {
   const { choose, important, tidyEvents, totals } = await import('../public/js/utils/insights.js');
   const DAY = 86400, now = 100 * DAY;
-  const names = ['start', 'side', 'level', 'result', 'trip', 'room', 'usual_with', 'usual_against'];
-  const line = (days, patch = {}) => { const s = { start: now - days * DAY, side: 1, level: 2, result: 'with', trip: 0.5, room: 2, usual_with: 20, usual_against: 30, ...patch }; return names.map(name => s[name]); };
+  const names = ['start', 'side', 'level', 'result', 'trip', 'room'];
+  const line = (days, patch = {}) => { const s = { start: now - days * DAY, side: 1, level: 2, result: 'with', trip: 0.5, room: 2, ...patch }; return names.map(name => s[name]); };
   const data = items => ({ snapshot_ts: now, live_from: now - 2 * DAY, signal_fields: names, groups: { raw: ['a'], craft: ['b'] }, items });
   const state = { item: 'all_items', period: 'all' };
   const file = data({
     a: [line(40), line(20, { result: 'against', trip: -2, room: 0, level: 1 }), line(1, { side: -1, level: 1, result: 'still', trip: 0, room: 1 })],
-    b: [line(6, { result: 'lost' }), line(1, { result: 'open', trip: null }), line(1, { trip: null, usual_with: 26 })],
+    b: [line(6, { result: 'lost' }), line(1, { result: 'open', trip: null }), line(1, { trip: null })],
   });
   const count = patch => choose(file, { ...state, ...patch }).length;
   assert.deepEqual([count({}), count({ item: 'raw' }), count({ item: 'b' }), count({ item: 'gone' })], [6, 3, 3, 0]);
@@ -199,12 +199,9 @@ try {
   assert.equal(all.from, now - 40 * DAY);
   assert.equal(totals(choose(data({ a: [line(9, { result: 'lost' }), line(3)] }), state)).from, now - 3 * DAY, '... and out of the dates');
   assert.deepEqual(all.ways, [{ key: 'with', share: 50 }, { key: 'still', share: 25 }, { key: 'against', share: 25 }]);
-  assert.deepEqual(all.usual, [21.5, 48.5, 30], 'In the same order, together 100');
   assert.deepEqual(all.levels.map(row), [[2, 2, 100], [1, 2, 0]], 'With the arrow');
   assert.deepEqual(all.rooms.map(row), [[2, 1, 100], [1, 1, 0], [0, 1, 0]], 'Only closed signals, the same money is not a profit');
   assert.deepEqual(totals(choose(data({ a: [line(3, { room: null }), line(2, { room: 0 })] }), state)).rooms.map(row), [[0, 1, 100]], 'An item without a history has no room');
-  const poor = totals(choose(data({ a: [line(3, { usual_with: null }), line(2, { usual_with: null }), line(1)] }), state));
-  assert.equal(poor.usual, null, 'Too little to compare with');
   assert.deepEqual([totals([]), totals(choose(data({ a: [line(1, { result: 'open' })] }), state))], [{ n: 0 }, { n: 0 }]);
 
   const ev = (kind, side, from, level, more = {}) => ({ item: 'x', ts: 9000, start: 100, kind, side, from, level, ...more });
