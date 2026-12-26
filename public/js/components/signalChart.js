@@ -6,7 +6,7 @@ import { signalsOf } from '../contracts.js';
 import { WIDE, refocus, syncParams } from '../utils/dom.js';
 import { arrowText, midText, strengthText, tone } from '../utils/series.js';
 import {
-  PERIODS, ROOMS, momentsOf, outcomeOf, pathOf, periodFor, signalAt, signalCounter, spreadText, stamp, stepSignal, tradesOf,
+  PERIODS, ROOMS, momentsOf, outcomeOf, pathOf, periodFor, signalAt, signalCounter, spreadText, stamp, stepSignal, tradeOf,
 } from '../utils/signals.js';
 
 /**
@@ -206,13 +206,13 @@ export class SignalChart {
       return;
     }
     const line = (label, value, color = '') => `<div class="perf-row"><span>${label}</span><span class="${color}">${value}</span></div>`;
-    const [outcome, color] = outcomeOf(s), path = pathOf(s), trades = tradesOf(s), level = s.side * s.level;
+    const [outcome, color] = outcomeOf(s), path = pathOf(s), trade = tradeOf(s), level = s.side * s.level;
     const before = s.start < this.historyData.live_from;
     panel.innerHTML = `<button type="button" class="action sig-close" data-fhc="close" aria-label="Close signal details">×</button>
       <article><strong><span class="${tone(level)}">${arrowText(level)}</span> ${strengthText(level)} · ${stamp(s.start)}</strong>
         <p class="sig-outcome ${color}">${outcome}</p>
         ${path ? `<p>${path}</p>` : ''}
-        ${trades.length ? `<div class="sig-trades">${trades.map(row => line(...row)).join('')}</div>` : ''}
+        ${trade ? `<p>${trade[0]}: <b class="${trade[2]}">${trade[1]}</b> after the spread.</p>` : ''}
         ${this.moments(s)}
         ${before ? '<p class="sig-before">Counted afterwards: the site did not show this signal at that time.</p>' : ''}</article>
       <button type="button" class="sig-more" data-fhc="more" aria-expanded="${this.details}">Details</button>

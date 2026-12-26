@@ -429,11 +429,9 @@ class Feed(unittest.TestCase):
         self.assertEqual((s["side"], s["level"], s["best"], s["price"]), (1, 2, 2, 1.001))
         self.assertEqual((s["result"], s["moved"]), ("with", ts[4]))
         self.assertEqual((s["high"], s["low"], s["last"], s["high_at"]), (2.0, 0, 2.0, ts[4]))
-        # Bought at 1.002 and sold at 1.02, own goods sold at 1.02 and not at 1.0
-        self.assertEqual((s["own"], s["trip"]), (2.0, 1.8))
-        # Two moments before the jump went with the arrow, the later ones did not
+        self.assertEqual(s["trip"], 1.8)  # Bought at 1.002 and sold at 1.02
+        # The moments before the jump went with the arrow, the later ones did not
         self.assertEqual(s["runs"], [0, 1, 30, 0])
-        self.assertEqual((r["with_moments"], r["known_moments"]), (3, 7))
         # The price stood still for a week. The jump is ahead of 7 of its 99 samples
         self.assertEqual((r["usual_with"], r["usual_against"]), (7.1, 0))
 
@@ -441,26 +439,34 @@ class Feed(unittest.TestCase):
         before, after = [1.0] * 1200, [1.0] * 4 + [0.98] * 60
         _, (s,), _ = built([-1] * 7 + [0] * 57, before + after)
         self.assertEqual((s["side"], s["result"], s["high"], s["last"]), (-1, "with", 2.0, 2.0))
-        # Goods bought at 0.982 and not at 1.002. Sold at 1.0 and bought back at 0.982
-        self.assertEqual((s["own"], s["trip"]), (2.0, 1.8))
+        self.assertEqual(s["trip"], 1.8)  # Sold at 1.0 and bought back at 0.982
         _, (s,), _ = built([1] * 7 + [0] * 57, before + after)
         self.assertEqual((s["result"], s["high"], s["low"], s["last"]), ("against", 0, -2.0, -2.0))
-        self.assertEqual((s["own"], s["trip"]), (-2.0, -2.2))
+        self.assertEqual(s["trip"], -2.2)
+
+    def test_room_is_the_one_at_the_start(self):
+        # The price changes by 2% every day, so the spread decides. Later it does not matter any more
+        prices = [1 + 0.02 * (i // 144 % 2) for i in range(1201)]
+        for spread, room in ((0.002, 2), (0.015, 1), (0.03, 0)):
+            _, (s,), (r,) = built([2] * 6, prices + [(1.0, 1.2)] * 5, spread)
+            self.assertEqual((s["room"], r["room"]), (room, room))
+        _, (s,), _ = built([2] * 6, prices[:100])
+        self.assertIsNone(s["room"])  # An item without a history
 
     def test_open_and_lost(self):
         flat = [1.0] * 1200
         _, (s,), (r,) = built([1] * 7, flat + [1.0] * 7)
-        self.assertEqual((s["end"], s["result"], s["own"], s["high"]), (None, "open", None, 0))
-        self.assertEqual((s["runs"], r["known_moments"], r["usual_own"]), ([0, 2], 0, None))
+        self.assertEqual((s["end"], s["result"], s["trip"], s["high"], s["runs"]), (None, "open", None, 0, [0, 2]))
+        self.assertEqual((r["result"], r["trip"], r["usual_with"]), ("open", None, 0))
         # It has just begun: there is no next update yet
         _, (s,), _ = built([0] * 6 + [1], flat + [1.0] * 7)
         self.assertEqual((s["result"], s["high"], s["last"]), ("open", None, None))
         # Two hours without a price
         _, (s,), _ = built([1] * 7 + [0] * 100, flat + [1.0] * 3 + [None] * 12 + [1.02] * 92)
-        self.assertEqual((s["result"], s["own"], s["high"]), ("lost", None, None))
+        self.assertEqual((s["result"], s["trip"], s["high"]), ("lost", None, None))
         # A move that came before the hole is known
         _, (s,), _ = built([1] * 7 + [0] * 100, flat + [1.0] * 2 + [1.02] * 10 + [None] * 12 + [1.02] * 83)
-        self.assertEqual((s["result"], s["own"]), ("with", None))
+        self.assertEqual((s["result"], s["trip"]), ("with", None))
 
     def test_usual_matches_a_plain_count(self):
         rnd = Random(5)
@@ -488,25 +494,6 @@ class Feed(unittest.TestCase):
             known = [f for k in near if type(f := item.first(k)[0]) is int]
             self.assertAlmostEqual(r["usual_with"], 100 * known.count(r["side"]) / len(known), delta=0.06)
             self.assertAlmostEqual(r["usual_against"], 100 * known.count(-r["side"]) / len(known), delta=0.06)
-            if r["end"] is None:
-                self.assertIsNone(r["usual_own"])
-                continue
-            i, z = ts.index(r["start"]) + 1, ts.index(r["end"]) + 1
-            length = ts[z] - ts[i]
-            better = paid = n = 0
-            for k in near:
-                j = k + length // 600
-                if j >= len(ts) or row["best_bid"][j] is None:
-                    continue
-                n += 1
-                if r["side"] > 0:
-                    better += row["best_bid"][j] > row["best_bid"][k]
-                    paid += row["best_bid"][j] > row["best_ask"][k]
-                else:
-                    better += row["best_ask"][j] < row["best_ask"][k]
-                    paid += row["best_ask"][j] < row["best_bid"][k]
-            self.assertAlmostEqual(r["usual_own"], 100 * better / n, delta=0.06)
-            self.assertAlmostEqual(r["usual_trip"], 100 * paid / n, delta=0.06)
 
     def test_events_tell_the_whole_story(self):
         # Regular, then strong, a pause, back as regular, strong again, regular, off, closed. Then a turn
@@ -549,7 +536,6 @@ class Feed(unittest.TestCase):
         self.assertEqual((now["side"], now["level"], now["best"]), (1, 0, 2))
         self.assertEqual((now["lit"], now["closes"]), (ts[7], ts[7] + 3 * HOUR))
         self.assertEqual(feed.brief(now), [1, 0, ts[3], ts[7], 2])
-        self.assertEqual(out["results"]["latest_mid"]["steel"], 1.001)
 
     def test_old_samples_are_thinned_but_signals_stay_exact(self):
         ts = [T0 + i * 1800 for i in range(40 * 48)]
@@ -622,11 +608,10 @@ class SameRules(unittest.TestCase):
         closed = 0
         for s in out["chart"]["items"]["steel"]["signals"]:
             s = dict(zip(feed.CHART_FIELDS, s))
-            if s["own"] is None:
+            if s["trip"] is None:
                 continue
             i, z = ts.index(s["start"]) + 1, ts.index(s["end"]) + 1
-            own, trip = signal_verdicts.outcome(item.quotes, i, z, s["side"])
-            self.assertEqual((s["own"] > 0, s["trip"] > 0), (bool(own), bool(trip)))
+            self.assertEqual(s["trip"] > 0, bool(signal_verdicts.outcome(item.quotes, i, z, s["side"])[1]))
             closed += 1
         self.assertGreater(closed, 8)
 

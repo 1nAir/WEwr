@@ -109,7 +109,7 @@ try {
 }
 // Signals: the cell of a table, words, navigation and what came of one
 {
-  const { momentsOf, nowText, outcomeOf, pathOf, periodFor, readPref, signalAt, signalCell, signalCounter, stepSignal, tradesOf, zonesOf } =
+  const { momentsOf, nowText, outcomeOf, pathOf, periodFor, readPref, signalAt, signalCell, signalCounter, stepSignal, tradeOf, zonesOf } =
     await import('../public/js/utils/signals.js');
   const T = 1_790_000_000, h = n => T + n * 3600, now = h(100);
   const live = (patch = {}) => ({ side: 1, level: 1, best: 2, started: now - 2400, lit: now, ended: null, ...patch });
@@ -152,7 +152,7 @@ try {
   assert.deepEqual(readPref(undefined, 'signals', rules), { period: '7d', side: 'up' });
 
   // Moves are counted with the arrow, a player reads them as the change of the price
-  const past = (patch = {}) => ({ start: h(1), lit: h(5), end: h(8), side: -1, level: 2, best: 2, result: 'with', moved: h(3.5), high: 2.4, high_at: h(6), low: -0.31, last: 1.1, own: 0.95, trip: -0.2, runs: [0, 1], ...patch });
+  const past = (patch = {}) => ({ start: h(1), lit: h(5), end: h(8), side: -1, level: 2, best: 2, result: 'with', moved: h(3.5), high: 2.4, high_at: h(6), low: -0.31, last: 1.1, trip: -0.2, runs: [0, 1], ...patch });
   assert.deepEqual(outcomeOf(past()), ['Went with the arrow: down by 0.5% or more after 2h 30m', 'text-buy']);
   assert.deepEqual(outcomeOf(past({ result: 'against', side: 1 })), ['Went against the arrow: down by 0.5% or more after 2h 30m', 'text-sell']);
   assert.match(outcomeOf(past({ moved: h(9) }))[0], /after 8h, when it was already closed$/);
@@ -164,9 +164,10 @@ try {
   assert.equal(pathOf(past()), 'Price until it closed: at best −2.4% after 5h, at worst +0.3%, at the close −1.1%.');
   assert.equal(pathOf(past({ side: 1, end: null, high: 0, high_at: null, low: -0.47, last: 0 })), 'Price so far: never above the start, at worst −0.47%, now the same as at the start.', '0.47% must not look like 0.5%');
   assert.equal(pathOf(past({ high: null })), '');
-  assert.deepEqual(tradesOf(past()), [['Goods bought at the close', '0.9% better', 'text-buy'], ['Sold at the start, bought back at the close', '−0.2%', 'text-sell']]);
-  assert.deepEqual(tradesOf(past({ side: 1, own: -0.03, trip: 0 })), [['Own goods sold at the close', '0.03% worse', 'text-sell'], ['Bought at the start, sold at the close', '0.0%', 'text-muted']]);
-  assert.deepEqual(tradesOf(past({ own: null })), [], 'Not closed yet');
+  assert.deepEqual(tradeOf(past()), ['Sold at the start, bought back at the close', '−0.2%', 'text-sell']);
+  assert.deepEqual(tradeOf(past({ side: 1, trip: 0.03 })), ['Bought at the start, sold at the close', '+0.03%', 'text-buy']);
+  assert.deepEqual(tradeOf(past({ trip: 0 })).slice(1), ['0.0%', 'text-muted']);
+  assert.equal(tradeOf(past({ trip: null })), null, 'Not closed yet');
 
   // The same question at every moment while the arrow was on
   let bar = momentsOf(past({ lit: h(2.5), runs: [0, 0, 20, 1, 80, 3, 90, 2] }), h(4));
@@ -180,42 +181,31 @@ try {
 
 // Results against the usual level, important events, the dot on the star
 {
-  const { choose, important, singleStep, tidyEvents, totals } = await import('../public/js/utils/insights.js');
-  const { latestMid } = await import('../public/js/contracts.js');
+  const { choose, important, tidyEvents, totals } = await import('../public/js/utils/insights.js');
   const DAY = 86400, now = 100 * DAY;
-  const names = ['start', 'end', 'side', 'level', 'result', 'own', 'trip', 'room', 'with_moments', 'known_moments', 'usual_with', 'usual_against', 'usual_own', 'usual_trip', 'usual_trip_room'];
-  const line = (days, patch = {}) => { const s = { start: now - days * DAY, end: now - days * DAY + 9000, side: 1, level: 2, result: 'with', own: 1, trip: 0.5, room: 2,
-    with_moments: 3, known_moments: 4, usual_with: 20, usual_against: 30, usual_own: 40, usual_trip: 10, usual_trip_room: 12, ...patch }; return names.map(name => s[name]); };
+  const names = ['start', 'side', 'level', 'result', 'trip', 'room', 'usual_with', 'usual_against'];
+  const line = (days, patch = {}) => { const s = { start: now - days * DAY, side: 1, level: 2, result: 'with', trip: 0.5, room: 2, usual_with: 20, usual_against: 30, ...patch }; return names.map(name => s[name]); };
   const data = items => ({ snapshot_ts: now, live_from: now - 2 * DAY, signal_fields: names, groups: { raw: ['a'], craft: ['b'] }, items });
-  const state = { item: 'all_items', period: 'all', side: 'both', strength: '0' };
+  const state = { item: 'all_items', period: 'all' };
   const file = data({
-    a: [line(40), line(20, { result: 'against', own: -1, trip: -2, room: 0, level: 1 }), line(1, { side: -1, level: 1, result: 'still', own: 0, trip: -0.5, room: 1, with_moments: 0 })],
-    b: [line(6, { result: 'lost' }), line(1, { result: 'open', own: null, trip: null }), line(1, { end: null, own: null, trip: null, usual_with: 26, known_moments: 0, with_moments: 0 })],
+    a: [line(40), line(20, { result: 'against', trip: -2, room: 0, level: 1 }), line(1, { side: -1, level: 1, result: 'still', trip: 0, room: 1 })],
+    b: [line(6, { result: 'lost' }), line(1, { result: 'open', trip: null }), line(1, { trip: null, usual_with: 26 })],
   });
   const count = patch => choose(file, { ...state, ...patch }).length;
   assert.deepEqual([count({}), count({ item: 'raw' }), count({ item: 'b' }), count({ item: 'gone' })], [6, 3, 3, 0]);
   assert.deepEqual([count({ period: '30d' }), count({ period: '7d' }), count({ period: 'new' })], [5, 4, 3], 'New: what the site has shown itself');
-  assert.deepEqual([count({ side: 'up' }), count({ side: 'down' }), count({ strength: '1' }), count({ strength: '2' })], [5, 1, 2, 4]);
-  const all = totals(choose(file, state)), round = x => x && Object.fromEntries(Object.entries(x).map(([k, v]) => [k, v === null ? null : Math.round(v * 10) / 10]));
-  assert.deepEqual([all.n, all.open, all.lost], [4, 1, 1], 'Signals without an answer stay out of the shares');
+  const all = totals(choose(file, state)), row = x => [x.value, x.n, x.share];
+  assert.equal(all.n, 4, 'Signals without an answer do not count');
   assert.equal(all.from, now - 40 * DAY);
   assert.equal(totals(choose(data({ a: [line(9, { result: 'lost' }), line(3)] }), state)).from, now - 3 * DAY, '... and out of the dates');
-  assert.deepEqual([all.with, all.against, all.still].map(round), [{ n: 4, share: 50, usual: 21.5 }, { n: 4, share: 25, usual: 30 }, { n: 4, share: 25, usual: 48.5 }]);
-  assert.equal(Math.round(all.right), 67, 'Of the ones where the price moved');
-  assert.deepEqual([round(all.own), round(all.trip)], [{ n: 3, share: 33.3, usual: 40 }, { n: 3, share: 33.3, usual: 10 }], 'Only closed signals, the same price is not better');
-  assert.deepEqual(all.average.map(x => Math.round(x * 100) / 100), [0, -0.67]);
-  assert.deepEqual(round(all.any), { n: 3, share: 50, usual: 20 }, 'Each signal counts once, however long it was on');
-  assert.deepEqual(all.levels.map(x => [x.level, x.n, x.share]), [[2, 2, 100], [1, 2, 0]]);
-  assert.deepEqual(all.rooms.map(x => [x.room, x.n, x.share, x.usual]), [[2, 1, 100, 12], [1, 1, 0, 12], [0, 1, 0, 12]]);
+  assert.deepEqual(all.ways, [{ key: 'with', share: 50 }, { key: 'still', share: 25 }, { key: 'against', share: 25 }]);
+  assert.deepEqual(all.usual, [21.5, 48.5, 30], 'In the same order, together 100');
+  assert.deepEqual(all.levels.map(row), [[2, 2, 100], [1, 2, 0]], 'With the arrow');
+  assert.deepEqual(all.rooms.map(row), [[2, 1, 100], [1, 1, 0], [0, 1, 0]], 'Only closed signals, the same money is not a profit');
+  assert.deepEqual(totals(choose(data({ a: [line(3, { room: null }), line(2, { room: 0 })] }), state)).rooms.map(row), [[0, 1, 100]], 'An item without a history has no room');
   const poor = totals(choose(data({ a: [line(3, { usual_with: null }), line(2, { usual_with: null }), line(1)] }), state));
-  assert.deepEqual([poor.with.usual, poor.still.usual, poor.against.usual], [null, null, 30], 'Too little to compare with');
-  const none = totals([]);
-  assert.deepEqual([none.n, none.from, none.with, none.right, none.own, none.any, none.average, none.levels, none.rooms], [0, null, null, null, null, null, null, [], []]);
-  assert.equal(totals(choose(data({ a: [line(1, { result: 'still' })] }), state)).right, null, 'The price has not moved once');
-
-  assert.deepEqual([0.1, 0.1045, 0.2, 0.2005, 0, null].map(singleStep), [true, true, true, false, false, false], 'Half a percent or more in one step');
-  assert.equal(latestMid({ latest_mid: { a: 1.5, b: '2', c: -1 } }, 'a'), 1.5);
-  for (const [d, code] of [[{}, 'a'], [{ latest_mid: [] }, 'a'], [{ latest_mid: { b: '2' } }, 'b'], [{ latest_mid: { c: -1 } }, 'c']]) assert.equal(latestMid(d, code), null);
+  assert.equal(poor.usual, null, 'Too little to compare with');
+  assert.deepEqual([totals([]), totals(choose(data({ a: [line(1, { result: 'open' })] }), state))], [{ n: 0 }, { n: 0 }]);
 
   const ev = (kind, side, from, level, more = {}) => ({ item: 'x', ts: 9000, start: 100, kind, side, from, level, ...more });
   assert.deepEqual(tidyEvents([ev('new', -1, 0, 2)]).map(e => [e.kind, e.from, e.to]), [['new', 0, -2]]);

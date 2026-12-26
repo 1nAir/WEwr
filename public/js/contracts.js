@@ -9,7 +9,7 @@ const fields = {
   signals_history:['mid','s','t'],watchlist_history:['mid','bp'],
 };
 /** Without these a file has no signals. Any other field may be missing, then only its own part of the screen goes away. */
-const NEEDED = {signals_history:['start','lit','end','side','level','result'],signal_results:['start','end','side','level','result']};
+const NEEDED = {signals_history:['start','lit','end','side','level','result'],signal_results:['start','side','level','result']};
 const named = (list, key) => Array.isArray(list) && NEEDED[key].every(name=>list.includes(name));
 const rows = (list, width) => Array.isArray(list) && list.every(row=>Array.isArray(row) && row.length===width);
 
@@ -39,10 +39,6 @@ export function signalNow(v) {
 export const roomNow = r => object(r) && Number.isFinite(r.spread_pct) && Number.isFinite(r.move_24h) && [0, 1, 2].includes(r.level_24h) ? r : null;
 /** Spread of every sample in ticks. Without it the chart has no band. */
 export const spreadRow = (row, n) => Array.isArray(row?.w) && row.w.length === n && row.w.every(v => v === null || integer(v)) ? row.w : null;
-export const latestMid = (d, code) => {
-  const mid = object(d.latest_mid) ? d.latest_mid[code] : null;
-  return Number.isFinite(mid) && mid > 0 ? mid : null;
-};
 export function validSlice(filename,d) {
   if (!object(d)) return false;
   const key=filename.split('/').pop().replace(/_\d+\.json$/,'').replace(/\.json$/,'');

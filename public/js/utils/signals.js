@@ -164,14 +164,10 @@ export function pathOf(s) {
   ].filter(Boolean).join(', ') + '.';
 }
 
-/** Two trades that waited for the close: [what, how it ended, colour]. */
-export function tradesOf(s) {
-  if (![s.own, s.trip].every(Number.isFinite)) return [];
-  const up = s.side > 0;
-  return [
-    [up ? 'Own goods sold at the close' : 'Goods bought at the close', flat(s.own) ? 'the same price' : `${size(s.own)} ${s.own > 0 ? 'better' : 'worse'}`, tone(flat(s.own) ? 0 : s.own)],
-    [up ? 'Bought at the start, sold at the close' : 'Sold at the start, bought back at the close', signed(s.trip), tone(flat(s.trip) ? 0 : s.trip)],
-  ];
+/** A trade that waited for the close: [what, how it ended, colour]. Null when it is not closed. */
+export function tradeOf(s) {
+  if (!Number.isFinite(s.trip)) return null;
+  return [s.side > 0 ? 'Bought at the start, sold at the close' : 'Sold at the start, bought back at the close', signed(s.trip), tone(flat(s.trip) ? 0 : s.trip)];
 }
 
 /**

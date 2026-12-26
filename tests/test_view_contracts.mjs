@@ -44,40 +44,40 @@ assert.ok(validSlice('watchlist_history.json',watch(stamp,{s:[1],t:[2],w:[3]})))
 assert.equal(validSlice('watchlist_history.json',watch(stamp,{bp:[]})),false);
 
 // Results of a selection
-const fields=['start','end','side','level','result','moved','own','trip','room','with_moments','known_moments','usual_with','usual_against','usual_own','usual_trip','usual_trip_room'];
-const signal=(i,result='with')=>[stamp-DAY-i*600,stamp-DAY/2,1,1+i%2,result,stamp-DAY,0.5,-0.2,i%3,1,2,20,25,40,10,12];
-const results=items=>({schema_version:1,...head(stamp),live_from:stamp-DAY/4,signal_fields:fields,groups:{raw:['iron'],craft:['steel'],cases:[]},latest_mid:{iron:0.1},items});
+const fields=['start','side','level','result','trip','room','usual_with','usual_against'];
+const signal=(i,result='with',room=i%3)=>[stamp-DAY-i*600,1,1+i%2,result,i%2?0.4:-0.2,room,20,25];
+const results=items=>({schema_version:1,...head(stamp),live_from:stamp-DAY/4,signal_fields:fields,groups:{raw:['iron'],craft:['steel'],cases:[]},items});
 const data=results({iron:[],steel:[signal(0),signal(1,'against'),signal(2,'still'),signal(3,'open'),signal(4,'lost')]});
 assert.ok(validSlice('signal_results.json',data));
 assert.equal(validSlice('signal_results.json',results({iron:[signal(0).slice(1)]})),false);
 assert.equal(validSlice('signal_results.json',{...data,signal_fields:['start']}),false);
 assert.equal(validSlice('signal_results.json',{...data,live_from:null}),false,'Its day is on the screen');
-const state={item:'all_items',period:'30d',side:'both',strength:'0'};
-const draw=(d,patch={})=>InsightsView.prototype.results.call({data:d,state:{...state,...patch}});
+const draw=(d,item='all_items')=>InsightsView.prototype.results.call({data:d,state:{item,period:'30d'}});
+const words=html=>html.replace(/<option.*?<\/option>|<[^>]*>/g,' ').replace(/\s+/g,' ');
 let html=draw(data);
 assert.match(html,/3 signals <span class="sample">Small sample/);
-assert.match(html,/Went with the arrow<\/span><b>33%<\/b>\s*<small>usually 20%/);
-assert.match(html,/Did not move in 12 hours<\/span><b>33%<\/b>\s*<small>usually 55%/,'The rest of the usual share');
-assert.match(html,/the arrow was right <b>50%<\/b>/);
-assert.match(html,/1 too new to judge · 1 without full data/);
+assert.match(words(html),/33% with the arrow 33% did not move 33% against it usually 20% usually 55% usually 25%/);
 assert.match(html,/were counted afterwards/);
+assert.doesNotMatch(html,/By strength|By room/,'Parts of a small sample say nothing');
 assert.doesNotMatch(draw({...data,live_from:0}),/counted afterwards/,'Only live signals are left');
 const dates=d=>/<p>(.*?) · /.exec(draw(d))[1];
 assert.equal(dates(results({iron:[[stamp-9*DAY,...signal(0,'lost').slice(1)],signal(0)],steel:[]})),dates(results({iron:[signal(0)],steel:[]})),'From the first signal that was counted');
 for (const n of [0,1,29,30]) {
-  html=draw(results({iron:Array.from({length:n},(_,i)=>signal(i)),steel:[signal(0)]}),{item:'iron'});
+  html=draw(results({iron:Array.from({length:n},(_,i)=>signal(i,i%2?'with':'still',i<4?2:0)),steel:[signal(0)]}),'iron');
   assert.equal(html.includes('Small sample'),n>0 && n<30);
   assert.equal(html.includes('No completed signals'),!n);
-  assert.equal(html.includes('One price step'),n>0,'A cheap item');
-  assert.doesNotMatch(html,/NaN|undefined|Infinity|0\/0/);
+  assert.equal(html.includes('data-broaden'),!n);
+  assert.doesNotMatch(html,/NaN|undefined|Infinity|null/);
 }
-html=draw(results({iron:[signal(0,'open')],steel:[]}));
-assert.match(html,/No completed signals/);
+// A trade in profit by room. A level with a few signals has no percent, a level without them no line
+assert.match(words(html),/By strength How often the price went with the arrow ↑↑ Strong 15 100% ↑ Regular 15 0%/);
+assert.match(words(html),/By room to profit How often a trade was in profit after the spread High 4 too few Low 26 50%/);
+assert.match(draw(results({iron:[signal(0,'open')],steel:[]})),/No completed signals/);
 // Signals that are not closed yet have no trades, and a new item has nothing to compare with
-const bare=[stamp-DAY,null,-1,1,'with',stamp-DAY/2,null,null,null,1,1,null,null,null,null,null];
-html=draw(results({iron:[bare],steel:[]}));
-assert.match(html,/Went with the arrow<\/span><b>100%/);
-assert.doesNotMatch(html,/usually \d|Own goods: better|Buy and sell by room|NaN|undefined/);
+const bare=i=>[stamp-DAY-i*600,-1,1,'with',null,null,null,null];
+html=draw(results({iron:Array.from({length:30},(_,i)=>bare(i)),steel:[]}));
+assert.match(words(html),/100% with the arrow 0% did not move 0% against it By strength/);
+assert.doesNotMatch(html,/usually \d|By room|NaN|undefined|null/);
 
 const original=globalThis.fetch;
 const good={schema_version:1,...head(stamp),events:[{item:'steel',ts:stamp,kind:'new',side:1,level:1,from:0}]};

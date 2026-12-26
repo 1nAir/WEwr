@@ -16,19 +16,16 @@ WITHIN = 12 * 3600  # Time for the first real move
 HOLE = 3600  # What happened in a longer gap of the data is not known
 NEAR = 7 * DAY  # "Usually" is the same item a week before and after the signal
 STEP = 7200  # ... at every second hour
-ENOUGH, ENOUGH_ROOM = 20, 10  # Windows
+ENOUGH = 20  # Moments to compare with
 RAW_DAYS, ARCHIVE_STEP = 31, 10800
 CHART_GAP = 1800
 
 # One signal in signals_history.json and in signal_results.json, one value for each name. The files name them too
 CHART_FIELDS = (
     "start", "lit", "end", "side", "level", "best", "price", "result", "moved", "high", "high_at", "low", "last",
-    "own", "trip", "room", "runs",
+    "trip", "room", "runs",
 )
-RESULT_FIELDS = (
-    "start", "end", "side", "level", "result", "moved", "own", "trip", "room", "with_moments", "known_moments",
-    "usual_with", "usual_against", "usual_own", "usual_trip", "usual_trip_room",
-)
+RESULT_FIELDS = ("start", "side", "level", "result", "trip", "room", "usual_with", "usual_against")
 
 
 def side_of(arrows):
@@ -67,7 +64,7 @@ class Item:
             if known is not None and ts[i] - known > HOLE:
                 self.holes.append(i)
             known = ts[i]
-        self._first, self._room = {}, {}
+        self._first = {}
         due, self.samples = 0, []
         for i, t in enumerate(ts):
             if t >= due and mids[i]:
@@ -97,53 +94,23 @@ class Item:
         return self._first[i]
 
     def room(self, i):
-        if i not in self._room:
-            q = self.quotes
-            cost = signal_room.spread(q.sell[i], q.buy[i]) if q.mids[i] else None
-            self._room[i] = signal_room.level(self.moves.at(self.ts[i]), cost) if cost else None
-        return self._room[i]
+        q = self.quotes
+        if not q.mids[i]:
+            return None
+        return signal_room.level(self.moves.at(self.ts[i]), signal_room.spread(q.sell[i], q.buy[i]))
 
-    def usual(self, i, side, length, room):
-        """The same checks for the same item in the same two weeks, signal or not, in percent.
+    def usual(self, i, side):
+        """Where the price of the same item went first in the two weeks around sample i, signal or not.
 
-        Returns [with the arrow first, against it first, own goods better, round trip in plus, the same with
-        the same room]. None for what has too little data to compare with.
+        Returns the shares of this side and of the other one in percent, None when there is too little data.
         """
-        ts, q = self.ts, self.quotes
-        a = bisect_left(self.samples, ts[i] - NEAR, key=ts.__getitem__)
-        b = bisect_right(self.samples, ts[i] + NEAR, key=ts.__getitem__)
-        moves, trades, same = [0, 0, 0], [0, 0, 0], [0, 0]
-        for k in self.samples[a:b]:
-            result = self.first(k)[0]
-            if type(result) is int:
-                moves[0] += 1
-                moves[1] += result == side
-                moves[2] += result == -side
-            if length is None or ts[k] + length > ts[-1]:
-                continue
-            j = bisect_right(ts, ts[k] + length) - 1
-            if j == k or not q.mids[j] or self.hole(k, j):
-                continue
-            own, trip = signal_verdicts.outcome(q, k, j, side)
-            trades[0] += 1
-            trades[1] += own
-            trades[2] += trip
-            if self.room(k) == room:
-                same[0] += 1
-                same[1] += trip
-
-        def share(count, of, enough=ENOUGH):
-            return round(100 * count / of, 1) if of >= enough else None
-
-        paid = share(trades[2], trades[0])
-        alike = share(same[1], same[0], ENOUGH_ROOM)
-        return [
-            share(moves[1], moves[0]),
-            share(moves[2], moves[0]),
-            share(trades[1], trades[0]),
-            paid,
-            paid if alike is None else alike,
-        ]
+        a = bisect_left(self.samples, self.ts[i] - NEAR, key=self.ts.__getitem__)
+        b = bisect_right(self.samples, self.ts[i] + NEAR, key=self.ts.__getitem__)
+        found = [self.first(k)[0] for k in self.samples[a:b]]
+        known = [way for way in found if type(way) is int]
+        if len(known) < ENOUGH:
+            return None, None
+        return tuple(round(100 * known.count(way) / len(known), 1) for way in (side, -side))
 
 
 def judge(item, arrows, episode, shift):
@@ -168,26 +135,21 @@ def judge(item, arrows, episode, shift):
         moved=moved,
         room=item.room(start),
     )
+    out["usual_with"], out["usual_against"] = item.usual(start, side)
 
     # Each moment while the arrow was on: 1 the price then went with it first, 0 it did not, 2 not known, 3 a pause
-    runs, known, right = [], 0, 0
+    out["runs"] = runs = []
     for j in range(i, lit + 1):
         state = 3
         if side_of(arrows[j]) == side:
             found = item.first(j + shift)[0]
-            state = 2
-            if type(found) is int:
-                state = int(found == side)
-                known += 1
-                right += state
+            state = int(found == side) if type(found) is int else 2
         if not runs or runs[-1] != state:
             runs += [round((ts[j + shift] - ts[start]) / 60), state]
-    out.update(runs=runs, with_moments=right, known_moments=known)
 
     # From the update after the start to the update after the close
     e = start + 1
     z = now if end is None else end + shift + 1
-    length = None
     if e < min(z, now + 1) and q.mids[e] and not item.hole(start, min(z, now)):
         base, last = q.mids[e], min(z, now)
         while not q.mids[last]:
@@ -207,13 +169,8 @@ def judge(item, arrows, episode, shift):
         change = max(-worst, min(best, (q.mids[last] - base) * side)) if last > e else 0
         out.update(high=pct(best, base), low=pct(-worst, base), last=pct(change, base))
         if end is not None and z <= now and q.mids[z]:
-            length = ts[z] - ts[e]
-            if side > 0:
-                out.update(own=pct(q.sell[z] - q.sell[e], q.sell[e]), trip=pct(q.sell[z] - q.buy[e], q.buy[e]))
-            else:
-                out.update(own=pct(q.buy[e] - q.buy[z], q.buy[e]), trip=pct(q.sell[e] - q.buy[z], q.sell[e]))
-    names = RESULT_FIELDS[-5:]
-    out.update(zip(names, item.usual(start, side, length, out["room"])))
+            # Bought at Ask and sold at Bid, or sold and bought back
+            out["trip"] = pct(q.sell[z] - q.buy[e], q.buy[e]) if side > 0 else pct(q.sell[e] - q.buy[z], q.sell[e])
     return out
 
 
@@ -285,7 +242,7 @@ def build(log_data, history, head):
     head = {**head, "coverage_start_ts": ts[0], "live_from": journal["live_from"]}
     chart = {**head, "labels": [ts[i] for i in chosen], "signal_fields": CHART_FIELDS, "items": {}}
     chart["gaps"] = cuts(chosen, [i for i in range(1, len(ts)) if ts[i] - ts[i - 1] > CHART_GAP])
-    results = {**head, "signal_fields": RESULT_FIELDS, "groups": GROUPS, "latest_mid": {}, "items": {}}
+    results = {**head, "signal_fields": RESULT_FIELDS, "groups": GROUPS, "items": {}}
     events, current, newest = [], {}, {}
     for code in config.ALL_MARKET_ITEMS:
         row, prices = journal["items"].get(code), history["items"].get(code)
@@ -311,7 +268,6 @@ def build(log_data, history, head):
             "signals": [[signal[name] for name in CHART_FIELDS] for signal in signals],
         }
         results["items"][code] = [[signal[name] for name in RESULT_FIELDS] for signal in signals]
-        results["latest_mid"][code] = next((m / 2000 for m in reversed(mids) if m), None)
         news = []
         for episode, signal in zip(found, signals):
             news += changes(ts, arrows, episode, signal, day)

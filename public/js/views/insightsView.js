@@ -1,6 +1,6 @@
 import { store } from '../store.js';
-import { insightFiles, latestMid, roomNow } from '../contracts.js';
-import { choose, important, singleStep, tidyEvents, totals } from '../utils/insights.js';
+import { insightFiles, roomNow } from '../contracts.js';
+import { choose, important, tidyEvents, totals } from '../utils/insights.js';
 import { keepPlace } from '../utils/dom.js';
 import { itemMenu } from '../components/itemMenu.js';
 import { escapeHtml, formatDateRange } from '../utils/format.js';
@@ -14,12 +14,10 @@ const days = (from, to) => formatDateRange(...[from, to].map(ts => new Date(ts *
 const name = code => escapeHtml(store.getItemMeta(code).name);
 const option = (key, label) => `<option value="${escapeHtml(key)}">${label}</option>`;
 const GROUPS = { all_items: 'All items', raw: 'Raw materials', craft: 'Craft', cases: 'Cases & Scraps' };
-const SIDES = { both: 'Up and down', up: 'Only up', down: 'Only down' };
 const PERIODS = { '7d': '7D', '30d': '30D', all: 'All dates' };
-const LEVELS = ['Any', 'Regular', 'Strong'];
-const START = { item: 'all_items', period: '30d', side: 'both', strength: '0' };
-const pick = (label, field, options) => `<label>${label}<select name="${field}">${options}</select></label>`;
-const plural = n => `${n} ${n === 1 ? 'signal' : 'signals'}`;
+const LEVELS = { 1: 'Regular', 2: 'Strong' };
+const WAYS = { with: 'with the arrow', still: 'did not move', against: 'against it' };
+const percent = n => `${Math.round(n)}%`;
 const signed = n => (Math.abs(n) < 0.05 ? '' : n > 0 ? '+' : '−') + Math.abs(n).toFixed(1) + '%';
 
 function day(ts) {
@@ -35,7 +33,7 @@ export class InsightsView {
     this.key = key;
     this.isEvents = key === 'events';
     // Lives until the tab is closed
-    this.state = this.isEvents ? { scope: null, kind: 'important', item: 'all_items', open: [] } : { ...START, open: [] };
+    this.state = this.isEvents ? { scope: null, kind: 'important', item: 'all_items', open: [] } : { item: 'all_items', period: '30d' };
     this.limit = 150;
     this.root.onchange = e => {
       const patch = { [e.target.name]: e.target.value };
@@ -55,7 +53,7 @@ export class InsightsView {
       const { set, value } = button.dataset;
       // Mine, All items and one chosen item replace each other.
       if (set) this.set({ [set]: value, ...(set === 'scope' && { item: 'all_items' }) });
-      else if (button.hasAttribute('data-broaden')) this.set({ ...START, period: 'all' });
+      else if (button.hasAttribute('data-broaden')) this.set({ item: 'all_items', period: 'all' });
       else if (button.hasAttribute('data-more')) {
         const old = this.limit;
         this.limit += 150;
@@ -103,52 +101,26 @@ export class InsightsView {
   }
 
   results() {
-    const { data, state } = this, { item, period, side, strength, open = [] } = state;
-    const list = choose(data, state), sum = totals(list), { n } = sum;
+    const { data, state } = this, sum = totals(choose(data, state)), { n } = sum;
     const keys = Object.keys(data.items).sort((a, b) => name(a).localeCompare(name(b)));
-    const favorite = k => store.prefs.favorites.includes(k), mine = keys.filter(favorite);
-    const title = escapeHtml(GROUPS[item] || store.getItemMeta(item).name);
-    const periods = { ...PERIODS, new: `New, from ${shortDay(data.live_from)}` };
-    const changed = [item !== START.item && title, side !== START.side && SIDES[side], strength !== START.strength && LEVELS[strength],
-      period !== START.period && periods[period]].filter(Boolean);
-    const bar = (label, value, cls = 'with') => `<div class="way-bar ${cls}"><div><span>${label}</span><b>${Math.round(value.share)}%</b>
-        ${value.usual === null ? '' : `<small>usually ${Math.round(value.usual)}%</small>`}</div>
-      <div class="way-track"><i style="width:${value.share}%"></i>${value.usual === null ? '' : `<u style="left:${value.usual}%"></u>`}</div></div>`;
-    const section = (heading, note, body) => body ? `<h3>${heading}</h3>${note ? `<p>${note}</p>` : ''}${body}` : '';
-    const counted = n && sum.from < data.live_from ? `<p class="way-before">Signals from before ${shortDay(data.live_from)} were counted afterwards, and the formula was chosen on those very days. Expect a little less from new signals.</p>` : '';
-    const mid = keys.includes(item) ? latestMid(data, item) : null;
-    const panel = (id, label, body) => `<details data-panel="${id}" ${open.includes(id) ? 'open' : ''}><summary>${label}</summary>${body}</details>`;
-    const share = (label, value) => `<div class="perf-row"><span>${label}</span><span>${Math.round(value.share * value.n / 100)} of ${value.n} · ${value.share.toFixed(1)}%</span></div>`;
-    return `<section class="review-panel way">
-      <h2>Do signals work?</h2>
-      <p>${changed.length ? `${title} · ` : ''}${n ? `${days(sum.from, data.snapshot_ts)} · ` : ''}${plural(n)}${n && n < 30 ? ' <span class="sample">Small sample</span>' : ''}</p>
-      ${n ? `${counted}
-        <div class="way-main">${bar('Went with the arrow', sum.with)}${bar('Went against it', sum.against, 'against')}${bar('Did not move in 12 hours', sum.still, '')}</div>
-        ${sum.right === null ? '' : `<p class="way-right">When the price moved, the arrow was right <b>${Math.round(sum.right)}%</b> of the time.</p>`}
-        ${sum.own ? section('If you wait until the signal closes', '', `${bar('Own goods: better price', sum.own)}${bar('Buy and sell: in plus after the spread', sum.trip)}
-          <p>On average ${signed(sum.average[0])} for own goods, ${signed(sum.average[1])} for buy and sell.</p>`) : ''}
-        ${strength === '0' ? section('By strength', 'Arrows at the start. How often the price went with them first', sum.levels.map(x =>
-          bar(`<span class="way-arrows">${side === 'both' ? '' : arrowText(side === 'up' ? x.level : -x.level)}</span>${LEVELS[x.level]} · ${plural(x.n)}`, x)).join('')) : ''}
-        ${section('Buy and sell by room', 'Room: how much the price usually moves against the spread', sum.rooms.map(x => bar(`${roomIcon(x.room)} ${ROOMS[x.room]} · ${plural(x.n)}`, x)).join(''))}
-        ${sum.any ? section('Not only at the start', 'Counted from any moment while the arrow is on', bar('Went with the arrow', sum.any)) : ''}
-        ${sum.with.usual === null ? '' : '<p class="way-key"><u></u>Usually: the same items, signal or not</p>'}
-        ${singleStep(mid) ? '<p class="way-note">One price step of this item is already 0.5% or more</p>' : ''}`
-    : '<p>No completed signals for this selection.</p><button type="button" class="action" data-broaden>Show all items and dates</button>'}
-      ${panel('filters', `Filters${changed.length ? ` <span>${changed.join(' · ')}</span>` : ''}`, `<div class="filter-grid">
-        <div class="field">Item${itemMenu({ name: 'item', value: item, groups: [{ first: Object.entries(GROUPS) }, { title: '★ Mine', codes: mine },
-          { title: 'Items', codes: keys.filter(k => !favorite(k)) }] })}</div>
-        ${pick('Dates', 'period', Object.entries(periods).map(([k, v]) => option(k, v)).join(''))}
-        ${pick('Direction', 'side', Object.entries(SIDES).map(([k, v]) => option(k, v)).join(''))}
-        ${pick('Strength', 'strength', LEVELS.map((v, i) => option(String(i), v)).join(''))}</div>`)}
-      ${panel('how', 'How it is measured', `${n ? `<div class="way-facts">${share('Went with the arrow', sum.with)}${share('Went against it', sum.against)}${share('Did not move in 12 hours', sum.still)}
-        ${sum.own ? share('Own goods: better price', sum.own) + share('Buy and sell: in plus', sum.trip) : ''}</div>` : ''}
-        <p>${sum.open} too new to judge · ${sum.lost} without full data</p>
-        <p>A signal begins when the arrow lights up. It is closed after three quiet hours or when the arrow turns. Its strength is the one it had at the start.</p>
-        <p><b>Where the price went first.</b> A move counts when the best Bid and the best Ask both shift by 0.5% to one side and hold it for two updates. We start from the update after the arrow and wait for up to 12 hours, the first move decides.</p>
-        <p><b>If you wait.</b> Trades go from the update after the start to the update after the close, at market prices. Own goods are sold later on an up signal and bought later on a down signal. Buy and sell pays the spread: bought at Ask and sold at Bid, or sold and bought back. Order size and fees are not included. Your own orders do not pay the spread, but they may stay unfilled.</p>
-        <p><b>Room</b> is the average price move over 24 hours in the 7 days before the signal, divided by the spread at its start. Below 1 is low, from 2 is high. It does not tell the direction.</p>
-        <p><b>Not only at the start.</b> The same question for every update while the arrow was on. A signal counts once, however long it was on.</p>
-        <p><b>Usually</b> is the same item in the week before and after the signal, asked every two hours, with a signal or without. For the trades it takes the same length of time.</p>`)}</section>`;
+    const favorite = k => store.prefs.favorites.includes(k), since = shortDay(data.live_from);
+    const head = `<div class="way-head">
+      <div><h2>Do signals work?</h2><p>${n ? `${days(sum.from, data.snapshot_ts)} · ${n} ${n === 1 ? 'signal' : 'signals'}${n < 30 ? ' <span class="sample">Small sample</span>' : ''}` : 'No completed signals for this selection'}</p></div>
+      <div class="way-pick">${itemMenu({ name: 'item', value: state.item, groups: [{ first: Object.entries(GROUPS) }, { title: '★ Mine', codes: keys.filter(favorite) },
+        { title: 'Items', codes: keys.filter(k => !favorite(k)) }] })}
+        <select name="period" aria-label="Dates">${Object.entries({ ...PERIODS, new: `From ${since}` }).map(([k, v]) => option(k, v)).join('')}</select></div></div>`;
+    if (!n) return `<section class="review-panel way">${head}<button type="button" class="action" data-broaden>Show all items and dates</button></section>`;
+
+    const bar = shares => `<div class="way-stack" aria-hidden="true">${shares.map((x, i) => x < 0.5 ? '' : `<i class="${sum.ways[i].key}" style="flex-grow:${x}"></i>`).join('')}</div>`;
+    const part = (heading, note, rows, label, color = '') => rows.length ? `<div><h3>${heading}</h3><p>${note}</p>${rows.map(x => `<div class="way-row"><span>${label(x.value)} <small>${x.n}</small></span>${
+      x.n < 10 ? '<small>too few</small>' : `<b class="${color}">${percent(x.share)}</b>`}</div>`).join('')}</div>` : '';
+    return `<section class="review-panel way">${head}
+      <h3>Where the price went first</h3><p>By 0.5% or more, within 12 hours after the signal</p>
+      <div class="way-legend">${sum.ways.map(x => `<span class="${x.key}"><b>${percent(x.share)}</b> ${WAYS[x.key]}</span>`).join('')}</div>${bar(sum.ways.map(x => x.share))}
+      ${sum.usual ? `<div class="way-usual" title="The same items, signal or not">${bar(sum.usual)}<div class="way-legend">${sum.usual.map(x => `<span>usually ${percent(x)}</span>`).join('')}</div></div>` : ''}
+      ${n < 30 ? '' : `<div class="way-parts">${part('By strength', 'How often the price went with the arrow', sum.levels, level => `${arrowText(level)} ${LEVELS[level]}`, 'text-buy')}
+        ${part('By room to profit', 'How often a trade was in profit after the spread', sum.rooms, room => `${roomIcon(room)} ${ROOMS[room]}`)}</div>`}
+      ${sum.from < data.live_from ? `<p class="way-before">Signals before ${since} were counted afterwards. Expect a little less from new ones.</p>` : ''}</section>`;
   }
 
   /** Lines on screen, one for each change of a signal or a volume spike. */
