@@ -22,10 +22,10 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="apple-touch-icon" href="assets/icon-180.png" />
 
-  <!-- Fonts: Inter (UI) & JetBrains Mono (Tabular Financial Numbers) -->
+  <!-- Fonts: Inter (UI) & JetBrains Mono (Tabular Financial Numbers). media="print" until they come: the page does not wait for Google -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media = 'all'" />
 
   <!-- Modular Stylesheets -->
   <link rel="stylesheet" href="css/variables.css" />
@@ -34,13 +34,13 @@
   <link rel="stylesheet" href="css/components.css" />
   <link rel="stylesheet" href="css/release.css" />
 
-  <!-- Chart.js -->
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js" defer></script>
+  <!-- Chart.js. The tables do not wait for it, a chart does: chartLibrary() -->
+  <script id="chart-library" src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js" async onerror="this.failed = true"></script>
   <!-- Vercel Web Analytics -->
   <script>
     window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
   </script>
-  <script defer src="/_vercel/insights/script.js"></script>
+  <script async src="/_vercel/insights/script.js"></script>
 </head>
 <body>
   <div class="app-shell">
@@ -97,7 +97,7 @@
         <!-- Utility Actions (Live Refresh & Guide) -->
         <div class="header-actions">
           <a class="icon-btn" id="my-market" href="#favorites" aria-label="My Market" title="My Market">★</a>
-          <button type="button" class="icon-btn" id="btn-live-refresh" title="Refresh latest data slices without reloading page">
+          <button type="button" class="icon-btn" id="btn-live-refresh" title="Update the data">
             <svg class="refresh-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8">
               <path d="M16.5 10a6.5 6.5 0 1 1-1.9-4.6M16.5 3.5v3.5H13" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>

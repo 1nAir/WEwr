@@ -142,13 +142,15 @@ export const spell = s => { const m = Math.round(s / 60); return m < 60 ? m + 'm
 
 /** Where the price went first, with its colour. */
 export function outcomeOf(s) {
+  // The price is between Bid and Ask, so it can show 0.5% when only one of them moved or a jump did not last
+  const partly = (s.high >= 0.5 && s.high_at - s.start <= WAIT) || s.low <= -0.5;
   const way = side => side > 0 ? 'up' : 'down';
   const after = s.moved ? ` after ${spell(s.moved - s.start)}${s.end && s.moved > s.end ? ', when it was already closed' : ''}` : '';
   return {
     with: [`Went with the arrow: ${way(s.side)} by 0.5% or more${after}`, 'text-buy'],
     against: [`Went against the arrow: ${way(-s.side)} by 0.5% or more${after}`, 'text-sell'],
-    still: ['The price did not move by 0.5% in 12 hours', ''],
-    open: ['No move by 0.5% yet, it has 12 hours for it', ''],
+    still: [partly ? 'Bid and Ask did not both move by 0.5% and hold it in 12 hours' : 'The price did not move by 0.5% in 12 hours', ''],
+    open: [partly ? 'Bid and Ask have not both moved by 0.5% and held it yet, there are 12 hours for it' : 'No move by 0.5% yet, it has 12 hours for it', ''],
     lost: ['Price data has a gap here, so this signal is not counted', ''],
   }[s.result] || ['Signal details unavailable', ''];
 }

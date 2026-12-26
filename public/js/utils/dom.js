@@ -48,15 +48,28 @@ export function renderKeepingFocus(root, control, render) {
   if (selector) refocus(root.querySelector(selector));
 }
 
+/** Resolves when window.Chart is there, or when it will not come: then the chart says so itself. */
+export const chartLibrary = () => new Promise(done => {
+  const script = document.getElementById('chart-library');
+  if (window.Chart || !script || script.failed) return done();
+  for (const end of ['load', 'error']) script.addEventListener(end, done, { once: true });
+});
+
+/** Instead of params.size: Safari has it only since version 17, so an iPhone with iOS 16 lost the item from the address. */
+export const hasParams = params => Boolean(params && String(params));
 
 /** Writes view choices into the address without a new history entry. `null` removes a name. */
 export function syncParams(values) {
   const [path, query] = location.hash.split('?'), params = new URLSearchParams(query);
   for (const [name, value] of Object.entries(values)) value == null ? params.delete(name) : params.set(name, value);
-  if (!path && !params.size) return;
-  const next = (path || '#profitability') + (params.size ? '?' + params : ''); // The site opens without a hash
+  if (!path && !hasParams(params)) return;
+  const next = (path || '#profitability') + (hasParams(params) ? '?' + params : ''); // The site opens without a hash
   if (next === location.hash) return;
-  history.replaceState(null, '', next);
+  try {
+    history.replaceState(null, '', next);
+  } catch {
+    return; // Safari allows 100 changes in 10 seconds, a held arrow key makes more. The next choice gets into the address
+  }
   window.dispatchEvent(new Event('address'));
 }
 

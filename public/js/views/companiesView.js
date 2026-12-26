@@ -10,6 +10,10 @@ import { keepPlace, renderKeepingFocus, syncParams } from '../utils/dom.js';
 import { ItemTableView } from '../components/itemTable.js';
 
 const COUNTRY_LIMIT = 25, REGION_LIMIT = 10;
+/** Safari and Firefox may break a line after the slash. */
+const PER_HOUR = '<span class="nowrap">₿/hr</span>';
+/** Many countries have a tax like 23.5%. */
+const taxText = value => formatPct(value, Number.isInteger(Number(value) || 0) ? 0 : 1);
 const TABLES = {
   items: { rowAttr: 'comp-item-row', sortKey: 'companies', sortFields: ['market_vs_prod_pct', 'companies', 'pp_hr', 'wages_hr'], first: 'pp_hr', listWidth: 640 },
   countries: { rowAttr: 'comp-country-row', sortKey: 'countries', sortFields: ['name', 'companies', 'wages_hr', 'wage_tax_hr'], first: 'wages_hr', listWidth: 600 },
@@ -210,10 +214,10 @@ export class CompaniesView extends ItemTableView {
       { label: mobile ? 'PP/hr' : 'Output (PP/hr)', field: 'pp_hr', width: 25 },
       { label: mobile ? 'Wages<span class="unit">/h</span>' : 'Wages (₿/hr)', field: 'wages_hr', width: 23 },
     ] : [
-      { label: mobile ? 'Country · Tax' : 'Country &amp; Tax', field: 'name', width: 38, align: 'left' },
+      { label: mobile ? 'Country · Tax' : 'Country &amp; Tax', field: 'name', width: mobile ? 38 : 44, align: 'left' },
       { label: mobile ? 'Comp.' : 'Companies', field: 'companies', width: 18 },
-      { label: mobile ? 'Wages<span class="unit">/h</span>' : 'Wages (₿/hr)', field: 'wages_hr', width: 22 },
-      { label: mobile ? 'Tax/h' : 'Tax (₿/hr)', field: 'wage_tax_hr', width: 22 },
+      { label: mobile ? 'Wages<span class="unit">/h</span>' : 'Wages (₿/hr)', field: 'wages_hr', width: mobile ? 22 : 21 },
+      { label: mobile ? 'Tax/h' : 'Tax (₿/hr)', field: 'wage_tax_hr', width: mobile ? 22 : 17 },
     ];
   }
 
@@ -281,7 +285,7 @@ export class CompaniesView extends ItemTableView {
   }
 
   renderCountryCells(code, c) {
-    const income = formatPct(c.taxes?.income, 0), manager = formatPct(c.taxes?.manager, 0);
+    const income = taxText(c.taxes?.income), manager = taxText(c.taxes?.manager);
     return `<td><div class="product-cell"><span class="expand-caret">▶</span>${this.flag(code, c, 'comp-country-flag')}
         <div class="item-title-group"><div class="item-name-line"><span class="country-full">${escapeHtml(c.name)}</span></div>
           <div class="item-sub-line" title="Tax on employee wages and on manager wages"><span class="desktop-only">Employees ${income} · Managers ${manager}</span>
@@ -327,12 +331,12 @@ export class CompaniesView extends ItemTableView {
       <td class="${total ? 'text-buy' : ''}">${formatMetric(tax)}</td><td class="${total ? 'text-buy' : ''}">${formatMetric(tax * 24)}</td></tr>`;
     const regions = [...(c.regions || [])].sort((a, b) => (Number(b.wages_hr) || 0) - (Number(a.wages_hr) || 0));
     const full = this.expandedRegionCountries.has(code);
-    return `<div><table class="fact-table"><thead><tr><th></th><th>Wages ₿/hr</th><th>Tax ₿/hr</th><th>Tax 24h</th></tr></thead><tbody>
-        ${line(`Employees, ${formatPct(c.taxes?.income, 0)}`, c.emp_wages_hr, employees)}
-        ${line(`Managers, ${formatPct(c.taxes?.manager, 0)}`, c.mgr_wages_hr, managers)}
+    return `<div><table class="fact-table"><thead><tr><th></th><th>Wages ${PER_HOUR}</th><th>Tax ${PER_HOUR}</th><th>Tax 24h</th></tr></thead><tbody>
+        ${line(`Employees, ${taxText(c.taxes?.income)}`, c.emp_wages_hr, employees)}
+        ${line(`Managers, ${taxText(c.taxes?.manager)}`, c.mgr_wages_hr, managers)}
         ${line('Total', c.wages_hr, employees + managers, true)}</tbody></table>${days}</div>
       <div><div class="caption"><span>Regions · ${regions.length}</span>${mobile ? '<small>₿/hr</small>' : ''}</div>
-      ${regions.length ? `<table class="fact-table regions"><thead><tr><th>Region</th><th>Companies</th>${mobile ? '<th>Wages</th><th>Tax</th>' : '<th>Employee wages</th><th>Manager wages</th><th>Total ₿/hr</th><th>Tax ₿/hr</th>'}</tr></thead><tbody>
+      ${regions.length ? `<table class="fact-table regions"><thead><tr><th>Region</th><th>Companies</th>${mobile ? '<th>Wages</th><th>Tax</th>' : `<th>Employee wages</th><th>Manager wages</th><th>Total ${PER_HOUR}</th><th>Tax ${PER_HOUR}</th>`}</tr></thead><tbody>
         ${(full ? regions : regions.slice(0, REGION_LIMIT)).map(r => `<tr><td>${escapeHtml(r.name)}</td><td>${formatInt(r.companies)}</td>
           ${mobile ? '' : `<td>${formatMetric(r.emp_wages_hr)}</td><td>${formatMetric(r.mgr_wages_hr)}</td>`}<td class="text-btc">${formatMetric(r.wages_hr)}</td>
           <td class="text-buy">+${formatMetric((Number(r.emp_wages_hr) || 0) * income + (Number(r.mgr_wages_hr) || 0) * manager)}</td></tr>`).join('')}</tbody></table>` :
