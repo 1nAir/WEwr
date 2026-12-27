@@ -208,7 +208,7 @@ try {
 }
 // Signals: the cell of a table, words, navigation and what came of one
 {
-  const { momentsOf, nowText, outcomeOf, pathOf, periodFor, readPref, signalAt, signalCell, signalCounter, stepSignal, tradeOf, zonesOf } =
+  const { countedOf, momentsOf, nowText, outcomeOf, pathOf, periodFor, readPref, signalAt, signalCell, signalCounter, stepSignal, tradeOf, zonesOf } =
     await import('../public/js/utils/signals.js');
   const T = 1_790_000_000, h = n => T + n * 3600, now = h(100);
   const live = (patch = {}) => ({ side: 1, level: 1, best: 2, started: now - 2400, lit: now, ended: null, ...patch });
@@ -266,6 +266,16 @@ try {
   assert.match(outcomeOf(past({ ...calm, high: null, low: null }))[0], /^The price did not move/);
   assert.match(outcomeOf(past({ result: 'lost', moved: null }))[0], /gap/);
   assert.equal(outcomeOf(past({ result: 'later' }))[0], 'Signal details unavailable', 'A word that this page does not know');
+
+  // Oil fell from 0.1825 to 0.1820 while the price at the start was 0.1815
+  const times = [0, 600, 1200, 1800, 2400], mids = [0.1815, 0.1825, 0.183, 0.1822, 0.182], oil = { start: 0, end: 1800, side: -1, last: 0.27 };
+  assert.deepEqual(countedOf(oil, times, mids), [0.1825, 0.182]);
+  assert.deepEqual(countedOf({ ...oil, end: null }, times, mids), [0.1825, 0.182], 'Not closed: until now');
+  assert.deepEqual(countedOf({ ...oil, end: 2400 }, times, mids), [0.1825, 0.182], 'Closed by the newest update');
+  assert.equal(countedOf({ ...oil, last: 0.1 }, times, mids), null, 'The last jump was not counted');
+  assert.equal(countedOf({ ...oil, start: 2400, end: null, last: null }, times, mids), null);
+  assert.equal(countedOf(oil, [0, 7200, 9000], [1, 2, 3]), null, 'Old samples are thinned');
+  assert.equal(countedOf({ ...oil, last: null }, times, [1, 1, 1, 1, 1]), null, 'A gap in the data, nothing was counted');
   assert.equal(pathOf(past()), 'Price until it closed: at best −2.4% after 5h, at worst +0.3%, at the close −1.1%.');
   assert.equal(pathOf(past({ side: 1, end: null, high: 0, high_at: null, low: -0.47, last: 0 })), 'Price so far: never above the start, at worst −0.47%, now the same as at the start.', '0.47% must not look like 0.5%');
   assert.equal(pathOf(past({ high: null })), '');
@@ -637,6 +647,32 @@ try {
   globalThis.history = keepHistory;
 }
 
+// The PP field: what came with an edit, the rest was there
+{
+  const { inserted } = await import('../public/js/utils/format.js');
+  const edits = [['1,000', '300,7', '300,7'], ['1,250', '12,5', '2,5'], ['1,250', '1,25', ''], ['1,250', '1,2505', '5'], ['1,250', '1,250,', ','],
+    ['1,000', '1,500', '5'], ['', '1,250', '1,250'], ['1,000', '300,0', '300,'], ['11', '1', ''], ['1,250', '', '']];
+  for (const [before, now, text] of edits) assert.equal(inserted(before, now), text, `${before} -> ${now}`);
+}
+
+// Shares of a participant are of the total in the row, archived items have a line of their own
+{
+  const { LeaderboardsView } = await import('../public/js/views/leaderboardsView.js');
+  const { meta } = store;
+  store.meta = { items: { grain: { name: 'Grain', pp: 1 }, livestock: { name: 'Livestock', pp: 20 }, case: { name: 'Case', pp: 0 } } };
+  const board = metric => Object.assign(Object.create(LeaderboardsView.prototype), { metric, window: 'all' });
+  const shares = (metric, entry) => board(metric).breakdown(entry).map(x => `${x.code} ${x.share}`).join();
+  const bought = { value: 1000, by_item: [{ item: 'grain', units: 100, money: 290 }, { item: 'case', units: 10, money: 610 }] };
+  assert.equal(shares('trade_buyers', bought), 'case 61%,grain 29%');
+  assert.equal(board('trade_buyers').archivedMoney(bought), 100);
+  assert.equal(board('trade_buyers').archivedMoney({ ...bought, value: 900.4 }), 0, 'Rounding is not an archived item');
+  const selling = { value: 262359, by_item: [{ item: 'grain', units: 262339, pp: 262339, money: 19151 }, { item: 'livestock', units: 1, pp: 20, money: 999999 }] };
+  assert.equal(shares('live_sell', selling), 'grain 100%,livestock &lt;1%', 'Sellers now are ranked by PP');
+  assert.match(board('live_sell').renderTopItemsPreview(selling), /Grain: 100%/);
+  assert.equal(board('live_sell').archivedMoney(selling), 0);
+  store.meta = meta;
+}
+
 // Nothing from another site holds the page: a chart waits for its library, the rest does not
 {
   const page = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
@@ -645,23 +681,38 @@ try {
   for (const tag of outside) assert.match(tag, /^<script[^>]* async onload="this\.ended = true" onerror="this\.ended = true"| media="print" onload="this\.media = 'all'"/);
 
   const { chartLibrary } = await import('../public/js/utils/dom.js');
-  const script = new EventTarget(), { getElementById } = document, { Chart } = window;
-  document.getElementById = id => id === 'chart-library' ? script : null;
+  const script = new EventTarget(), { getElementById, createElement, head } = document, { Chart } = window;
+  const own = []; // Copies of the library that the site gave
+  let answer = 'onerror';
+  Object.assign(document, {
+    getElementById: id => id === 'chart-library' ? script : null,
+    createElement: () => ({ remove() {} }),
+    head: { append(el) { own.push(el.src); if (answer === 'onload') window.Chart = class {}; setImmediate(() => el[answer]()); } },
+  });
   delete window.Chart;
-  for (const end of ['load', 'error']) {
+  script.ended = true; // Before the chart asked: it failed, or a blocker sent an empty file
+  await chartLibrary();
+  await chartLibrary();
+  assert.equal(own.length, 2, 'A copy that did not come is asked for again');
+  assert(existsSync(new URL('../public/' + own[0], import.meta.url)));
+  script.ended = false;
+  answer = 'onload';
+  for (const [end, copies] of [['load', 0], ['error', 1]]) {
     let over = false;
+    own.length = 0;
     const wait = chartLibrary().then(() => { over = true; });
     await new Promise(setImmediate);
     assert.equal(over, false);
+    if (end === 'load') window.Chart = class {};
     script.dispatchEvent(new Event(end));
     await wait;
+    assert.equal(own.length, copies, 'The own copy is only for a CDN that did not give the library');
+    assert(window.Chart);
+    if (end === 'load') delete window.Chart;
   }
-  script.ended = true; // Before the chart asked: it failed, or a blocker sent an empty file
   await chartLibrary();
-  script.ended = false;
-  window.Chart = class {};
-  await chartLibrary();
-  Object.assign(document, { getElementById });
+  assert.equal(own.length, 1);
+  Object.assign(document, { getElementById, createElement, head });
   Object.assign(window, { Chart });
 }
 

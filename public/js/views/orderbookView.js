@@ -280,7 +280,7 @@ export class OrderBookView extends ItemTableView {
       ? this.buySimSelection.get(code)
       : this.sellSimSelection.get(code);
 
-    // Ensure if a user selected a tier beyond COMPACT_TIER_LIMIT, it stays visible
+    // New data can move the selected price beyond COMPACT_TIER_LIMIT, it stays visible
     const effectiveLimit =
       selectedSimIdx !== undefined && selectedSimIdx !== null
         ? Math.max(COMPACT_TIER_LIMIT, selectedSimIdx + 1)
@@ -298,6 +298,7 @@ export class OrderBookView extends ItemTableView {
     // Build ladder rows with cumulative market depth shading + inline Buyout/Sellout simulator card
     let runningCumQty = 0;
     let runningCumMoney = 0;
+    let runningCost = 0; // The money of a price is rounded in the file, that alone looked like a slip
     const ladderRowsParts = [];
 
     visibleTiers.forEach((row, idx) => {
@@ -305,6 +306,7 @@ export class OrderBookView extends ItemTableView {
       const tierMoney = Number(row.m ?? row.p * qty);
       runningCumQty += qty;
       runningCumMoney += tierMoney;
+      runningCost += row.p * qty;
 
       const depthPct =
         regularTotalUnits > 0
@@ -362,7 +364,7 @@ export class OrderBookView extends ItemTableView {
       if (isTarget) {
         const sharePct =
           regularTotalUnits > 0 ? (runningCumQty / regularTotalUnits) * 100 : 0;
-        const avgExec = runningCumQty > 0 ? runningCumMoney / runningCumQty : 0;
+        const avgExec = runningCumQty > 0 ? runningCost / runningCumQty : 0;
 
         ladderRowsParts.push(`
           <tr class="depth-buyout-summary-row ${isBuy ? 'summary-buy' : 'summary-sell'}">
@@ -465,8 +467,8 @@ export class OrderBookView extends ItemTableView {
         <table class="ladder-table">
           <thead>
             <tr>
-              <th style="text-align:left;width:48%">${isBuy ? 'Bid ₿' : 'Ask ₿'}</th>
-              <th style="text-align:right;width:23%">Quantity</th>
+              <th style="text-align:left;width:45%">${isBuy ? 'Bid ₿' : 'Ask ₿'}</th>
+              <th style="text-align:right;width:26%">Quantity</th>
               <th style="text-align:right;width:29%">Total ₿</th>
             </tr>
           </thead>
@@ -556,8 +558,10 @@ export class OrderBookView extends ItemTableView {
     const tier = target.closest('[data-ladder-tier]'), reset = target.closest('[data-reset-sim]');
     if (mode) this.mobileBookMode.set(mode.dataset.switchCode, mode.dataset.mode);
     else if (ladder) {
-      const code = ladder.dataset.toggleLadder, open = ladder.dataset.side === 'buy' ? this.showFullBuyLadder : this.showFullSellLadder;
+      const code = ladder.dataset.toggleLadder, buy = ladder.dataset.side === 'buy';
+      const open = buy ? this.showFullBuyLadder : this.showFullSellLadder, picks = buy ? this.buySimSelection : this.sellSimSelection;
       if (!open.delete(code)) open.add(code);
+      else if (picks.get(code) >= COMPACT_TIER_LIMIT) picks.delete(code); // Its price is folded away too
     } else if (tier) {
       const code = tier.dataset.ladderCode, index = Number(tier.dataset.ladderTier);
       const picks = tier.dataset.ladderSide === 'buy' ? this.buySimSelection : this.sellSimSelection;

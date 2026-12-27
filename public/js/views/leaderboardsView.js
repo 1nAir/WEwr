@@ -302,48 +302,13 @@ export class LeaderboardsView {
     row?.scrollIntoView({ block: 'center' });
   }
 
+  /** The same shares as in the open row. */
   renderTopItemsPreview(entry) {
-    const breakdown = entry.by_item || [];
-    if (!breakdown.length) return '<span class="text-muted mono" style="font-size:max(11px,0.74rem)">—</span>';
-
-    const usePp = this.metric === 'live_sell';
-    const scored = breakdown
-      .map((b) => {
-        const meta = store.getItemMeta(b.item);
-        const weight = usePp
-          ? Number(b.pp) > 0
-            ? Number(b.pp)
-            : meta.pp > 0
-              ? (Number(b.units) || 0) * meta.pp
-              : Number(b.units) || 0
-          : Number(b.money) || 0;
-        return { code: b.item, meta, weight };
-      })
-      .filter((x) => x.weight > 0)
-      .sort((a, b) => b.weight - a.weight);
-
-    const totalW = scored.reduce((s, x) => s + x.weight, 0) || 1;
-    const top3 = scored.slice(0, 3);
-    const extra = scored.length - top3.length;
-
-    const pills = top3
-      .map((x) => {
-        const share = (x.weight / totalW) * 100, pct = share < 1 ? '&lt;1' : Math.round(share);
-        return `
-          <span class="lb-top-item-pill" title="${escapeHtml(x.meta.name)}: ${pct}%">
-            <img src="assets/${escapeHtml(x.code)}.webp" alt="" class="lb-top-item-icon" loading="lazy" />
-            <span class="mono">${pct}%</span>
-          </span>
-        `;
-      })
-      .join('');
-
-    return `
-      <div class="lb-top-items-cell">
-        ${pills}
-        ${extra > 0 ? `<span class="lb-top-item-more mono">+${extra}</span>` : ''}
-      </div>
-    `;
+    const rows = this.breakdown(entry).sort((a, b) => b.weight - a.weight), top = rows.slice(0, 3), extra = rows.length - top.length;
+    if (!rows.length) return '<span class="text-muted mono" style="font-size:max(11px,0.74rem)">—</span>';
+    return `<div class="lb-top-items-cell">${top.map(x => `<span class="lb-top-item-pill" title="${escapeHtml(x.meta.name)}: ${x.share}">
+        <img src="assets/${escapeHtml(x.code)}.webp" alt="" class="lb-top-item-icon" loading="lazy" /><span class="mono">${x.share}</span></span>`).join('')}
+      ${extra > 0 ? `<span class="lb-top-item-more mono">+${extra}</span>` : ''}</div>`;
   }
 
   renderLeaderboardRows(board) {
@@ -362,23 +327,36 @@ export class LeaderboardsView {
 
   // ---- One participant -------------------------------------------------------------------------
 
-  /** Items of a participant with everything the two layouts need. */
+  /** Items of a participant with everything the two layouts need. Shares are of the total in the row: PP for sellers now, else ₿. */
   breakdown(entry) {
-    const rows = entry.by_item || [], total = rows.reduce((sum, b) => sum + (Number(b.money) || 0), 0);
-    const items = rows.map(b => {
-      const meta = store.getItemMeta(b.item), units = Number(b.units) || 0;
+    const selling = this.metric === 'live_sell';
+    const items = (entry.by_item || []).map(b => {
+      const meta = store.getItemMeta(b.item), units = Number(b.units) || 0, money = Number(b.money) || 0;
       const orders = this.isByDay() ? [] : (b.orders || []).map(o => ({ price: Number(o.price ?? o.p), units: Number(o.quantity ?? o.q) })).filter(o => o.units > 0);
-      const share = total > 0 ? (b.money / total) * 100 : 0;
+      const pp = b.pp > 0 ? b.pp : meta.pp > 0 ? units * meta.pp : 0;
       return {
-        code: b.item, meta, units, orders, money: Number(b.money) || 0, average: b.avg_price,
-        pp: b.pp > 0 ? b.pp : meta.pp > 0 ? units * meta.pp : 0,
-        share: share > 0 && share < 1 ? '&lt;1%' : `${Math.round(share)}%`,
+        code: b.item, meta, units, orders, money, pp, average: b.avg_price,
+        weight: selling ? pp : money,
         // One price that equals the average tells nothing new
         more: this.isByDay() || orders.length > 1,
       };
     });
+    const total = items.reduce((sum, x) => sum + x.weight, 0) + this.archivedMoney(entry);
+    for (const x of items) x.share = this.shareText(x.weight, total);
     // The file sorts sellers by PP, so cases and scraps went last there whatever their share
-    return this.metric === 'live_sell' ? items : items.sort((a, b) => b.money - a.money);
+    return selling ? items : items.sort((a, b) => b.money - a.money);
+  }
+
+  /** Items that are not in the game any more: the total has their money, the list does not. */
+  archivedMoney(entry) {
+    if (this.metric === 'live_sell') return 0;
+    const rest = (Number(entry.value) || 0) - (entry.by_item || []).reduce((sum, b) => sum + (Number(b.money) || 0), 0);
+    return rest >= 1 ? rest : 0; // Less than 1 ₿ is rounding
+  }
+
+  shareText(part, total) {
+    const share = total > 0 ? (part / total) * 100 : 0;
+    return share > 0 && share < 1 ? '&lt;1%' : `${Math.round(share)}%`;
   }
 
   /** The item with its prices in view. A computer always shows one, a phone waits for a tap. */
@@ -391,21 +369,23 @@ export class LeaderboardsView {
     const rows = this.breakdown(entry);
     if (!rows.length) return '<p class="text-muted">No items to show.</p>';
     const open = this.openItem(key, rows), id = `data-lb-key="${escapeHtml(key)}"`;
+    const archived = this.archivedMoney(entry), selling = this.metric === 'live_sell', rest = this.shareText(archived, Number(entry.value));
     const image = (code, size) => `<img src="assets/${escapeHtml(code)}.webp" width="${size}" height="${size}" alt="" loading="lazy">`;
     if (this.mobile.matches) {
       return `<div class="lb-items">${rows.map(x => {
         const on = open === x.code && x.more, tag = x.more ? 'button' : 'div';
         return `<${tag} class="lb-item" ${x.more ? `type="button" ${id} data-lb-item="${escapeHtml(x.code)}" aria-expanded="${on}"` : ''}>${image(x.code, 26)}
           <b>${renderItemName(x.meta)}</b><strong>${formatMoney(x.money)} ₿</strong>
-          <small>${x.pp ? `${formatInt(x.pp)} PP` : pieces(x.units)}${x.pp && x.pp !== x.units ? ` · ${pieces(x.units)}` : ''}</small><small>avg ${formatPrice(x.average)}${rows.length > 1 ? ` · ${x.share}` : ''}</small>
+          <small>${x.pp ? `${formatInt(x.pp)} PP` : pieces(x.units)}${x.pp && x.pp !== x.units ? ` · ${pieces(x.units)}` : ''}</small><small>avg ${formatPrice(x.average)}${rows.length > 1 || archived ? ` · ${x.share}${selling ? ' of PP' : ''}` : ''}</small>
           <i>${x.more ? (on ? '▾' : '▸') : ''}</i></${tag}>${on ? `<div class="lb-more">${this.renderMore(key, entry, x)}</div>` : ''}`;
-      }).join('')}</div>`;
+      }).join('')}${archived ? `<div class="lb-item archived"><span></span><b>Archived items</b><strong>${formatMoney(archived)} ₿</strong><small>not in the game now</small><small>${rest}</small><i></i></div>` : ''}</div>`;
     }
     const chosen = rows.find(x => x.code === open) || rows[0];
-    return `<div class="lb-split"><table class="fact-table lb-facts"><thead><tr><th>Item</th><th>PP</th><th>Pieces</th><th>Average price</th><th>Value</th><th>Share</th></tr></thead><tbody>${
+    return `<div class="lb-split"><table class="fact-table lb-facts"><thead><tr><th>Item</th><th>PP</th><th>Pieces</th><th>Average price</th><th>Value</th><th>${selling ? 'PP share' : 'Share'}</th></tr></thead><tbody>${
       rows.map(x => `<tr tabindex="0" ${id} data-lb-item="${escapeHtml(x.code)}" ${x === chosen ? 'class="on" aria-current="true"' : ''}>
         <td>${image(x.code, 22)}${escapeHtml(x.meta.name)}</td><td>${x.pp ? formatInt(x.pp) : '<span class="text-muted">–</span>'}</td><td>${formatInt(x.units)}</td>
-        <td>${formatPrice(x.average)}</td><td class="text-btc">${formatMoney(x.money)} ₿</td><td class="text-muted">${x.share}</td></tr>`).join('')}</tbody></table>
+        <td>${formatPrice(x.average)}</td><td class="text-btc">${formatMoney(x.money)} ₿</td><td class="text-muted">${x.share}</td></tr>`).join('')}${
+      archived ? `<tr class="archived" title="Not in the game now"><td>Archived items</td><td></td><td></td><td></td><td class="text-btc">${formatMoney(archived)} ₿</td><td class="text-muted">${rest}</td></tr>` : ''}</tbody></table>
       <div>${this.renderMore(key, entry, chosen)}</div></div>`;
   }
 

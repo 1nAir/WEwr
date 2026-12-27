@@ -44,6 +44,7 @@ export class AnalyticsView {
     if (SORTS.includes(field)) Object.assign(this, { sortField: field, sortDesc: desc !== false });
     this.expandedItems = new Set();
     this.reasons = new Set(); // Items with "Why this signal" open
+    this.listed = ''; // My Market as the table shows it, see listKey()
     this.historyChart = null;
     this.chartState = { item: null, ...readPref(store.prefs.chartPrefs, 'signals', { period: ['3d', PERIODS.map(p => p.key)] }) };
   }
@@ -65,12 +66,16 @@ export class AnalyticsView {
   refresh(data) {
     this.data = data;
     keepPlace(this.mountEl, () => this.refreshTable());
+    this.updateHistory(Math.max(data.timestamp, this.historyChart?.linked || 0));
+  }
+
+  updateHistory(minTs, now = false) {
     this.stopHistory?.();
     this.stopHistory = refreshHistory(store, HISTORY,
       this.mountEl.querySelector('#analytics-history-chart-mount'), history => {
         this.historyData = history;
         this.mountHistoryChart();
-      }, { minTs: data.timestamp });
+      }, { minTs, now });
   }
 
   async loadHistory() {
@@ -92,16 +97,27 @@ export class AnalyticsView {
   /** Back on this screen: the item may have been chosen on another one. A link says for itself what to open. */
   resume(params) {
     const code = store.state.item, wide = this.wide.matches;
+    if (this.listed !== this.listKey()) keepPlace(this.mountEl, () => this.refreshTable()); // My Market was changed there
     if (hasParams(params) || !this.data?.items?.[code] || (code === this.chartState.item && (wide || this.expandedItems.has(code)))) return;
     this.selectItem(code);
     if (!wide) this.expandedItems.add(code);
     this.refreshTable();
   }
 
+  /** My Market, while the table shows only it. */
+  listKey() { return this.filter === 'mine' ? store.prefs.favorites.join() : ''; }
+
+  /** The star was pressed. On a phone the row stays until the next visit, so a slip can be undone. */
+  onPreferences() {
+    if (this.data && this.wide.matches && this.listed !== this.listKey()) keepPlace(this.mountEl, () => this.refreshTable());
+  }
+
   jump() {
     if (!this.pendingJump || !this.historyChart || !this.historyData) return;
+    const { ts } = this.pendingJump;
     this.historyChart.jump({ ...this.pendingJump, period: this.chartState.period });
     this.pendingJump = null;
+    if (this.historyChart.early) this.updateHistory(ts, true); // Events already knows a signal that this history does not have
   }
 
   /** A link with a time or a period opens the chart, any other link opens the row. Old links also had a model. */
@@ -320,7 +336,7 @@ export class AnalyticsView {
     box.onscroll = () => box.classList.toggle('has-more', box.scrollWidth - box.clientWidth - box.scrollLeft > 4);
     box.onscroll();
     box.querySelectorAll('[data-filter]').forEach(el => el.onclick = () => {
-      if (el.dataset.filter === 'mine' && !counts.mine) {
+      if (el.dataset.filter === 'mine' && !this.getFilterCounts().mine) {
         location.hash = '#favorites';
         return;
       }
@@ -332,6 +348,7 @@ export class AnalyticsView {
   refreshTable() {
     const root = this.mountEl, counts = this.getFilterCounts();
     if (['hot', 'mine'].includes(this.filter) && !counts[this.filter]) this.filter = 'all';
+    this.listed = this.listKey();
     this.renderFilters(counts);
     root.querySelector('.signals-table thead').hidden = this.filter === 'changed';
     root.querySelectorAll('th[data-sort]').forEach(th => {

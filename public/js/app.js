@@ -157,7 +157,13 @@ export class WealthrateApp {
     return {section, subtab, params: new URLSearchParams(query)};
   }
 
-  async handleRouteChange(force = false) {
+  couldNotUpdate() {
+    document.getElementById('header-updated-text').textContent = 'Could not update';
+    setTimeout(() => this.updateTimestampDisplay(), 4000);
+  }
+
+  /** `before` is what the refresh button has just thrown away, to put it back when the new files do not come. */
+  async handleRouteChange(force = false, before = null) {
     document.querySelector('.chart-expanded [aria-label="Exit fullscreen"]')?.click();
     document.querySelector('#modal-guide:not([hidden]) #btn-close-guide')?.click(); // It is about the screen that was open
     if (!force) this.releasePage?.();
@@ -191,6 +197,16 @@ export class WealthrateApp {
     if (!again) window.scrollTo(0,0);
     this._lastRouteKey = key;
     const view = this.views[key];
+    const show = () => {
+      status.hidden = true;
+      root.hidden = false;
+      root.classList.add('active');
+      if (key === section) return;
+      const panel = document.getElementById('subview-' + (key === 'signals' ? 'analytics' : key));
+      panel.hidden = false;
+      panel.classList.add('active');
+    };
+    let drawing = false;
     try {
       await store.ensureMeta(force);
       if (seq !== this._routeSeq) return;
@@ -199,14 +215,8 @@ export class WealthrateApp {
         await store.fetchSlice(file, force);
         if (seq !== this._routeSeq) return;
       }
-      status.hidden = true;
-      root.hidden = false;
-      root.classList.add('active');
-      if (key !== section) {
-        const panel = document.getElementById('subview-' + (key === 'signals' ? 'analytics' : key));
-        panel.hidden = false;
-        panel.classList.add('active');
-      }
+      show();
+      drawing = true;
       if (refresh) {
         await view.init(false, subtab, kept);
         if (seq !== this._routeSeq) return;
@@ -228,9 +238,9 @@ export class WealthrateApp {
       this._followed = true;
       if (!hasParams(params)) view.syncUrl?.();
       if (key === 'events' && view.returnTo) {
-        const {y, href} = view.returnTo;
+        const {y, event} = view.returnTo;
         view.returnTo = null;
-        [...root.querySelectorAll('.event-row')].find(link=>link.hash===href)?.focus({preventScroll:true});
+        [...root.querySelectorAll('.event-row')].find(link=>link.dataset.event===event)?.focus({preventScroll:true});
         window.scrollTo({top:y, behavior:'instant'});
       }
       this.updateTimestampDisplay();
@@ -239,6 +249,13 @@ export class WealthrateApp {
       this.watchFreshness(true);
     } catch (error) {
       if (seq !== this._routeSeq) return;
+      if (kept && before && !drawing) { // The refresh button did not get the file: what was on screen stays
+        Object.assign(store, before.store);
+        this.loadedViews = before.views;
+        show();
+        this.couldNotUpdate();
+        return this.watchFreshness();
+      }
       this.releasePage?.(); // The message is at the top
       document.querySelector('.terminal-footer').hidden = false;
       clearTimeout(this._freshTimer);
@@ -409,10 +426,10 @@ export class WealthrateApp {
         try {
           // Without a connection the data on screen stays
           if (this.loadedViews.size && !await store.reachable()) {
-            document.getElementById('header-updated-text').textContent = 'Could not update';
-            setTimeout(() => this.updateTimestampDisplay(), 4000);
+            this.couldNotUpdate();
             return;
           }
+          const before = { store: { cache: new Map(store.cache), meta: store.meta }, views: new Set(this.loadedViews) };
           store.clearCache();
           this._quiet = 0;
           this._checkedAt = Date.now();
@@ -421,7 +438,7 @@ export class WealthrateApp {
           const boxes = () => [...document.querySelectorAll('.view-section.active :is(.side,.signals-side,.signal-filters)')].filter(el => el.getClientRects().length);
           const y = window.scrollY, places = boxes().map(el => [el.scrollLeft, el.scrollTop]), seq = this._routeSeq + 1;
           this.holdPage();
-          await this.handleRouteChange(true);
+          await this.handleRouteChange(true, before);
           if (seq === this._routeSeq) { // No other screen was opened meanwhile
             window.scrollTo({top:y, behavior:'instant'});
             boxes().forEach((el, i) => el.scrollTo(...places[i] || [0, 0]));

@@ -6,7 +6,7 @@ import { signalsOf } from '../contracts.js';
 import { WIDE, refocus, syncParams } from '../utils/dom.js';
 import { arrowText, midText, strengthText, tone } from '../utils/series.js';
 import {
-  PERIODS, ROOMS, momentsOf, outcomeOf, pathOf, periodFor, signalAt, signalCounter, spreadText, stamp, stepSignal, tradeOf,
+  PERIODS, ROOMS, countedOf, momentsOf, outcomeOf, pathOf, periodFor, signalAt, signalCounter, spreadText, stamp, stepSignal, tradeOf,
 } from '../utils/signals.js';
 
 /**
@@ -18,7 +18,7 @@ export class SignalChart {
     Object.assign(this, { item, period, onStateChange });
     this.title = 'Signal history';
     this.chosen = null;     // Selected signal of this item
-    this.lost = null;       // Linked time without a signal
+    this.linked = null;     // Time of a link: the start of a signal or any other moment
     this.details = false;
     this.historyData = null;
   }
@@ -63,7 +63,7 @@ export class SignalChart {
   }
 
   forget() {
-    this.chosen = this.lost = null;
+    this.chosen = this.linked = null;
   }
 
   selectItem(code) {
@@ -87,8 +87,8 @@ export class SignalChart {
     if (this.codes().includes(item)) this.item = item;
     this.period = period;
     if (ts) {
-      this.chosen = signalAt(signalsOf(this.historyData, this.item), ts);
-      if (!this.chosen) this.lost = ts;
+      this.linked = ts;
+      this.findChosen();
       this.period = periodFor(this.chosen?.start ?? ts, this.historyData.labels.at(-1), this.period);
     }
     this.changed();
@@ -97,8 +97,18 @@ export class SignalChart {
     this.mountEl.scrollIntoView({ block: matchMedia(WIDE).matches ? 'nearest' : 'start' });
   }
 
+  /** The link is newer than this history: a table and its chart come from different files. */
+  get early() { return this.linked > this.historyData.labels.at(-1); }
+
+  /** The same signal in the newer file, or the one of the link when it was not there before. */
+  findChosen() {
+    const signals = signalsOf(this.historyData, this.item);
+    this.chosen = this.chosen ? signals.find(s => s.start === this.chosen.start) || null
+      : this.linked && !this.early ? signalAt(signals, this.linked) : null;
+  }
+
   select(signal) {
-    this.lost = null;
+    this.linked = null;
     this.chosen = signal;
     this.syncUrl();
     this.plot?.select(signal);
@@ -107,7 +117,7 @@ export class SignalChart {
   }
 
   renderShell() {
-    const focused = this.mountEl.contains(document.activeElement) ? document.activeElement.dataset.fhc : null;
+    const focused = this.mountEl.contains(document.activeElement) ? document.activeElement.dataset.fhc : null, full = !!this.closeFull;
     this.closeFull?.();
     this.plot?.destroy();
     this.plot = null;
@@ -142,6 +152,7 @@ export class SignalChart {
     find('[data-fhc=prev]').onclick = () => this.step(-1);
     find('[data-fhc=next]').onclick = () => this.step(1);
     bindFullscreen(this, find('.sig-full'));
+    if (full) find('.sig-full').click(); // Another item was chosen there
     if (focused) refocus(find(`[data-fhc="${focused}"]`));
   }
 
@@ -149,14 +160,14 @@ export class SignalChart {
     const box = this.mountEl.querySelector('.history-plot');
     if (!box) return;
     this.mountEl.querySelectorAll('[data-period]').forEach(el => el.setAttribute('aria-pressed', String(el.dataset.period === this.period)));
-    // The same signal in the newer file
-    if (this.chosen) this.chosen = signalsOf(this.historyData, this.item).find(s => s.start === this.chosen.start) || null;
+    this.findChosen();
     this.plot = signalPlot(box, this.historyData, this.item, PERIODS.find(p => p.key === this.period).hours, {
       selected: this.chosen,
       onCursor: point => this.readout(point),
       onSelect: signal => this.select(signal),
     });
-    if (this.lost) this.plot?.goTo(this.lost);
+    // A volume spike can be inside of a signal, the cursor stands on the spike
+    if (this.linked >= this.plot?.from && !this.early && this.linked !== this.chosen?.start) this.plot.goTo(this.linked);
     this.updateNav();
     this.renderResult();
   }
@@ -202,12 +213,12 @@ export class SignalChart {
     if (!panel) return;
     if (!s) {
       // A volume spike links to a moment without a signal
-      panel.innerHTML = this.lost ? '<p>No signal at this time</p>' : '';
+      panel.innerHTML = !this.linked ? '' : `<p>${this.early ? 'The chart does not have this moment yet. It updates by itself.' : 'No signal at this time'}</p>`;
       return;
     }
     const line = (label, value, color = '') => `<div class="perf-row"><span>${label}</span><span class="${color}">${value}</span></div>`;
     const [outcome, color] = outcomeOf(s), path = pathOf(s), trade = tradeOf(s), level = s.side * s.level;
-    const before = s.start < this.historyData.live_from;
+    const before = s.start < this.historyData.live_from, counted = countedOf(s, this.historyData.labels, this.historyData.items[this.item].mid);
     panel.innerHTML = `<button type="button" class="action sig-close" data-fhc="close" aria-label="Close signal details">×</button>
       <article><strong><span class="${tone(level)}">${arrowText(level)}</span> ${strengthText(level)} · ${stamp(s.start)}</strong>
         <p class="sig-outcome ${color}">${outcome}</p>
@@ -218,12 +229,13 @@ export class SignalChart {
       <button type="button" class="sig-more" data-fhc="more" aria-expanded="${this.details}">Details</button>
       <div class="sig-facts" ${this.details ? '' : 'hidden'}>
         ${line('Price at start', midText(s.price))}
+        ${counted ? line('Price counted', counted.map(midText).join(' → ')) : ''}
         ${s.best > s.level ? line('Highest strength', arrowText(s.side * s.best)) : ''}
         ${[0, 1, 2].includes(s.room) ? line('Room to profit at start', ROOMS[s.room]) : ''}
         ${s.moved ? line('First move by 0.5%', stamp(s.moved)) : ''}
         ${line('Last on', s.lit === this.historyData.labels.at(-1) ? 'now' : stamp(s.lit))}
         ${s.end ? line('Closed', stamp(s.end)) : ''}
-        <small>A move counts when the best Bid and the best Ask both shift by 0.5% to one side and hold it for two updates. Everything is counted from the update after the start. The trade at the close is after the spread: bought at Ask, sold at Bid.</small></div>`;
+        <small>A move counts when the best Bid and the best Ask both shift by 0.5% to one side and hold it for two updates. Everything is counted from the update after the start to the update after the close. The trade at the close is after the spread: bought at Ask, sold at Bid.</small></div>`;
     panel.querySelector('.sig-close').onclick = () => {
       this.forget();
       this.syncUrl();

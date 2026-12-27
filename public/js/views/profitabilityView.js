@@ -1,6 +1,6 @@
 import { store } from '../store.js';
 import { signalNow } from '../contracts.js';
-import { formatInt, formatPrice, formatPPPrice, escapeHtml, typedInt } from '../utils/format.js';
+import { formatInt, formatPrice, formatPPPrice, escapeHtml, inserted, typedInt } from '../utils/format.js';
 import { arrowText, tone } from '../utils/series.js';
 import { nowText, signalCell } from '../utils/signals.js';
 import { ItemTableView } from '../components/itemTable.js';
@@ -52,11 +52,18 @@ export class ProfitabilityView extends ItemTableView {
 
   bindControls() {
     const input = this.mountEl.querySelector('.pp-day input');
-    let ours = false; // The comma of "1,250" was put by the site, so one Backspace makes 125 of it and not 1
-    input.addEventListener('focus', () => { ours = input.value.includes(','); });
+    let ours = false, before = ''; // The comma of "1,250" was put by the site, so one Backspace makes 125 of it and not 1
+    input.addEventListener('focus', () => {
+      before = input.value;
+      ours = before.includes(',');
+    });
     input.addEventListener('input', () => {
-      ours &&= input.value.includes(',');
-      const pp = typedInt(ours ? input.value.replaceAll(',', '') : input.value);
+      const now = input.value;
+      // A pasted or a typed separator is not the comma of the site: "300,7" put over "1,000" is 300
+      ours &&= now.includes(',') && !/[.,]/.test(inserted(before, now));
+      const pp = typedInt(ours ? now.replaceAll(',', '') : now);
+      ours ||= !!pp && now === formatInt(pp); // Reads exactly as the site writes it
+      before = now;
       if (pp === store.prefs.pp) return;
       store.save({ pp });
       this.redraw();

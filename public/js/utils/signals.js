@@ -166,6 +166,18 @@ export function pathOf(s) {
   ].filter(Boolean).join(', ') + '.';
 }
 
+/**
+ * The two prices behind the percents: of the update after the start and of the update after the close.
+ * The price at the start itself is another one, so without them a small percent can contradict the chart.
+ */
+export function countedOf(s, times, mids) {
+  if (!Number.isFinite(s.last)) return null;
+  const after = t => { const i = times.findIndex(x => x > t); return i >= 0 && times[i] - t < 1800 ? mids[i] : null; };
+  const from = after(s.start), to = s.end && s.end < times.at(-1) ? after(s.end) : mids.at(-1);
+  // A jump that has not lasted for two updates is not counted
+  return from > 0 && to > 0 && Math.abs(100 * (to / from - 1) * s.side - s.last) < 0.03 ? [from, to] : null;
+}
+
 /** A trade that waited for the close: [what, how it ended, colour]. Null when it is not closed. */
 export function tradeOf(s) {
   if (!Number.isFinite(s.trip)) return null;
