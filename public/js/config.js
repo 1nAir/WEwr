@@ -99,7 +99,7 @@ export const GUIDE_CONTENT = {
       <div><strong>Room to profit</strong>: the average price move over 24h in the 7 days before the signal, divided by the spread at its start. Below 1 is low, from 2 is high. It does not tell the direction.</div>
       <div>Signals that are too new to judge or have a gap in price data are left out.</div>
     </details>`,
-  events: `<p>Signal changes over the last 24 hours. Important shows signals when they begin, become strong, turn or close, and volume spikes. For all items it leaves out signals that began with low room to profit, volume spikes stay. Your items and a chosen item keep them. Every change also shows signals that went quiet, came back or got weaker. Press a line to see the signal on the chart.</p>
+  events: `<p>Signal changes over the last 24 hours. Important shows signals when they begin, first become strong, turn or close, and volume spikes. Every change also shows signals that went quiet, came back, got weaker or strong once more. Press a line to see the signal on the chart.</p>
     <details class="guide-formulas"><summary>Formulas</summary>
       <div><strong>Closed</strong>: three hours without an arrow. The percent next to it is how the price changed from the start of the signal to its close: green when it went with the arrow, red when against it. The spread is not taken off.</div>
       <div><strong>Turned</strong>: the arrow changed its side, so one signal closed and another began.</div>

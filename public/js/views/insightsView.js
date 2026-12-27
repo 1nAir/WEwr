@@ -1,5 +1,5 @@
 import { store } from '../store.js';
-import { insightFiles, signalsOf } from '../contracts.js';
+import { insightFiles } from '../contracts.js';
 import { choose, closeOf, important, tidyEvents, totals } from '../utils/insights.js';
 import { keepPlace } from '../utils/dom.js';
 import { itemMenu } from '../components/itemMenu.js';
@@ -15,7 +15,6 @@ const name = code => escapeHtml(store.getItemMeta(code).name);
 const option = (key, label) => `<option value="${escapeHtml(key)}">${label}</option>`;
 const GROUPS = { all_items: 'All items', raw: 'Raw materials', craft: 'Craft', cases: 'Cases & Scraps' };
 const PERIODS = { '7d': '7D', '30d': '30D', all: 'All dates' };
-const ROOMS_FILE = insightFiles.results + '.json';
 const LEVELS = { 1: 'Regular', 2: 'Strong' };
 const WAYS = { with: 'with the arrow', still: 'did not move', against: 'against it' };
 const percent = n => `${Math.round(n)}%`;
@@ -70,11 +69,7 @@ export class InsightsView {
   }
 
   async init() {
-    // Events say nothing about room to profit, the file of Results does. Without it every important event stays
-    const [data, rooms] = await Promise.all([store.fetchSlice(insightFiles[this.key] + '.json'), this.isEvents && store.fetchSlice(ROOMS_FILE).catch(() => null)]);
-    if (rooms?.snapshot_ts < data.snapshot_ts) await store.replaceSlice(ROOMS_FILE, data.snapshot_ts); // Results were opened a while ago
-    this.rooms = store.cache.get(ROOMS_FILE);
-    this.data = data;
+    this.data = await store.fetchSlice(insightFiles[this.key] + '.json');
     if (this.isEvents) {
       if (store.eventsDefaultScope || !this.state.scope) {
         Object.assign(this.state, { scope: store.prefs.favorites.length ? 'favorites' : 'all', item: 'all_items' });
@@ -84,16 +79,9 @@ export class InsightsView {
     this.render();
   }
 
-  /** False when the second file of this update is not published yet. The old lines stay. */
-  async refresh(data) {
-    if (this.isEvents) {
-      const rooms = await store.replaceSlice(ROOMS_FILE, data.snapshot_ts);
-      if (!rooms) return false;
-      this.rooms = rooms;
-    }
+  refresh(data) {
     this.data = data;
     keepPlace(this.root, () => this.render());
-    return true;
   }
 
   render() {
@@ -127,13 +115,9 @@ export class InsightsView {
   /** Lines on screen, one for each change of a signal or a volume spike. */
   selection(kind = this.state.kind, scope = this.state.scope) {
     const { item } = this.state;
-    // Own and chosen items keep everything: a signal with low room still helps to time a sale or a purchase
-    const everything = item !== 'all_items' || scope === 'favorites';
-    // Room at the start of the signal. The one of now changes every few minutes, and old lines would come and go with it
-    const low = e => !everything && signalsOf(this.rooms, e.item).find(s => s.start === e.start)?.room === 0;
     return tidyEvents(this.data.events)
       .filter(e => item !== 'all_items' ? e.item === item : scope === 'all' || store.prefs.favorites.includes(e.item))
-      .filter(e => kind === 'every' || (important(e) && (e.kind === 'volume' || !low(e))));
+      .filter(e => kind === 'every' || important(e));
   }
 
   events() {
