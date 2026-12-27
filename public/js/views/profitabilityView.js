@@ -1,6 +1,6 @@
 import { store } from '../store.js';
 import { signalNow } from '../contracts.js';
-import { formatInt, formatPrice, formatPPPrice, escapeHtml, inserted, typedInt } from '../utils/format.js';
+import { formatInt, formatPrice, formatPPPrice, escapeHtml, typedInt } from '../utils/format.js';
 import { arrowText, tone } from '../utils/series.js';
 import { nowText, signalCell } from '../utils/signals.js';
 import { ItemTableView } from '../components/itemTable.js';
@@ -51,23 +51,30 @@ export class ProfitabilityView extends ItemTableView {
   }
 
   bindControls() {
-    const input = this.mountEl.querySelector('.pp-day input');
-    let ours = false, before = ''; // The comma of "1,250" was put by the site, so one Backspace makes 125 of it and not 1
-    input.addEventListener('focus', () => {
-      before = input.value;
-      ours = before.includes(',');
-    });
-    input.addEventListener('input', () => {
-      const now = input.value;
-      // A pasted or a typed separator is not the comma of the site: "300,7" put over "1,000" is 300
-      ours &&= now.includes(',') && !/[.,]/.test(inserted(before, now));
-      const pp = typedInt(ours ? now.replaceAll(',', '') : now);
-      ours ||= !!pp && now === formatInt(pp); // Reads exactly as the site writes it
-      before = now;
+    const input = this.mountEl.querySelector('.pp-day input'), digits = text => text.replace(/\D/g, '').slice(0, 9);
+    // Whole numbers only: a point, a comma or a letter does not stay. The site puts its commas when the field is left
+    const read = () => {
+      const value = digits(input.value), caret = digits(input.value.slice(0, input.selectionStart)).length;
+      if (value !== input.value) {
+        input.value = value;
+        input.setSelectionRange(caret, caret);
+      }
+      const pp = Number(value) || null;
       if (pp === store.prefs.pp) return;
       store.save({ pp });
       this.redraw();
-    });
+    };
+    // Of a copied "300,7" only 300 gets in
+    const put = e => {
+      e.preventDefault();
+      const pp = typedInt((e.clipboardData || e.dataTransfer).getData('text'));
+      if (!pp) return;
+      input.setRangeText(pp, input.selectionStart, input.selectionEnd, 'end');
+      read();
+    };
+    input.addEventListener('input', read);
+    input.addEventListener('paste', put);
+    input.addEventListener('drop', put);
     const tidy = () => { input.value = store.prefs.pp ? formatInt(store.prefs.pp) : ''; };
     input.addEventListener('blur', tidy);
     input.addEventListener('keydown', e => { if (e.key === 'Enter') input.blur(); });

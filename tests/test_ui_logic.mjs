@@ -647,14 +647,6 @@ try {
   globalThis.history = keepHistory;
 }
 
-// The PP field: what came with an edit, the rest was there
-{
-  const { inserted } = await import('../public/js/utils/format.js');
-  const edits = [['1,000', '300,7', '300,7'], ['1,250', '12,5', '2,5'], ['1,250', '1,25', ''], ['1,250', '1,2505', '5'], ['1,250', '1,250,', ','],
-    ['1,000', '1,500', '5'], ['', '1,250', '1,250'], ['1,000', '300,0', '300,'], ['11', '1', ''], ['1,250', '', '']];
-  for (const [before, now, text] of edits) assert.equal(inserted(before, now), text, `${before} -> ${now}`);
-}
-
 // Shares of a participant are of the total in the row, archived items have a line of their own
 {
   const { LeaderboardsView } = await import('../public/js/views/leaderboardsView.js');
@@ -924,7 +916,7 @@ console.log('Series, freshness and slice replacement passed');
   assert.equal(ownPoints(null, 'iron', ['min_pp']), null);
 }
 
-// Signs of a change and a number typed by hand
+// Signs of a change and a number from a copied text
 {
   const { delta, typedInt } = await import('../public/js/utils/format.js');
   assert.deepEqual([delta(0.2), delta(-0.2), delta(-0.004), delta(-5.14, 1), delta(0.04, 1), delta(null)], ['+0.20%', '−0.20%', '0.00%', '−5.1%', '0.0%', '—']);

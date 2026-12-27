@@ -202,13 +202,6 @@ export function delta(n, digits = 2) {
   const size = Math.abs(n).toFixed(digits);
   return `${!Number(size) ? '' : n > 0 ? '+' : '−'}${size}%`;
 }
-/** A whole number the way people type it: "1,250", "1.250" and "1 250" are thousands, the tail of "300.7" and "12,5" is dropped. */
+/** A whole number from a copied text: "1,250", "1.250" and "1 250" are thousands, the tail of "300.7" and "12,5" is dropped. */
 export const typedInt = text => Number(text.trim().replace(/[.,]\d{0,2}$/, '').replace(/\D/g, '').slice(0, 9)) || null;
-/** What an edit has put into a text: "12,5" over "1,250" is "2,5". */
-export function inserted(before, now) {
-  let a = 0, b = 0;
-  while (a < now.length && now[a] === before[a]) a++;
-  while (b < Math.min(now.length, before.length) - a && now.at(-1 - b) === before.at(-1 - b)) b++;
-  return now.slice(a, now.length - b);
-}
 export const pct = n => Number.isFinite(n) ? n + '%' : '—';
