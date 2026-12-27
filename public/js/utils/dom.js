@@ -48,26 +48,13 @@ export function renderKeepingFocus(root, control, render) {
   if (selector) refocus(root.querySelector(selector));
 }
 
-let ownCopy = null;
-const addScript = src => new Promise(done => {
-  const script = Object.assign(document.createElement('script'), { src, onload: done, onerror: () => { ownCopy = null; script.remove(); done(); } });
+let library = null;
+/** Chart.js comes with the first chart. Resolves when it is there, or when it will not come: then the chart says so itself. */
+export const chartLibrary = () => library ||= new Promise(done => {
+  const script = Object.assign(document.createElement('script'), { src: 'js/vendor/chart-4.4.3.umd.js', onload: done });
+  script.onerror = () => { library = null; script.remove(); done(); }; // The next chart asks again
   document.head.append(script);
 });
-
-/**
- * Resolves when window.Chart is there, or when it will not come: then the chart says so itself.
- * The CDN can be blocked, silent or send an empty file. Then the site gives its own copy.
- */
-export async function chartLibrary() {
-  const script = document.getElementById('chart-library');
-  if (!window.Chart && script && !script.ended) {
-    await new Promise(done => {
-      const late = setTimeout(done, 5000);
-      for (const end of ['load', 'error']) script.addEventListener(end, () => { clearTimeout(late); done(); }, { once: true });
-    });
-  }
-  if (!window.Chart) await (ownCopy ||= addScript('js/vendor/chart-4.4.3.umd.js'));
-}
 
 /** Instead of params.size: Safari has it only since version 17, so an iPhone with iOS 16 lost the item from the address. */
 export const hasParams = params => Boolean(params && String(params));

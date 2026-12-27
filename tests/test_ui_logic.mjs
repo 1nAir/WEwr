@@ -665,47 +665,29 @@ try {
   store.meta = meta;
 }
 
-// Nothing from another site holds the page: a chart waits for its library, the rest does not
+// Nothing from another site holds the page, and the chart library is the site's own
 {
   const page = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
   const outside = page.match(/<(?:script|link)\b[^>]*(?:src="https:|href="https:[^"]*"[^>]*rel="stylesheet")[^>]*>/g);
-  assert.equal(outside.length, 2);
-  for (const tag of outside) assert.match(tag, /^<script[^>]* async onload="this\.ended = true" onerror="this\.ended = true"| media="print" onload="this\.media = 'all'"/);
+  assert.equal(outside.length, 1);
+  assert.match(outside[0], / media="print" onload="this\.media = 'all'"/);
 
   const { chartLibrary } = await import('../public/js/utils/dom.js');
-  const script = new EventTarget(), { getElementById, createElement, head } = document, { Chart } = window;
-  const own = []; // Copies of the library that the site gave
+  const { createElement, head } = document, asked = [];
   let answer = 'onerror';
   Object.assign(document, {
-    getElementById: id => id === 'chart-library' ? script : null,
     createElement: () => ({ remove() {} }),
-    head: { append(el) { own.push(el.src); if (answer === 'onload') window.Chart = class {}; setImmediate(() => el[answer]()); } },
+    head: { append(el) { asked.push(el.src); setImmediate(() => el[answer]()); } },
   });
-  delete window.Chart;
-  script.ended = true; // Before the chart asked: it failed, or a blocker sent an empty file
   await chartLibrary();
   await chartLibrary();
-  assert.equal(own.length, 2, 'A copy that did not come is asked for again');
-  assert(existsSync(new URL('../public/' + own[0], import.meta.url)));
-  script.ended = false;
+  assert.equal(asked.length, 2, 'A library that did not come is asked for again');
+  assert(existsSync(new URL('../public/' + asked[0], import.meta.url)));
   answer = 'onload';
-  for (const [end, copies] of [['load', 0], ['error', 1]]) {
-    let over = false;
-    own.length = 0;
-    const wait = chartLibrary().then(() => { over = true; });
-    await new Promise(setImmediate);
-    assert.equal(over, false);
-    if (end === 'load') window.Chart = class {};
-    script.dispatchEvent(new Event(end));
-    await wait;
-    assert.equal(own.length, copies, 'The own copy is only for a CDN that did not give the library');
-    assert(window.Chart);
-    if (end === 'load') delete window.Chart;
-  }
+  await Promise.all([chartLibrary(), chartLibrary()]);
   await chartLibrary();
-  assert.equal(own.length, 1);
-  Object.assign(document, { getElementById, createElement, head });
-  Object.assign(window, { Chart });
+  assert.equal(asked.length, 3, 'All charts share one');
+  Object.assign(document, { createElement, head });
 }
 
 // Prices of the trades become round ranges, a short list stays as it is
