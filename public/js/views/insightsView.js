@@ -1,6 +1,6 @@
 import { store } from '../store.js';
 import { insightFiles, signalsOf } from '../contracts.js';
-import { choose, important, tidyEvents, totals } from '../utils/insights.js';
+import { choose, closeOf, important, tidyEvents, totals } from '../utils/insights.js';
 import { keepPlace } from '../utils/dom.js';
 import { itemMenu } from '../components/itemMenu.js';
 import { escapeHtml, formatDateRange } from '../utils/format.js';
@@ -19,7 +19,6 @@ const ROOMS_FILE = insightFiles.results + '.json';
 const LEVELS = { 1: 'Regular', 2: 'Strong' };
 const WAYS = { with: 'with the arrow', still: 'did not move', against: 'against it' };
 const percent = n => `${Math.round(n)}%`;
-const signed = n => (Math.abs(n) < 0.05 ? '' : n > 0 ? '+' : '−') + Math.abs(n).toFixed(1) + '%';
 
 function day(ts) {
   const yesterday = new Date();
@@ -147,7 +146,10 @@ export class InsightsView {
       turned: () => `<b>Turned ${arrows(e.from)} → ${arrows(e.to)}</b>`,
       quiet: () => `Quiet ${arrows(e.from)}`,
       back: () => `Back ${arrows(e.to)}`,
-      closed: () => `<b>Closed ${arrows(e.from)}</b>${Number.isFinite(e.move) ? ` <small>price ${signed(e.move)}</small>` : ''}`,
+      closed: () => {
+        const [words, color] = closeOf(e) || [];
+        return `<b>Closed ${arrows(e.from)}</b>${words ? ` <small class="${color}">price ${words}</small>` : ''}`;
+      },
       volume: () => `<b class="text-btc">Volume ${Number(e.times).toFixed(1)}×</b>`,
     }[e.kind] || (() => `${Math.abs(e.to) > Math.abs(e.from) ? 'Stronger' : 'Weaker'} ${arrows(e.from)} → ${arrows(e.to)}`))();
     const entry = (e, i, all) => {

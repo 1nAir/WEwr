@@ -1,5 +1,6 @@
 /** Counting for Results and Events. No DOM. */
 import { signalsOf } from '../contracts.js';
+import { tone } from './series.js';
 
 const DAY = 86400;
 const DAYS = { '7d': 7, '30d': 30 };
@@ -46,6 +47,13 @@ export function tidyEvents(events) {
     return { ...line, kind: 'turned', start: next.start, to: next.side * next.level };
   });
   return out.filter((_, i) => !merged.has(events[i]));
+}
+
+/** The price from the start of a signal to its close: [words, colour], green when it went with the arrow. */
+export function closeOf({ move, from }) {
+  if (!Number.isFinite(move)) return null;
+  if (Math.abs(move) < 0.05) return ['the same', ''];
+  return [`${move > 0 ? 'up' : 'down'} ${Math.abs(move).toFixed(1)}%`, tone(move * from)];
 }
 
 /** Signals when they begin, become strong or end, and volume spikes. */
