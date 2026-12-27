@@ -286,7 +286,7 @@ try {
 
 // Results of a selection, important events, the dot on the star
 {
-  const { choose, important, tidyEvents, totals } = await import('../public/js/utils/insights.js');
+  const { choose, closeOf, important, tidyEvents, totals } = await import('../public/js/utils/insights.js');
   const DAY = 86400, now = 100 * DAY;
   const names = ['start', 'side', 'level', 'result', 'trip', 'room'];
   const line = (days, patch = {}) => { const s = { start: now - days * DAY, side: 1, level: 2, result: 'with', trip: 0.5, room: 2, ...patch }; return names.map(name => s[name]); };
@@ -317,6 +317,13 @@ try {
   assert.deepEqual(tidyEvents([ev('closed', 1, 2, 0, { turned: true })]).map(e => [e.kind, e.to]), [['closed', 0]], 'The new signal is not in the file');
   const volume = { item: 'x', ts: 5, kind: 'volume', times: 3.4 };
   assert.deepEqual(tidyEvents([volume]), [volume]);
+  // A price that fell after a down arrow is good news, so it has no minus
+  assert.deepEqual(closeOf({ move: -1.02, from: -2 }), ['down 1.0%', 'text-buy']);
+  assert.deepEqual(closeOf({ move: 0.4, from: -1 }), ['up 0.4%', 'text-sell']);
+  assert.deepEqual(closeOf({ move: 0.12, from: 1 }), ['up 0.1%', 'text-buy']);
+  assert.deepEqual(closeOf({ move: -0.6, from: 1 }), ['down 0.6%', 'text-sell']);
+  assert.deepEqual(closeOf({ move: 0.04, from: 1 }), ['the same', '']);
+  assert.equal(closeOf({ move: null, from: 1 }), null);
   const kept = (...args) => important(tidyEvents([ev(...args)])[0]);
   assert.deepEqual([kept('new', 1, 0, 1), kept('new', -1, 0, 2), kept('stronger', -1, 1, 2), kept('closed', 1, 1, 0), kept('level', 1, 2, 1), kept('quiet', 1, 2, 0), kept('back', 1, 0, 2)],
     [true, true, true, true, false, false, false], 'When a signal begins, first becomes strong or ends');

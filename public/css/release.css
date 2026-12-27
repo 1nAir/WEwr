@@ -408,6 +408,8 @@
 .event-day:first-child { border-top:0; }
 .event-row > span { text-align:right; }
 .event-row > span small { display:inline-block; min-width:24px; color:var(--text-secondary); font-size:12px; }
+.event-row small.text-buy { color:var(--color-buy-bright); }
+.event-row small.text-sell { color:var(--color-sell-bright); }
 .event-row b { font-weight:600; }
 .events-empty { padding:36px 12px; text-align:center; color:var(--text-secondary); }
 .events-empty .action { margin:12px 4px 0; }
