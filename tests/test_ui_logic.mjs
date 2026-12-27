@@ -504,7 +504,7 @@ try {
 // Events: Mine, All items and one chosen item replace each other
 {
   const { InsightsView } = await import('../public/js/views/insightsView.js');
-  const root = { addEventListener() {} }, favorites = store.prefs.favorites;
+  const root = { addEventListener() {}, contains: () => false, querySelector: () => null }, favorites = store.prefs.favorites;
   globalThis.document.getElementById = () => root;
   store.prefs.favorites = ['steel'];
   const view = new InsightsView('events');
@@ -531,12 +531,28 @@ try {
   pick('iron');
   pick('all_items');
   assert.equal(shown(), 'iron,steel');
-  // Low room hides a signal of all items, own and chosen ones keep it
-  view.rooms = { iron: { room: { spread_pct: 1, move_24h: 0.5, level_24h: 0 } } };
+  // A signal that began with low room is hidden for all items, own and chosen ones keep it
+  const roomsOf = (iron, ts = 5) => ({ snapshot_ts: ts, signal_fields: ['start', 'side', 'level', 'room'], items: { iron: iron.map((room, i) => [i + 1, 1, 2, room]) } });
+  view.rooms = roomsOf([0]);
   view.state.kind = 'important';
-  assert.equal(shown(), 'steel');
+  assert.equal(shown(), 'steel', 'A signal without a room stays');
+  view.data.events.unshift({ ...view.data.events[0], ts: 2, start: 2 }, { item: 'iron', ts: 2, kind: 'volume', times: 4 });
+  view.rooms = roomsOf([0, 1]);
+  assert.equal(shown(), 'iron,iron,steel', 'Every signal has its own room, a volume spike needs none');
+  view.data.events.splice(0, 2);
   pick('iron');
   assert.equal(shown(), 'iron');
+  // Both files of an update come together
+  const { replaceSlice } = store, { render } = view, old = view.data, next = { snapshot_ts: 9, events: [] };
+  view.render = () => {};
+  store.replaceSlice = async () => null;
+  assert.equal(await view.refresh(next), false);
+  assert.equal(view.data, old, 'The second file is still an old one, so are the lines');
+  store.replaceSlice = async (file, ts) => (assert.deepEqual([file, ts], ['signal_results.json', 9]), roomsOf([2], 9));
+  assert.equal(await view.refresh(next), true);
+  assert.deepEqual([view.data, view.rooms.snapshot_ts], [next, 9]);
+  store.replaceSlice = replaceSlice;
+  Object.assign(view, { render, data: old });
   const meta = store.meta;
   store.meta = { items: { iron: { name: 'Iron' }, steel: { name: 'Steel' } } };
   const html = view.events();
@@ -864,4 +880,12 @@ console.log('Series, freshness and slice replacement passed');
   assert.equal(ownPoints(history, 'steel', ['min_pp']), null);
   assert.equal(ownPoints({ labels: [], items: {} }, 'iron', ['min_pp']), null);
   assert.equal(ownPoints(null, 'iron', ['min_pp']), null);
+}
+
+// Signs of a change and a number typed by hand
+{
+  const { delta, typedInt } = await import('../public/js/utils/format.js');
+  assert.deepEqual([delta(0.2), delta(-0.2), delta(-0.004), delta(-5.14, 1), delta(0.04, 1), delta(null)], ['+0.20%', '−0.20%', '0.00%', '−5.1%', '0.0%', '—']);
+  assert.deepEqual(['500', '1,250', '1.250', '1 250', '12,345.6', '300.7', '12,5', '300.', '1,2500'].map(typedInt), [500, 1250, 1250, 1250, 12345, 300, 12, 300, 12500]);
+  assert.deepEqual(['', '0', 'abc', '.5'].map(typedInt), [null, null, null, null]);
 }

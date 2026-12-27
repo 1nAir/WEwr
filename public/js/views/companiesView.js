@@ -306,7 +306,7 @@ export class CompaniesView extends ItemTableView {
   renderDrawer(code, row) { return this.subtab === 'items' ? super.renderDrawer(code, row) : this.renderDetails(code, row); }
 
   renderDetails(code, row) {
-    const change = value => value == null ? '—' : `${value > 0 ? '+' : ''}${value}`;
+    const change = value => value == null ? '—' : `${value > 0 ? '+' : value < 0 ? '−' : ''}${Math.abs(value)}`;
     const days = `<p class="fact-note">Last 3 days: output ${change(row.delta_pp_72h_pct)}${row.delta_pp_72h_pct == null ? '' : '%'} · companies ${change(row.delta_companies_72h)}</p>`;
     return this.subtab === 'items' ? this.renderItemDetails(row, days) : this.renderCountryDetails(code, row, days);
   }

@@ -1,6 +1,6 @@
 import { store } from '../store.js';
 import { signalNow } from '../contracts.js';
-import { formatInt, formatPrice, formatPPPrice, escapeHtml } from '../utils/format.js';
+import { formatInt, formatPrice, formatPPPrice, escapeHtml, typedInt } from '../utils/format.js';
 import { arrowText, tone } from '../utils/series.js';
 import { nowText, signalCell } from '../utils/signals.js';
 import { ItemTableView } from '../components/itemTable.js';
@@ -47,13 +47,16 @@ export class ProfitabilityView extends ItemTableView {
     // No type="text": this field must not hold back new data the way a search field does.
     return `<div class="table-tools"><div class="pills" role="group" aria-label="Items" data-role="pills"></div>
       <label class="pp-day" title="PP you spend on production in a day. Adds the profit in ₿ per day, before taxes and wages."><span class="desktop-only">My PP per day</span><span class="mobile-only">PP/day</span>
-        <input inputmode="numeric" autocomplete="off" maxlength="11" name="pp_per_day" placeholder="—" value="${store.prefs.pp ? formatInt(store.prefs.pp) : ''}"></label></div>`;
+        <input inputmode="numeric" autocomplete="off" maxlength="11" name="pp_per_day" placeholder="0" value="${store.prefs.pp ? formatInt(store.prefs.pp) : ''}"></label></div>`;
   }
 
   bindControls() {
     const input = this.mountEl.querySelector('.pp-day input');
+    let ours = false; // The comma of "1,250" was put by the site, so one Backspace makes 125 of it and not 1
+    input.addEventListener('focus', () => { ours = input.value.includes(','); });
     input.addEventListener('input', () => {
-      const pp = Number(input.value.replace(/\D/g, '').slice(0, 9)) || null;
+      ours &&= input.value.includes(',');
+      const pp = typedInt(ours ? input.value.replaceAll(',', '') : input.value);
       if (pp === store.prefs.pp) return;
       store.save({ pp });
       this.redraw();
