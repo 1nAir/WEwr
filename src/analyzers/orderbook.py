@@ -16,6 +16,24 @@ PER_ITEM_TOP_N = 25
 GLOBAL_WHALES_N = 25
 
 
+def top3_share(
+    owner_prices: dict[tuple[str, str], dict[float, int]],
+    ladder: list[dict[str, Any]],
+    by_money: bool = False,
+) -> float:
+    """Percent of the orders of this ladder that its three biggest owners hold."""
+    prices = {row["p"] for row in ladder}
+    held = sorted(
+        (
+            sum(q * p if by_money else q for p, q in orders.items() if round(p, 3) in prices)
+            for orders in owner_prices.values()
+        ),
+        reverse=True,
+    )
+    total = sum(held)
+    return round(sum(held[:3]) / total * 100, 1) if total > 0 else 0.0
+
+
 class OrderBookAnalyzer:
     """
     Polls global market orders across countries, parties, military units, and active players.
@@ -513,7 +531,8 @@ class OrderBookAnalyzer:
                 else 0.0
             )
 
-            # Normal (regular) book totals excluding 2x+ / 2x- outliers
+            # Normal (regular) book totals excluding 2x+ / 2x- outliers. "Top 3 hold" stands next to them
+            # on the screen and leaves the same orders out. share_pct of a participant is of all orders.
             s_ask_limit = (best_ask * 2.0) if best_ask > 0 else 0.0
             b_bid_limit = (best_bid * 0.5) if best_bid > 0 else 0.0
 
@@ -550,9 +569,7 @@ class OrderBookAnalyzer:
                     "total_units": reg_s_units,
                     "total_pp": reg_s_pp,
                     "total_value_btc": reg_s_value_btc,
-                    "top3_share_pct": round(
-                        sum(x["share_pct"] for x in top_sellers[:3]), 1
-                    ),
+                    "top3_share_pct": top3_share(agg["s_owner_prices"], reg_s_ladder),
                     "top_sellers": top_sellers,
                     "ladder": s_ladder,
                 },
@@ -560,9 +577,7 @@ class OrderBookAnalyzer:
                     "total_units": reg_b_units,
                     "total_pp": reg_b_pp,
                     "total_money_btc": reg_b_money_btc,
-                    "top3_share_pct": round(
-                        sum(x["share_pct"] for x in top_buyers[:3]), 1
-                    ),
+                    "top3_share_pct": top3_share(agg["b_owner_prices"], reg_b_ladder, by_money=True),
                     "top_buyers": top_buyers,
                     "ladder": b_ladder,
                 },
