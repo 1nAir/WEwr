@@ -56,7 +56,7 @@ export const GUIDE_CONTENT = {
       <div><strong class="text-buy">Buy orders</strong> — Money in active buy orders. Press a price to see what you get if you sell down to it.</div>
       <div><strong class="text-sell">Sell orders</strong> — Goods in active sell orders. Press a price to see what you pay if you buy up to it.</div>
       <div><strong>Order Book History</strong> — Buy and Sell use a log scale: each step is the same ratio, so small items stay visible next to the large ones.</div>
-      <div class="text-muted" style="font-size:max(11px,0.78rem)">Orders far from the market (from 2× the Ask, under half of the Bid) are one line at the bottom.</div>
+      <div class="text-muted" style="font-size:max(11px,0.78rem)">Orders far from the market (from 2× the Ask, under half of the Bid) are one line at the bottom. The totals and Top 3 hold leave them out.</div>
     </div>
   `,
   trades: `<p>24h rolls with the scan. 7D and 30D use complete UTC days. Changes compare equal windows only when both are available. PP excludes cases and scraps. Press <strong>PP ⇄</strong> to count pieces and compare all items.</p>

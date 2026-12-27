@@ -2182,11 +2182,6 @@ class Storage:
             2,
         )
 
-        sell_top = sell_src.get("top_sellers", [])
-        sell_top3_share = round(
-            sum(float(s.get("share_pct", 0.0)) for s in sell_top[:3]), 1
-        )
-
         reg_buy_units = int(
             buy_src.get(
                 "total_units",
@@ -2214,10 +2209,6 @@ class Storage:
             ),
             2,
         )
-        buy_top = buy_src.get("top_buyers", [])
-        buy_top3_share = round(
-            sum(float(b.get("share_pct", 0.0)) for b in buy_top[:3]), 1
-        )
 
         spread_btc = (
             round(best_ask - best_bid, 3)
@@ -2240,16 +2231,16 @@ class Storage:
                 "total_units": reg_buy_units,
                 "total_pp": buy_pp,
                 "total_money_btc": reg_buy_money,
-                "top3_share_pct": buy_top3_share,
-                "top_buyers": buy_top[:3],
+                "top3_share_pct": buy_src.get("top3_share_pct", 0.0),
+                "top_buyers": buy_src.get("top_buyers", [])[:3],
                 "ladder": buy_ladder,
             },
             "sell": {
                 "total_units": reg_sell_units,
                 "total_pp": sell_pp,
                 "total_value_btc": reg_sell_btc,
-                "top3_share_pct": sell_top3_share,
-                "top_sellers": sell_top[:3],
+                "top3_share_pct": sell_src.get("top3_share_pct", 0.0),
+                "top_sellers": sell_src.get("top_sellers", [])[:3],
                 "ladder": sell_ladder,
             },
             "sparkline_7d": sparkline_7d,
