@@ -1,5 +1,5 @@
 import { store } from '../store.js';
-import { insightFiles, roomNow } from '../contracts.js';
+import { insightFiles, signalsOf } from '../contracts.js';
 import { choose, important, tidyEvents, totals } from '../utils/insights.js';
 import { keepPlace } from '../utils/dom.js';
 import { itemMenu } from '../components/itemMenu.js';
@@ -15,6 +15,7 @@ const name = code => escapeHtml(store.getItemMeta(code).name);
 const option = (key, label) => `<option value="${escapeHtml(key)}">${label}</option>`;
 const GROUPS = { all_items: 'All items', raw: 'Raw materials', craft: 'Craft', cases: 'Cases & Scraps' };
 const PERIODS = { '7d': '7D', '30d': '30D', all: 'All dates' };
+const ROOMS_FILE = insightFiles.results + '.json';
 const LEVELS = { 1: 'Regular', 2: 'Strong' };
 const WAYS = { with: 'with the arrow', still: 'did not move', against: 'against it' };
 const percent = n => `${Math.round(n)}%`;
@@ -70,7 +71,10 @@ export class InsightsView {
   }
 
   async init() {
-    const [data] = await Promise.all([store.fetchSlice(insightFiles[this.key] + '.json'), this.loadRooms()]);
+    // Events say nothing about room to profit, the file of Results does. Without it every important event stays
+    const [data, rooms] = await Promise.all([store.fetchSlice(insightFiles[this.key] + '.json'), this.isEvents && store.fetchSlice(ROOMS_FILE).catch(() => null)]);
+    if (rooms?.snapshot_ts < data.snapshot_ts) await store.replaceSlice(ROOMS_FILE, data.snapshot_ts); // Results were opened a while ago
+    this.rooms = store.cache.get(ROOMS_FILE);
     this.data = data;
     if (this.isEvents) {
       if (store.eventsDefaultScope || !this.state.scope) {
@@ -81,17 +85,16 @@ export class InsightsView {
     this.render();
   }
 
-  /** Events say nothing about room to profit. Without it every important event stays. */
-  async loadRooms() {
-    if (!this.isEvents) return;
-    try { this.rooms = (await store.fetchSlice('analytics.json')).items; } catch { /* Keeps the last known one */ }
-  }
-
-  refresh(data) {
+  /** False when the second file of this update is not published yet. The old lines stay. */
+  async refresh(data) {
+    if (this.isEvents) {
+      const rooms = await store.replaceSlice(ROOMS_FILE, data.snapshot_ts);
+      if (!rooms) return false;
+      this.rooms = rooms;
+    }
     this.data = data;
     keepPlace(this.root, () => this.render());
-    // Room changes slowly, so the newer one waits for the next render
-    if (this.isEvents) store.replaceSlice('analytics.json').then(() => this.loadRooms());
+    return true;
   }
 
   render() {
@@ -127,11 +130,11 @@ export class InsightsView {
     const { item } = this.state;
     // Own and chosen items keep everything: a signal with low room still helps to time a sale or a purchase
     const everything = item !== 'all_items' || scope === 'favorites';
-    // The same room as in the Room column of Signals
-    const low = code => !everything && roomNow(this.rooms?.[code]?.room)?.level_24h === 0;
+    // Room at the start of the signal. The one of now changes every few minutes, and old lines would come and go with it
+    const low = e => !everything && signalsOf(this.rooms, e.item).find(s => s.start === e.start)?.room === 0;
     return tidyEvents(this.data.events)
       .filter(e => item !== 'all_items' ? e.item === item : scope === 'all' || store.prefs.favorites.includes(e.item))
-      .filter(e => kind === 'every' || (important(e) && (e.kind === 'volume' || !low(e.item))));
+      .filter(e => kind === 'every' || (important(e) && (e.kind === 'volume' || !low(e))));
   }
 
   events() {

@@ -91,7 +91,8 @@ export class TradesView extends ItemTableView {
   comparison(obj, label = '') {
     const value = obj?.comparison?.turnover_delta_pct;
     if (this.activeWindow==='all' || !Number.isFinite(value)) return '';
-    return `<span class="metric-sub ${value>0?'text-buy':value<0?'text-sell':''}">${value>0?'+':''}${value.toFixed(1)}%${label && ` ${label}`}</span>`;
+    const text = delta(value, 1);
+    return `<span class="metric-sub ${{ '+': 'text-buy', '−': 'text-sell' }[text[0]] || ''}">${text}${label && ` ${label}`}</span>`;
   }
 
   /** Named once in the column header, and only while the rows really compare. */
@@ -206,7 +207,7 @@ export class TradesView extends ItemTableView {
       return [count != null && formatInt(count), Number.isFinite(held) && `top 3 hold ${held}%`].filter(Boolean).join(' · ') || '—';
     };
     const profile = it.price_profile || [], full = this.showFullProfile.has(code) && profile.length > 1;
-    const more = Math.min(MAX_PRICES, profile.length);
+    const more = Math.min(MAX_PRICES, profile.length), bins = priceBins(profile);
     return `<div class="fact-grid">
         ${fact('Average price (VWAP)', `${formatPrice(it.vwap)} ₿`, 'text-pp')}
         ${fact('Price now', Number.isFinite(it.mid_vs_vwap_pct) ? `${delta(it.mid_vs_vwap_pct)} to average` : '—')}
@@ -214,12 +215,12 @@ export class TradesView extends ItemTableView {
         ${fact('Share of market', pct(it.market_share_pct))}
         ${fact('Buyers', people('buyers'))}${fact('Sellers', people('sellers'))}</div>
       <div><div class="caption"><span>Where it traded</span>${profile.length > 1 ? `<button type="button" class="quiet" data-toggle-profile="${escapeHtml(code)}" aria-expanded="${full}">${
-        full ? 'Show the chart' : more < profile.length ? `${more} largest of ${formatInt(profile.length)} prices` : `All ${profile.length} prices`}</button>` : ''}</div>
-      ${!profile.length ? '<p class="text-muted">No prices for this period.</p>' : full ? this.renderPrices(profile) : this.renderBins(profile)}</div>`;
+        full ? 'Show the chart' : more < profile.length ? `${more} largest of ${formatInt(profile.length)} prices` : bins.length < profile.length ? `All ${profile.length} prices` : 'Show the table'}</button>` : ''}</div>
+      ${!profile.length ? '<p class="text-muted">No prices for this period.</p>' : full ? this.renderPrices(profile) : this.renderBins(bins)}</div>`;
   }
 
-  renderBins(profile) {
-    const bins = priceBins(profile), top = Math.max(...bins.map(b => b.share));
+  renderBins(bins) {
+    const top = Math.max(...bins.map(b => b.share));
     return `<div class="bars">${bins.map(b => `<span>${binLabel(b)}</span><i class="${b.share === top ? 'top' : ''}" style="width:${Math.max(0.6, (b.share / top) * 100).toFixed(1)}%"></i>
       <span>${b.share > 0 && b.share < 1 ? '&lt;1' : b.share.toFixed(0)}%</span>`).join('')}</div>`;
   }

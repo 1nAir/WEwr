@@ -196,5 +196,12 @@ export function buildLinearTimeTicks(xMin, xMax, maxTicks = 7) {
   return ticks;
 }
 
-export const delta = n => Number.isFinite(n) ? `${n > 0 ? '+' : ''}${n.toFixed(2)}%` : '—';
+/** "+0.20%", "−5.1%", "0.0%" */
+export function delta(n, digits = 2) {
+  if (!Number.isFinite(n)) return '—';
+  const size = Math.abs(n).toFixed(digits);
+  return `${!Number(size) ? '' : n > 0 ? '+' : '−'}${size}%`;
+}
+/** A whole number the way people type it: "1,250", "1.250" and "1 250" are thousands, the tail of "300.7" and "12,5" is dropped. */
+export const typedInt = text => Number(text.trim().replace(/[.,]\d{0,2}$/, '').replace(/\D/g, '').slice(0, 9)) || null;
 export const pct = n => Number.isFinite(n) ? n + '%' : '—';

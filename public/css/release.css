@@ -455,7 +455,7 @@
 .multi-row b { font-weight:600; }
 .multi-row small { min-width:44px; font-size:12px; text-align:right; color:var(--text-secondary); }
 .multi-row small.text-buy { color:var(--color-buy); }
-.multi-row small.text-sell { color:var(--color-sell); }
+.multi-row small.text-sell { color:var(--color-sell-bright); }
 .multi-row.is-dim > * { opacity:.38; }
 .multi-row[aria-pressed=true], .multi-row:hover { background:rgba(255,255,255,.07); }
 .multi-row:focus-visible { outline:2px solid var(--accent-primary-hover); outline-offset:-2px; }
@@ -565,6 +565,8 @@
 .pp-day { display:flex; align-items:center; gap:8px; font-size:13px; color:var(--text-secondary); white-space:nowrap; }
 .pp-day input { width:96px; height:36px; padding:0 10px; border:1px solid var(--border-strong); border-radius:8px; background:#0b101a; color:var(--text-primary); font:600 13px var(--font-mono); text-align:right; }
 .pp-day input:focus { outline:none; border-color:var(--accent-primary-hover); }
+/* One more column on a tablet held upright, "MIN ₿/PP ↓" has to fit */
+@media (min-width:769px) and (max-width:919px) { .prof-table:has(th:nth-child(6)) > thead > tr > :is(:nth-child(4),:nth-child(5)), .prof-table:has(th:nth-child(6)) > tbody > .item-row > :is(:nth-child(4),:nth-child(5)) { padding-inline:6px; } }
 .totals { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 26px; font-size:13px; color:var(--text-secondary); }
 .totals > span { white-space:nowrap; }
 .totals b { font:700 15px var(--font-mono); font-variant-numeric:tabular-nums; }
@@ -773,6 +775,6 @@ button.lb-item { cursor:pointer; }
 @media (max-width:480px) { .trades-table .metric-sub { letter-spacing:-.03em; } }
 .short { display:none; }
 @media (max-width:400px) { .long { display:none; } .short { display:inline; } .ob-table .liquidity-bar-track { width:34px !important; } .ob-table .product-cell { gap:4px; } .ob-table .item-icon { width:19px; height:19px; } }
-@media (max-width:350px) { .item-menu-list button { gap:6px; padding:0 3px; font-size:13px; } .item-menu-list img { width:19px; height:19px; } .unit { display:none; } .entity-type-tag.type-country { display:none; } .ob-table .ob-bid-ask-line, .prof-table .bid-ask-inline { letter-spacing:-.07em; } .ob-table .ob-bid-ask-line .text-muted { padding:0; } .comp-share-bar-track { display:none; } .totals.two-lines { gap:8px; } .totals.two-lines small { font-size:11px; letter-spacing:-.02em; } }
+@media (max-width:350px) { .item-menu-list button { gap:6px; padding:0 3px; font-size:13px; } .item-menu-list img { width:19px; height:19px; } .unit { display:none; } .entity-type-tag.type-country { display:none; } .ob-table .ob-bid-ask-line, .prof-table .bid-ask-inline { letter-spacing:-.07em; } .ob-table .ob-bid-ask-line .text-muted { padding:0; } .comp-share-bar-track { display:none; } .totals.two-lines { gap:8px; } .totals.two-lines small { font-size:11px; letter-spacing:-.02em; } .own-head { gap:6px; } .own-head, .own-head .quiet { font-size:11px; } }
 /* An iPhone zooms the page into a field with text under 16px, on its side too. After the rules of the screens, so it wins. */
 @media (pointer:coarse) { .multi-metric, .pp-day input, .search-box .search-input, .lb-search .search-input, .countries-toolbar .search-input, .review-panel .way-pick select { font-size:16px; } }
