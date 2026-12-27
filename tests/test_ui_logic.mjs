@@ -538,28 +538,12 @@ try {
   pick('iron');
   pick('all_items');
   assert.equal(shown(), 'iron,steel');
-  // A signal that began with low room is hidden for all items, own and chosen ones keep it
-  const roomsOf = (iron, ts = 5) => ({ snapshot_ts: ts, signal_fields: ['start', 'side', 'level', 'room'], items: { iron: iron.map((room, i) => [i + 1, 1, 2, room]) } });
-  view.rooms = roomsOf([0]);
+  // Important is about the kind of a change only, the same for every item
   view.state.kind = 'important';
-  assert.equal(shown(), 'steel', 'A signal without a room stays');
-  view.data.events.unshift({ ...view.data.events[0], ts: 2, start: 2 }, { item: 'iron', ts: 2, kind: 'volume', times: 4 });
-  view.rooms = roomsOf([0, 1]);
-  assert.equal(shown(), 'iron,iron,steel', 'Every signal has its own room, a volume spike needs none');
-  view.data.events.splice(0, 2);
-  pick('iron');
-  assert.equal(shown(), 'iron');
-  // Both files of an update come together
-  const { replaceSlice } = store, { render } = view, old = view.data, next = { snapshot_ts: 9, events: [] };
-  view.render = () => {};
-  store.replaceSlice = async () => null;
-  assert.equal(await view.refresh(next), false);
-  assert.equal(view.data, old, 'The second file is still an old one, so are the lines');
-  store.replaceSlice = async (file, ts) => (assert.deepEqual([file, ts], ['signal_results.json', 9]), roomsOf([2], 9));
-  assert.equal(await view.refresh(next), true);
-  assert.deepEqual([view.data, view.rooms.snapshot_ts], [next, 9]);
-  store.replaceSlice = replaceSlice;
-  Object.assign(view, { render, data: old });
+  view.data.events.push({ ...view.data.events[0], ts: 0, kind: 'quiet', from: 2, level: 0 }, { item: 'iron', ts: 0, kind: 'volume', times: 4 });
+  assert.equal(view.selection().map(e => `${e.item} ${e.kind}`).join(), 'iron new,steel new,iron volume');
+  view.state.kind = 'every';
+  assert.equal(shown(), 'iron,steel,iron,iron');
   const meta = store.meta;
   store.meta = { items: { iron: { name: 'Iron' }, steel: { name: 'Steel' } } };
   const html = view.events();
