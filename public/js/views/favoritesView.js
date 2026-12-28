@@ -1,12 +1,13 @@
 import { store } from '../store.js';
-import { keepPlace } from '../utils/dom.js';
+import { keepPlace, refreshHistory } from '../utils/dom.js';
 import { signalPlot } from '../components/signalPlot.js';
 import { signalNow } from '../contracts.js';
-import { freshness } from '../utils/freshness.js';
+import { freshness, isOlder } from '../utils/freshness.js';
 import { arrowText, change, linePath, lineGap, midText, priceDomain, strengthText, tone } from '../utils/series.js';
 import { readPref, signalCell, signalHills, spreadText, stamp, zonesOf } from '../utils/signals.js';
 import { escapeHtml, fixed, timeAgo, formatDay, formatPrice, formatPPPrice, formatInt, formatSpreadPct } from '../utils/format.js';
 
+const PROFIT = 'profitability.json';
 const RANGES = [[24, '24H', '24h'], [72, '3D', '3d'], [168, '7D', '7d']];
 const signed = (n, digits) => (n > 0 ? '+' : n < 0 ? '−' : '') + fixed(Math.abs(n), digits) + '%';
 
@@ -43,16 +44,26 @@ export class FavoritesView {
     this.seen();
   }
 
-  /** Only for the profit per day. The file has the exact profit, the summary a rounded one. The card goes without this line when the file is missing or older. */
+  /**
+   * Only for the profit per day. The file has the exact profit, the summary a rounded one.
+   * While the file is missing or older than the summary, the card goes without this line and asks again.
+   */
   async loadProfit(data = this.data, fresh = false) {
+    const turn = this.profitTurn = {};
+    this.stopProfit?.();
     this.profit = null;
     this.pp = store.prefs.pp;
     if (!this.pp) return;
-    if (fresh) await store.replaceSlice('profitability.json');
-    try {
-      const { items } = await store.fetchSlice('profitability.json');
-      if (!store.behind('profitability.json', data.timestamps.profitability)) this.profit = items;
-    } catch { /* No line */ }
+    const ts = data.timestamps.profitability;
+    if (fresh && isOlder(PROFIT, store.cache.get(PROFIT), ts)) await store.replaceSlice(PROFIT, ts);
+    const file = await store.fetchSlice(PROFIT).catch(() => null);
+    if (turn !== this.profitTurn) return;
+    if (file && !isOlder(PROFIT, file, ts)) this.profit = file.items;
+    else this.stopProfit = refreshHistory(store, PROFIT, this.root, newer => {
+      if (isOlder(PROFIT, newer, ts)) return;
+      this.profit = newer.items;
+      if (!this.editing) keepPlace(this.root, () => this.render());
+    }, { minTs: ts, now: true, held: file || {} });
   }
 
   perDay(code) {

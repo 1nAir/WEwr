@@ -1,6 +1,7 @@
 import { store } from '../store.js';
 import { escapeHtml, renderItemName } from '../utils/format.js';
 import { WIDE, chartLibrary, holdStill, keepPlace, observeOnce, refreshHistory, renderKeepingFocus, syncParams } from '../utils/dom.js';
+import { isOlder } from '../utils/freshness.js';
 import { HistoryChartWidget } from './historyChart.js';
 import { ownHeight, ownHistory } from './ownHistory.js';
 
@@ -439,9 +440,15 @@ export class ItemTableView {
     }, { minTs: this.data.timestamp, now: this.ownBoxes.some(box => !box.hidden), held: this.chartWidget?.historyData, tried: () => this.chartWidget?.showValues() });
   }
 
-  /** The history did not come together with the table: ask for it again. Until then the chart says how old it is. */
+  /** The chart says how old it is. */
   historyLate() { return store.behind(this.historyFile, this.data.timestamp); }
-  catchUp() { if (this.historyLate()) this.refreshChart(); }
+
+  /** The history did not come together with the table: ask for it again. */
+  catchUp() {
+    const history = store.cache.get(this.historyFile) || this.chartWidget?.historyData;
+    if (isOlder(this.historyFile, history, this.data.timestamp)) this.refreshChart();
+    else store.late.delete(this.historyFile);
+  }
 
   setupLazyChart() {
     const mount = this.historyMount;

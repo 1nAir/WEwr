@@ -52,7 +52,8 @@ class DataStore {
   constructor() {
     this.cache = new Map();
     this.spare = new Map(); // Files from before the refresh button was pressed, see loadNewer()
-    this.missed = new Map(); // Files that did not come the last time, with the time of the older ones that stay in use
+    this.missed = new Set(); // Files that the refresh button did not bring
+    this.late = new Map(); // Files that did not come, or came old twice, with the time of the ones in use. Until a chart catches up it says so
     this.prefs = cleanPrefs(null);
     try { this.prefs = cleanPrefs(JSON.parse(localStorage.getItem(PREFS))); }
     catch { this.sessionOnly = true; }
@@ -113,11 +114,11 @@ class DataStore {
   keep(filename, data) {
     this.cache.set(filename, data);
     this.spare.delete(filename);
-    if (!(timeOf(filename, data) <= this.missed.get(filename))) this.missed.delete(filename);
+    if (this.late.has(filename)) this.late.set(filename, timeOf(filename, data));
   }
 
-  /** The file did not come, and the one in use is older than `ts`, the time of its screen. The files of one snapshot are written within half a minute. */
-  behind(filename, ts) { return this.missed.get(filename) < ts - 120; }
+  /** Should the chart say that its file is older than `ts`, the time of its screen? */
+  behind(filename, ts) { return this.late.get(filename) < ts - 120; }
 
   /** After the refresh button a file that did not come, or came older than the one before, does not take the numbers away from the screen. */
   async loadNewer(filename, force) {
@@ -125,7 +126,8 @@ class DataStore {
     if (!old) return this.load(filename, force);
     const data = await this.load(filename, force).catch(() => null);
     if (data && !(timeOf(filename, data) < timeOf(filename, old))) return data;
-    this.missed.set(filename, timeOf(filename, old));
+    this.missed.add(filename);
+    this.late.set(filename, timeOf(filename, old));
     return old;
   }
 
@@ -184,7 +186,7 @@ class DataStore {
     let data;
     try { data = await this.load(filename, true); }
     catch {
-      if (held && epoch === this.epoch) this.missed.set(filename, timeOf(filename, held));
+      if (held && epoch === this.epoch) this.late.set(filename, timeOf(filename, held));
       return null;
     }
     if (epoch !== this.epoch || !mayReplace(filename, data, minTs, this.cache.get(filename))) return null;

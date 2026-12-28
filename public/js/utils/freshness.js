@@ -40,6 +40,9 @@ export function sliceTime(filename, data) {
     : data?.snapshot_ts ?? data?.timestamp ?? null;
 }
 
+/** Is the file, or no file at all, from before `ts`, the time of its screen? The files of one snapshot are written within half a minute. */
+export const isOlder = (filename, data, ts) => sliceTime(filename, data) < ts - 120;
+
 /**
  * May `next` replace `current`? Label-only histories are never compared with meta:
  * the last trades label is the start of the hour, and an outlier may be cut from companies.

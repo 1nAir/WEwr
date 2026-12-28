@@ -1,7 +1,7 @@
 /**
  * DOM Utilities & Lazy IntersectionObserver Wrapper.
  */
-import { sliceTime } from './freshness.js';
+import { isOlder, sliceTime } from './freshness.js';
 
 export function observeOnce(element, callback, rootMargin = '220px') {
   if (!element) return;
@@ -137,17 +137,18 @@ export function keepPlace(root, render) {
 }
 
 /**
- * Keeps a history file in step with its screen: at once when the chart is near or `now` is set,
+ * Keeps a second file, like a history, in step with its screen: at once when the chart is near or `now` is set,
  * otherwise on the way to it. `minTs` is the time of the data on the screen: a file that already has it
- * is not loaded again. `held` is the file the chart has: while a chart waits, the store is empty, so another screen
- * asks for a new one. `tried` runs after an attempt without a newer file. Returns a function that cancels the wait.
+ * is not loaded again. GitHub can give the old file for 5 minutes and it looks like any good answer, so only the time
+ * inside tells. The first old answer stays quiet, after the second one store.behind() is true.
+ * `held` is the file the chart has: while a chart waits, the store is empty, so another screen
+ * asks for a new one. `tried` runs after an attempt without the right file. Returns a function that cancels the wait.
  */
 export function refreshHistory(store, file, mount, apply, { minTs = 0, now = false, held = null, tried } = {}) {
-  const known = store.cache.get(file) || held;
+  let known = store.cache.get(file) || held;
   if (!known || !mount) return () => {};
-  const shown = sliceTime(file, known);
-  // The files of one snapshot are written within half a minute
-  if (minTs && shown >= minTs - 120) {
+  if (minTs && !isOlder(file, known, minTs)) {
+    store.late.delete(file);
     apply(known);
     return () => {};
   }
@@ -160,15 +161,20 @@ export function refreshHistory(store, file, mount, apply, { minTs = 0, now = fal
   const load = async () => {
     if (!live()) return;
     if (!mount.getClientRects().length) return wait(); // Another screen is open
-    const cached = store.cache.get(file);
-    const data = cached && sliceTime(file, cached) > shown ? cached : await store.replaceSlice(file, minTs, known);
+    const newer = data => data && sliceTime(file, data) > sliceTime(file, known), cached = store.cache.get(file);
+    const data = newer(cached) ? cached : await store.replaceSlice(file, minTs, known);
     if (!live()) return;
-    if (data && sliceTime(file, data) > shown) {
-      if (await userIsBusy.settled(live)) apply(data);
-    } else {
-      if (++tries < 3) timer = setTimeout(load, 150000); // The CDN still has the old file
-      tried?.();
+    if (newer(data)) {
+      if (!await userIsBusy.settled(live)) return;
+      known = data;
+      const late = isOlder(file, data, minTs); // Newer, but not yet the one of this screen
+      if (!late) store.late.delete(file);
+      apply(data);
+      if (!late) return;
     }
+    if (++tries > 1) store.late.set(file, sliceTime(file, known));
+    if (tries < 5) timer = setTimeout(load, tries < 3 ? 150000 : 300000);
+    tried?.();
   };
   if (now || nearViewport(mount)) load();
   else wait();

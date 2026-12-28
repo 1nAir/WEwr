@@ -124,7 +124,7 @@ try {
   assert.deepEqual(await press({ 'meta.json': meta(700), 'orderbook.json': book(700), 'trades_history.json': rows(100, 700) }), [700, 700, 700, '']);
   // A chart that stayed older than its table says so and asks again. The same snapshot is not older, half a minute between the files neither
   const history = 'trades_history.json', late = ts => store.behind(history, ts);
-  assert.equal(late(9999), false, 'It has come');
+  assert.equal(late(700), false, 'It has come');
   assert.deepEqual(await press({ 'meta.json': meta(1400), 'orderbook.json': book(1400) }), [1400, 1400, 700, 'trades_history']);
   assert.deepEqual([late(1400), late(730), late(undefined)], [true, false, false]);
   assert.equal(await store.replaceSlice(history, 1400), null);
@@ -142,6 +142,7 @@ try {
   assert.equal(late(2000), true);
   store.cache.set(history, rows(100, 1390));
   assert.deepEqual(await press({ 'meta.json': meta(700), 'orderbook.json': book(700), [history]: rows(100, 1390) }), [1400, 1400, 1390, 'meta,orderbook'], 'The button starts from the beginning');
+  assert.deepEqual([late(1400), late(2000)], [false, true], 'The same old file with a good answer is still old');
   assert.deepEqual(await press({ 'meta.json': meta(1500), 'orderbook.json': book(700), [history]: rows(100, 1500) }), [1500, 1400, 1500, 'orderbook']);
   {
     const { refreshHistory } = await import('../public/js/utils/dom.js'), { mock } = await import('node:test'), log = [];
@@ -156,8 +157,29 @@ try {
     answers = { [history]: rows(100, 2100) };
     mock.timers.tick(150000);
     await settle();
-    assert.deepEqual([log, late(2100)], [['late', 2100], false], 'It comes by itself');
+    assert.deepEqual([log, late(2100), late(9999)], [['late', 2100], false, false], 'It comes by itself');
     stop();
+    // GitHub gives the old file with a good answer. The first time stays quiet, then the chart says so until the right file is here
+    const next = async ms => { mock.timers.tick(ms); await settle(); return log.splice(0).join(); };
+    const again = refreshHistory(store, history, mount, data => log.push(data.labels.at(-1)), { minTs: 3300, now: true, tried: () => log.push(late(3300) ? 'late' : 'quiet') });
+    log.length = 0;
+    await settle();
+    assert.equal(log.splice(0).join(), 'quiet');
+    assert.equal(await next(149000), '');
+    assert.equal(await next(1000), 'late');
+    assert.deepEqual([await press({ 'meta.json': meta(3300), 'orderbook.json': book(3300), [history]: rows(100, 2100) }), late(3300)], [[3300, 3300, 2100, ''], true], 'The refresh button brings the same old file: the note stays');
+    answers = { [history]: rows(100, 2700) };
+    assert.equal(await next(150000), '2700,late', 'Newer, but still not the one of the table');
+    answers = { [history]: rows(100, 3290) };
+    assert.equal(await next(300000), '3290');
+    assert.deepEqual([late(3300), late(9999), await next(3600000)], [false, false, ''], 'In time, nothing is asked again');
+    again();
+    answers = {};
+    const alone = refreshHistory(store, history, mount, () => log.push('?'), { minTs: 9000, now: true, tried: () => log.push('x') });
+    await settle();
+    for (let i = 0; i < 12; i++) { mock.timers.tick(300000); await settle(); }
+    assert.equal(log.splice(0).join(''), 'xxxxx', 'Not forever');
+    alone();
     mock.timers.reset();
     if (realDocument) globalThis.document = realDocument; else delete globalThis.document;
   }
@@ -1020,6 +1042,14 @@ try {
   assert.deepEqual(lines(), [['17 Dec', 4, 8], ['16 Dec', 2, 3]]);
   board.window = 'all';
   assert.deepEqual(lines(), [['18 Dec', 5, 9], ['17 Dec', 4, 8], ['16 Dec', 2, 3], ['15 Dec', 1, 1], ['Earlier', 8, 10]]);
+  // Days of another snapshot are shown while they add up to the total of this one
+  const shown = (total, days, now) => { Object.assign(board.days, { timestamp: days }); board.data.timestamp = now; return !/not available/.test(board.renderMore('0', { id: 'me' }, { ...item, units: total, meta: { name: 'Iron' } })); };
+  assert.deepEqual([shown(20, 5, 5), shown(20, 4, 5), shown(20, 6, 5), shown(11, 6, 5)], [true, false, true, false], 'All time: today is not over');
+  board.window = '7d';
+  assert.deepEqual([shown(6, 5, 5), shown(6, 4, 5), shown(6, 6, 5), shown(7, 4, 5), shown(7, 6, 5)], [true, true, true, false, false], 'Whole days');
+  board.window = 'all';
+  delete board.days.timestamp;
+  delete board.data.timestamp;
   const old = board.daysOf('nobody', item);
   assert.deepEqual(old, [{ label: 'Earlier', units: 20, money: 31 }], 'Nothing in the last days: all of it is older');
   assert.match(board.renderMore('0', { id: 'nobody' }, { ...item, meta: { name: 'Iron' } }), /Earlier/);
