@@ -106,7 +106,7 @@ export class WealthrateApp {
       if (items.has(code)) items.delete(code);
       else items.add(code);
       store.save({favorites: [...items]});
-      this.views[this.routeKey].onPreferences?.();
+      this.views[this.routeKey].onPreferences?.(code);
     }, true);
     // Links to an item copied from v2.2 have it before the hash.
     if (!location.hash && new URLSearchParams(location.search).has('item')) {
@@ -333,12 +333,23 @@ export class WealthrateApp {
     }
   }
 
+  /** Says so for a few seconds in place of the age, or until newer data come after all. */
+  couldNotUpdate() {
+    this._missed = this.shownTime();
+    this.updateTimestampDisplay();
+    clearTimeout(this._missedTimer);
+    this._missedTimer = setTimeout(() => {
+      this._missed = null;
+      this.updateTimestampDisplay();
+    }, 4000);
+  }
+
   updateTimestampDisplay() {
     const meta = store.meta;
     const {section} = store.state;
     const {stamp} = SECTIONS[this.routeKey] || {};
     const ts = this.shownTime();
-    document.getElementById('header-updated-text').textContent = `Updated ${timeAgo(ts)}`;
+    document.getElementById('header-updated-text').textContent = ts && ts === this._missed ? 'Could not update' : `Updated ${timeAgo(ts)}`;
     const state = freshness(ts, stamp);
     const pill = document.getElementById('header-updated-pill');
     pill.querySelector('.status-dot').dataset.state = state;
@@ -408,13 +419,10 @@ export class WealthrateApp {
         refreshBtn.classList.add('spinning');
         try {
           // Without a connection the data on screen stays
-          if (this.loadedViews.size && !await store.reachable()) {
-            document.getElementById('header-updated-text').textContent = 'Could not update';
-            setTimeout(() => this.updateTimestampDisplay(), 4000);
-            return;
-          }
+          if (this.loadedViews.size && !await store.reachable()) return this.couldNotUpdate();
           store.clearCache();
           this._quiet = 0;
+          this._missed = null;
           this._checkedAt = Date.now();
           this.loadedViews.clear();
           // The right column of a wide screen and the row of filters on a phone scroll by themselves
@@ -425,6 +433,7 @@ export class WealthrateApp {
           if (seq === this._routeSeq) { // No other screen was opened meanwhile
             window.scrollTo({top:y, behavior:'instant'});
             boxes().forEach((el, i) => el.scrollTo(...places[i] || [0, 0]));
+            if (store.missed.has(SECTIONS[this.routeKey].file)) this.couldNotUpdate();
           }
         } finally {
           setTimeout(() => refreshBtn.classList.remove('spinning'), 350);
@@ -462,7 +471,7 @@ export class WealthrateApp {
       document.addEventListener('keydown', (e) => {
         if (modal.hidden) return;
         if (e.key === 'Tab') {
-          const nodes = [...modal.querySelectorAll('button, a[href], input, select, textarea, [tabindex]')]
+          const nodes = [...modal.querySelectorAll('button, a[href], input, select, textarea, summary, [tabindex]')]
             .filter(el => !el.disabled && el.tabIndex >= 0 && el.getClientRects().length);
           const edge = e.shiftKey ? nodes[0] : nodes.at(-1);
           if (!nodes.includes(document.activeElement) || document.activeElement === edge) {

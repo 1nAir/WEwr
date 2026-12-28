@@ -24,8 +24,7 @@ export class SignalChart {
   }
 
   mountAt(mountEl, historyData, fallback = null) {
-    this.closeFull?.();
-    this.plot?.destroy();
+    if (mountEl !== this.mountEl) this.destroy(); // In the same place full screen stays open
     this.mountEl = mountEl;
     this.setData(historyData, fallback);
   }
@@ -40,7 +39,7 @@ export class SignalChart {
     this.historyData = historyData;
     const codes = this.codes();
     if (!codes.includes(this.item)) this.item = codes.includes(fallback) ? fallback : codes[0] || null;
-    this.renderShell();
+    if (!this.mountEl.querySelector('.sig-chart') || this.shell !== this.item + codes) this.renderShell();
     this.updateChart();
   }
 
@@ -76,9 +75,20 @@ export class SignalChart {
     this.updateChart();
   }
 
+  /** A signal or a moment that the new period does not have closes with it: the card would tell about nothing on the chart. */
   setPeriod(period) {
     this.period = period;
     this.updateChart();
+    const { chosen, linked, plot } = this;
+    if (plot && (chosen ? !plot.signals.includes(chosen) : linked && !this.early && linked < plot.from)) this.close();
+  }
+
+  close() {
+    this.forget();
+    this.syncUrl();
+    this.plot.select(null);
+    this.updateNav();
+    this.renderResult();
   }
 
   /** Opens a link, `ts` is optional: the start of a signal or any moment. The address already says all of this. */
@@ -122,6 +132,7 @@ export class SignalChart {
     this.plot?.destroy();
     this.plot = null;
     const codes = this.codes();
+    this.shell = this.item + codes;
     if (!codes.length || !this.historyData.labels.length) {
       this.mountEl.innerHTML = '<div class="chart-panel"><p class="text-muted">Signal history appears after the next update.</p></div>';
       return;
@@ -144,7 +155,7 @@ export class SignalChart {
     find('.item-menu').onchange = e => this.selectItem(e.target.value);
     this.mountEl.querySelectorAll('[data-period]').forEach(el => el.onclick = () => {
       this.setPeriod(el.dataset.period);
-      store.save({ chartPrefs: { ...store.prefs.chartPrefs, signals: { period: this.period } } });
+      store.save({ chartPrefs: { signals: { period: this.period } } });
       this.changed();
       // The period does not touch the selected signal, so its link stays valid.
       if (!this.chosen) this.syncUrl();
@@ -241,11 +252,7 @@ export class SignalChart {
         ${s.end ? line('Closed', stamp(s.end)) : ''}
         <small>A move counts when the best Bid and the best Ask both shift by 0.5% to one side and hold it for two updates. Everything is counted from the update after the start to the update after the close.</small></div>`;
     panel.querySelector('.sig-close').onclick = () => {
-      this.forget();
-      this.syncUrl();
-      this.plot.select(null);
-      this.updateNav();
-      this.renderResult();
+      this.close();
       this.plot.focus();
     };
     panel.querySelector('.sig-more').onclick = e => {

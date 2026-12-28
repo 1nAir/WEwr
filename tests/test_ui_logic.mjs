@@ -107,6 +107,53 @@ try {
 } finally {
   globalThis.fetch = realFetch;
   store.clearCache();
+  store.spare.clear();
+}
+// The refresh button: a file that is late, older or broken does not take the numbers away. The first visit has nothing to keep
+try {
+  const book = ts => ({ timestamp: ts, items: { steel: {} } }), meta = ts => ({ items: { steel: {} }, timestamps: { orderbook: ts } }), rows = (...labels) => ({ labels, items: { steel: Object.fromEntries(['hourly_units', 'hourly_money', 'hourly_pp', 'hourly_vwap', 'hourly_tx'].map(f => [f, labels])) } });
+  let answers = {};
+  globalThis.fetch = async url => { const body = answers[/([\w/]+\.json)/.exec(url.replace(/^.*?data\//, ''))[1]]; return new Response(JSON.stringify(body || {}), { status: body ? 200 : 503 }); };
+  const press = async next => { answers = next; store.clearCache(); const got = []; for (const file of ['meta.json', 'orderbook.json', 'trades_history.json']) got.push(await store.fetchSlice(file, file !== 'trades_history.json').then(d => d.timestamp ?? d.timestamps?.orderbook ?? d.labels.at(-1), () => 'nothing')); return [...got, [...store.missed].map(f => f.split('.')[0]).join()]; };
+  assert.deepEqual(await press({}), ['nothing', 'nothing', 'nothing', ''], 'The first visit without a connection');
+  assert.deepEqual(await press({ 'meta.json': meta(500), 'orderbook.json': book(500), 'trades_history.json': rows(100, 400) }), [500, 500, 400, '']);
+  assert.deepEqual(await press({ 'meta.json': meta(400), 'orderbook.json': book(400), 'trades_history.json': rows(100, 300) }), [500, 500, 400, 'meta,orderbook,trades_history'], 'Older answers');
+  assert.deepEqual(await press({ 'meta.json': meta(600) }), [600, 500, 400, 'orderbook,trades_history'], 'Only one file has come');
+  assert.deepEqual(await press({}), [600, 500, 400, 'meta,orderbook,trades_history'], 'And the next time nothing at all');
+  assert.deepEqual(await press({ 'meta.json': meta(600), 'orderbook.json': book(500), 'trades_history.json': rows(100, 400) }), [600, 500, 400, ''], 'The same time is a good answer');
+  assert.deepEqual(await press({ 'meta.json': meta(700), 'orderbook.json': book(700), 'trades_history.json': rows(100, 700) }), [700, 700, 700, '']);
+  // A file that has come leaves nothing aside, and two screens that wait for one file get the same
+  assert.equal(store.spare.size, 0);
+  store.clearCache();
+  answers = {};
+  const both = await Promise.all([store.fetchSlice('orderbook.json'), store.fetchSlice('orderbook.json')]);
+  assert.deepEqual(both.map(d => d.timestamp), [700, 700]);
+} finally {
+  globalThis.fetch = realFetch;
+  store.clearCache();
+  store.spare.clear();
+}
+// Two tabs of the browser: a tab writes only its own change
+{
+  const real = Object.getOwnPropertyDescriptor(globalThis, 'localStorage'), saved = {}, { prefs, sessionOnly } = store;
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: key => saved[key] ?? null, setItem: (key, text) => { saved[key] = text; } } });
+  try {
+    const start = () => ({ favorites: ['iron'], chartPrefs: {}, sort: {}, mineOnly: false, detailsClosed: false, sideTab: 'details', historyPeriod: null, pp: null, last_seen_events_ts: 1 });
+    store.sessionOnly = false;
+    const tabs = [start(), start()], inTab = (i, act) => { store.prefs = tabs[i]; act(); }, stored = () => JSON.parse(Object.values(saved)[0]);
+    inTab(0, () => { store.save({ mineOnly: true }); store.saveSort('trades', 'vwap', false); store.save({ historyPeriod: '7d' }); });
+    inTab(1, () => { store.save({ chartPrefs: { myMarket: { hours: 72 } } }); store.saveSort('orderbook', 'spread', true); });
+    inTab(0, () => { store.save({ pp: 2400 }); store.save({ chartPrefs: { signals: { period: '7d' } } }); });
+    const { mineOnly, sort, historyPeriod, chartPrefs, pp } = stored();
+    assert.deepEqual({ mineOnly, sort, historyPeriod, chartPrefs, pp }, { mineOnly: true, sort: { trades: ['vwap', false], orderbook: ['spread', true] }, historyPeriod: '7d', chartPrefs: { myMarket: { hours: 72 }, signals: { period: '7d' } }, pp: 2400 }, 'After F5 both choices are there');
+    assert.deepEqual([tabs[1].mineOnly, tabs[1].sort, tabs[0].sort], [false, { orderbook: ['spread', true] }, { trades: ['vwap', false] }], 'Until then each tab stays as it is');
+    inTab(1, () => store.save({ favorites: [] }));
+    assert.deepEqual([tabs[1].pp, stored().favorites, stored().mineOnly], [2400, [], true], 'My Market and the PP are common');
+    for (const text of ['null', '{broken']) { saved[Object.keys(saved)[0]] = text; inTab(0, () => store.save({ pp: 5 })); assert.deepEqual([stored().pp, stored().mineOnly, stored().historyPeriod], [5, true, '7d'], 'A broken text is replaced with all that this tab knows'); }
+  } finally {
+    if (real) Object.defineProperty(globalThis, 'localStorage', real); else delete globalThis.localStorage;
+    Object.assign(store, { prefs, sessionOnly });
+  }
 }
 // GitHub is blocked for a visitor: nothing answers and there is no error. The site brings the same file by itself
 {
@@ -846,7 +893,28 @@ try {
   });
   profit.restoreSort('min_pp');
   assert.deepEqual([profit.sortField, profit.sortDesc], ['min_pp', true], 'An unknown column falls back');
+  // The star: the filter goes off with the last one, on a phone all rows come back at once and the next star does not take them away
+  {
+    const { save } = store, table = Object.assign(Object.create(TradesView.prototype), trades, { mountEl: { querySelector: () => null, querySelectorAll: () => [] }, drawn: null, row: () => null, syncUrl() {}, renderPills() { log.push('pills'); }, redraw() { log.push('rows ' + this.visibleCodes().length); this.drawnMine = this.mineOnly(); } });
+    let log = [];
+    store.save = patch => Object.assign(store.prefs, patch);
+    const star = (...favorites) => { log = []; store.prefs.favorites = favorites; table.onPreferences('case'); return [...log, store.prefs.mineOnly]; };
+    for (const matches of [false, true]) {
+      table.wide = { matches };
+      Object.assign(store.prefs, { mineOnly: true, detailsClosed: true });
+      table.drawnMine = true;
+      assert.deepEqual([star('steel'), star(), star('iron')], [[matches ? 'rows 1' : 'pills', true], ['rows 3', false], ['pills', false]], matches ? 'A wide screen' : 'A phone');
+    }
+    store.save = save;
+    Object.assign(store.prefs, { favorites: ['bread'], mineOnly: true, detailsClosed: false });
+  }
   assert.equal(profit.perDay(profit.data.items.steel, 'min'), '229');
+  // A small sum is the same on both screens and not a zero
+  const { FavoritesView } = await import('../public/js/views/favoritesView.js');
+  Object.assign(store.prefs, { pp: 4 });
+  const card = Object.assign(Object.create(FavoritesView.prototype), { profit: { steel: { min_net_profit: 0.955, max_net_profit: -0.01, pp: 10 } } });
+  assert.equal(profit.perDay(profit.data.items.steel, 'min'), '0.4');
+  assert.equal(card.perDay('steel').replace(/<.*?>/g, ''), 'Min 0.4 ₿ · Max 0.0 ₿');
   store.prefs.pp = null;
   assert.equal(profit.perDay(profit.data.items.steel, 'min'), '');
   store.state.item = 'case';
@@ -973,6 +1041,12 @@ try {
   assert.equal(spreadText(34.15, 1), '&lt;0.01%', 'One tick is not zero');
   assert.equal(spreadText(20, 1), '0.01%');
   assert.equal(spreadText(2, null) + spreadText(2, undefined) + spreadText(null, 3), '');
+  // The line above the chart and the row under it are about the same two prices
+  const { formatSpreadPct } = await import('../public/js/utils/format.js');
+  assert.deepEqual([spreadText(1.6635, 65), formatSpreadPct(1.631, 1.696)], ['4.0%', '3.99%']);
+  for (const [bid, ask] of [[0.068, 0.07], [0.1, 0.12], [1.631, 1.696], [34.1, 35.9], [2, 3]]) {
+    assert(Math.abs(parseFloat(spreadText((bid + ask) / 2, Math.round((ask - bid) * 1000))) - parseFloat(formatSpreadPct(bid, ask))) <= 0.0501, `${bid} ${ask}`);
+  }
   const { spreadRow } = await import('../public/js/contracts.js');
   assert.deepEqual(spreadRow({ w: [1, null, 0] }, 3), [1, null, 0]);
   for (const w of [undefined, [1], [1, -1, 0], [1, 'x', 0]]) assert.equal(spreadRow({ w }, 3), null, 'A broken field only hides the band');
@@ -1029,17 +1103,70 @@ console.log('Series, freshness and slice replacement passed');
   for (const hours of [null, 24, 6]) assert.deepEqual(rest(0, hours), [stamp(up[0]), 'From 3.410 · up 2.9%', '↑↑', `${stamp(up[0])}, price 3.410, Strong up`], `Its start is not in the file, ${hours}`);
   assert.deepEqual(rest(1, null), [stamp(down[0]), 'From 3.530 · up 1.0%', '↓↓', `${stamp(down[0])}, price 3.530, Strong down`], 'Its start is in the file, the update after it is not');
   assert.deepEqual(rest(2, null).slice(1, 3), ['Price 3.530 · spread 0.3%', '↑'], 'A signal without a result yet: the sample itself');
+  // A link to a moment between two samples: the chart is drawn again when its size changes, the moment stays
+  {
+    const real = globalThis.ResizeObserver, root = { ...element(), isConnected: true, clientWidth: 600, clientHeight: 300, firstElementChild: element() }, seen = [];
+    let resized;
+    globalThis.ResizeObserver = class { constructor(call) { resized = call; } observe() {} disconnect() {} };
+    signalPlot(root, data, 'steak', null, { onCursor: point => seen.push([point.ts, point.missing]) }).goTo(T + 4.5 * HOUR);
+    root.clientWidth = 500;
+    resized();
+    assert.deepEqual(seen.slice(-2), Array(2).fill([T + 4.5 * HOUR, true]));
+    globalThis.ResizeObserver = real;
+  }
   assert.deepEqual(rest(0, null, plot => plot.goTo(T + 6 * HOUR)).slice(1, 3), ['Price 3.530 · spread 0.3%', '↓↓'], 'Pointed at: the sample under the cursor');
+}
+
+// The background is bright only while the arrow was on: a pause inside of the signal is as faint as its end
+{
+  const { signalPlot } = await import('../public/js/components/signalPlot.js'), { litOf } = await import('../public/js/utils/signals.js');
+  const T = 1797681600, UP = 600, labels = Array.from({ length: 101 }, (_, i) => T + i * UP), fields = ['start', 'lit', 'end', 'side', 'level', 'best', 'price', 'result', 'last'];
+  // On at 10-19 and 40-49, a pause between them, quiet until the turn at 70, and there the other side begins
+  const on = i => i >= 10 && i < 20 ? 2 : i >= 40 && i < 50 ? 1 : i >= 70 && i < 80 ? -1 : 0;
+  const signals = [[T + 10 * UP, T + 49 * UP, T + 70 * UP, 1, 2, 2, 1, 'with', 1], [T + 70 * UP, T + 79 * UP, null, -1, 1, 1, 1, 'open', null]];
+  const spans = hours => {
+    const cut = f => labels.map((_, i) => f(i));
+    const root = { style: {}, clientWidth: 600, clientHeight: 300, firstElementChild: { style: {}, setAttribute() {}, querySelector: () => ({ setAttribute() {} }) } };
+    signalPlot(root, { labels, gaps: [], signal_fields: fields, items: { iron: { mid: cut(() => 1), s: cut(on), t: cut(on), signals } } }, 'iron', hours);
+    const paths = [...root.innerHTML.matchAll(/<path d="([^"]*)" fill="(#\w+)" opacity="(.*?)"/g)].filter(m => ['0.05', '0.09'].includes(m[3])), from = hours ? 100 - hours * 6 : 0;
+    // Back from pixels to numbers of the samples. A start and an end narrower than 2 px are only there for old thinned samples
+    const right = Number(/M2 [\d.]+H([\d.]+)"/.exec(root.innerHTML)[1]), at = x => Math.round(from + (x - 2) / (right - 2) * (100 - from));
+    return paths.map(([, d, color, opacity]) => [color === '#34d399' ? 'up' : 'down', opacity, ...[...d.matchAll(/M([\d.]+) 0H([\d.]+)V/g)].filter(m => m[2] - m[1] > 2).map(m => `${at(m[1])}-${at(m[2])}`)]);
+  };
+  assert.deepEqual(spans(0), [['up', '0.05', '10-70'], ['up', '0.09', '10-20', '40-50'], ['down', '0.05', '70-100'], ['down', '0.09', '70-80']]);
+  assert.deepEqual(spans(9), [['up', '0.05', '46-70'], ['up', '0.09', '46-50'], ['down', '0.05', '70-100'], ['down', '0.09', '70-80']], 'A period that begins in the middle of it');
+  assert.deepEqual(litOf({ start: 10, lit: 40, end: null, side: 1 }, [], 100), [[10, 10], [40, 40]], 'Old samples are thinned: it was on at least at its start and at the last time');
+}
+
+// A signal that the new period does not have closes together with its card
+{
+  const { SignalChart } = await import('../public/js/components/signalChart.js');
+  const [old, half, last] = [{ start: 10 }, { start: 20 }, { start: 30 }], closed = [];
+  const chart = Object.assign(Object.create(SignalChart.prototype), { historyData: { labels: [40] }, syncUrl() { closed.push('address'); }, updateNav() {}, renderResult() { closed.push('card'); }, updateChart() { this.plot = { from: 15, signals: [half, last], select: s => closed.push(s) }; } });
+  const change = (chosen, linked = null) => { closed.length = 0; Object.assign(chart, { chosen, linked }); chart.setPeriod('24h'); return [chart.chosen, chart.linked, ...closed]; };
+  assert.deepEqual(change(old, 10), [null, null, 'address', null, 'card'], 'It ended before the period');
+  assert.deepEqual([change(half), change(last, 33), change(null)], [[half, null], [last, 33], [null, null]], 'Seen at least in part');
+  assert.deepEqual([change(null, 12), change(null, 18), change(null, 50)], [[null, null, 'address', null, 'card'], [null, 18], [null, 50]], 'A moment of a link without a signal, the last one is newer than the file');
 }
 
 // Signs of a change and a number from a copied text
 {
-  const { delta, wholePart } = await import('../public/js/utils/format.js');
+  const { delta, fixed, wholePart } = await import('../public/js/utils/format.js'), { tradeOf } = await import('../public/js/utils/signals.js');
+  for (let n = 1; n < 3000; n++) assert.equal(fixed(n / 100, 1), `${Math.floor((n + 5) / 100)}.${Math.floor((n + 5) % 100 / 10)}`, `${n / 100} is rounded as on paper`);
+  assert.deepEqual([fixed(-0.95, 1), fixed(-0.04, 1), fixed(0, 1), fixed(1.005, 2)], ['-1.0', '0.0', '0.0', '1.01']);
+  assert.deepEqual([0.95, -0.35, 0.47, 0.03].map(trip => tradeOf({ side: 1, trip })[1]), ['+1.0%', '−0.4%', '+0.47%', '+0.03%']);
   assert.deepEqual([delta(0.2), delta(-0.2), delta(-0.004), delta(-5.14, 1), delta(0.04, 1), delta(null)], ['+0.20%', '−0.20%', '0.00%', '−5.1%', '0.0%', '—']);
   const whole = (...texts) => texts.map(wholePart);
   assert.deepEqual(whole('500', '1,250', '1.250', '1 250', '1.250.000', '005'), ['500', '1250', '1250', '1250', '1250000', '005'], 'Thousands');
   assert.deepEqual(whole('300.7', '12,5', '300.', '12,345.6', '300,75 PP', '.5', '1,2500', '33.3333', '1,234.56789'), ['300', '12', '300', '12345', '300', '', '1', '33', '1234'], 'A fraction');
   assert.deepEqual(whole('', '0', 'abc', '.'), ['', '0', '', '']);
+  // Every way to write a number, with any count of digits after the point. Only "1.250" can be read in two ways, and it is 1250
+  const styles = { plain: ['', '.'], comma: ['', ','], English: [',', '.'], German: ['.', ','], French: [' ', ','], Ukrainian: ['\u00a0', ','], Swiss: ["'", '.'] };
+  for (const [name, [group, point]] of Object.entries(styles)) for (const n of [0, 7, 45, 300, 1000, 1250, 24999, 100000, 1234567]) for (const part of ['', '0', '5', '00', '75', '000', '500', '1234', '00000']) {
+    const number = String(n).replace(/\B(?=(\d{3})+$)/g, group), text = number + (part && point + part);
+    assert.equal(wholePart(text), part.length === 3 && n < 1000 ? n + part : String(n), `${name}: ${text}`);
+  }
+  assert.deepEqual(whole('1,25,000', '12,34,567'), ['125000', '1234567'], 'Lakhs');
 }
 // My PP per day: whole numbers only, whatever is typed, copied or corrected
 {
@@ -1079,6 +1206,7 @@ console.log('Series, freshness and slice replacement passed');
     '{300,7}': 300, '{1,250}': 1250, '{33.3333}': 33, '{300}': 300, '300.{75}': 300, '300.{75}0': 300750, '300.{7}5': 300, '300{,}7': 300, '12.<{3}': 132, '1000A{300,7}': 300, '1000A{x}': null, '1250!{0}': 12500, '{12}{.}{2}{5}{0}': 12250,
     '12.5*3': 13, '12.*25': 125, '12.<3': 132, '105<,>7': 1057, '1250!A7': 7, '1250!Ax': 1250, '1250!A.': 1250, '1250!A.5': null, '300.7!5': 3005,
     '[300,7]': 300, '[300.75]': 300, '1000A[300,7]': 300, '1000A[0]': null, '12[005]': 12005, '1000A[abc]': 1000, '1000A[1 250 PP]': 1250, '[33.3333]': 33, '[1,234.5678]': 1234,
+    '1,000.000': 1000, '[1,000.000]': 1000, '[20,000.500]': 20000, '1250.500': 1250, '1250.5000': 1250, '[1250.500]': 1250, '1250!.500': 1250, '1250!,500': 1250500, '1250!{.500}': 1250, '1250!<.5': 1250, '12500!<<,3': 12500,
     '[300,75]0': 3000, '[300,7]00': 30000, '1000A[.5]50': 50, '[300,7][5]': 3005, '300.7[5]': 3005, '[My PP: 1,250]': 1250, '[  12,345,678 ]': 12345678, '[300,7].250': 300250,
   })) assert.deepEqual(after(script), [pp, pp ? pp.toLocaleString('en-US') : ''], script);
   // One text is one number, typed or pasted, into an empty field and over an old number

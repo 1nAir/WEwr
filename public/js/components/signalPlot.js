@@ -1,6 +1,6 @@
 import { buildLinearTimeTicks } from '../utils/format.js';
 import { arrowText, lineGap, linePath, midText, niceTicks, priceDomain, strengthText } from '../utils/series.js';
-import { countedOf, same, signalAt, signalHills, spreadBand, stamp, updateAfter, zonesOf } from '../utils/signals.js';
+import { countedOf, litOf, same, signalAt, signalHills, spreadBand, stamp, updateAfter, zonesOf } from '../utils/signals.js';
 import { signalsOf, spreadRow } from '../contracts.js';
 
 const ok = Number.isFinite;
@@ -54,7 +54,7 @@ export function signalPlot(root, data, code, hours, { selected = null, onCursor,
   const zones = zonesOf(times, levels, reach, gaps);
   const ticks = spreadRow(row, all.length)?.slice(start), band = ticks && spreadBand(times, mids, ticks);
   const domain = priceDomain(band ? [...mids, ...band.bid, ...band.ask] : mids);
-  let cursor = last, moved = false, size = '', geo = null, svg = null, hidden = false, line = null;
+  let cursor = last, moved = false, size = '', geo = null, svg = null, hidden = false, moment = null, line = null;
 
   // Everything about a signal is counted from the update after its start, so its circle stands there
   const begin = s => {
@@ -76,9 +76,12 @@ export function signalPlot(root, data, code, hours, { selected = null, onCursor,
     const price = domain ? linePath(times, mids, x, y, reach, gaps) : { d: '', dots: [] };
     const dates = buildLinearTimeTicks(from, end, narrow ? 4 : 7).map(t => t.value)
       .filter(t => x(t) > left + 14 && x(t) < right - 8);
-    // Bright while the arrow is on, faint while the signal is quiet
-    const stretch = (a, b, side, opacity) => b > from && b > a ? `<rect x="${px(x(Math.max(from, a)))}" width="${px(Math.max(1, x(b) - x(Math.max(from, a))))}" y="0" height="${bottom}" fill="${hue(side)}" opacity="${opacity}"/>` : '';
-    const behind = signals.map(s => stretch(s.start, s.lit, s.side, 0.13) + stretch(s.lit, s.end ?? end, s.side, 0.05)).join('');
+    // The whole signal is faint, and on top of that bright while its arrow was on: a pause stays faint
+    const cover = (spans, side, opacity) => `<path d="${spans.filter(([, b]) => b >= from).map(([a, b]) => {
+      const l = x(Math.max(from, a));
+      return `M${px(l)} 0H${px(Math.max(l + 1, x(b)))}V${bottom}H${px(l)}Z`;
+    }).join('')}" fill="${hue(side)}" opacity="${opacity}"/>`;
+    const behind = signals.map(s => cover([[s.start, s.end ?? end]], s.side, 0.05) + cover(litOf(s, zones, end), s.side, 0.09)).join('');
     // Arrows stand on the price a signal is counted from, the strongest and then the longest first when they do not all fit
     const arrows = [];
     for (const s of signals.filter(s => s.start >= from).sort((a, b) => b.level - a.level || b.lit - b.start - a.lit + a.start)) {
@@ -116,7 +119,7 @@ export function signalPlot(root, data, code, hours, { selected = null, onCursor,
     svg = root.firstElementChild;
     bind();
     mark();
-    show(cursor, hidden);
+    show(cursor, hidden, moment); // Another size of the window does not move it
   }
 
   const paint = (name, s) => {
@@ -140,6 +143,7 @@ export function signalPlot(root, data, code, hours, { selected = null, onCursor,
   function show(i, quiet = false, at = null) {
     cursor = Math.max(0, Math.min(last, i));
     hidden = quiet;
+    moment = at;
     // At rest it is the selected signal. Its start can be missing here: the range begins later or old samples are thinned
     const own = quiet && selected && selected.start !== times[cursor] ? selected : null;
     const ts = own?.start ?? at ?? times[cursor], mid = own ? own.price : at == null ? mids[cursor] : null, missing = !ok(mid);

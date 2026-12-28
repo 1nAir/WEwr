@@ -184,6 +184,12 @@ def update_windows(root, snapshot, new_rows, daily):
         )
 
 
+def average_price(item):
+    """The file has the average rounded to 0.001. For the cheapest items half of that step is already 0.7% of the price."""
+    units = item.get("total_units")
+    return item.get("total_money", 0) / units if units else item.get("vwap")
+
+
 def enrich_trades(front, ob):
     for key, p in front.get("periods", {}).items():
         for code, item in p.get("items", {}).items():
@@ -196,7 +202,7 @@ def enrich_trades(front, ob):
                 )
                 if p.get("total_market_money")
                 else None,
-                mid_vs_vwap_pct=diff(mid, item.get("vwap")),
+                mid_vs_vwap_pct=diff(mid, average_price(item)),
                 mid_vs_poc_pct=diff(mid, item.get("poc_price")),
             )
 
@@ -401,7 +407,7 @@ def overview(meta, analytics, prof, books, trades, companies):
         comp = companies.get(code, {})
         trade = trades.get("periods", {}).get("24h", {}).get("items", {}).get(code, {})
         bid, ask = book.get("best_bid"), book.get("best_ask")
-        vwap = trade.get("vwap")
+        average = average_price(trade)
 
         def qty(side):
             rows = book.get(side, {}).get("ladder") or []
@@ -439,9 +445,9 @@ def overview(meta, analytics, prof, books, trades, companies):
             walls={side: [a[key], a.get("clear_"+direction+"_hrs")]
                    if a.get(key) else None
                    for side,direction,key in (("bid","buy","buy_w2_btc"),("ask","sell","sell_w2_btc"))},
-            vwap_24h=vwap,
-            bid_vs_vwap_pct=diff(bid, vwap),
-            ask_vs_vwap_pct=diff(ask, vwap),
+            vwap_24h=trade.get("vwap"),
+            bid_vs_vwap_pct=diff(bid, average),
+            ask_vs_vwap_pct=diff(ask, average),
             f6=fc("6h"),
             f24=fc("24h"),
             min_pp=p.get("min_pp"),

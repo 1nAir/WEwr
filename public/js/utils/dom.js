@@ -59,6 +59,14 @@ export const chartLibrary = () => library ||= new Promise(done => {
 /** Instead of params.size: Safari has it only since version 17, so an iPhone with iOS 16 lost the item from the address. */
 export const hasParams = params => Boolean(params && String(params));
 
+/** The page can change its height above a row, the row itself stays where it was. `find` is asked again: the row can be built anew. */
+export function holdStill(find, render) {
+  const top = find()?.getBoundingClientRect().top;
+  render();
+  const next = find()?.getBoundingClientRect().top;
+  if (top != null && next != null && Math.abs(next - top) > 1) window.scrollBy({ top: next - top, behavior: 'instant' });
+}
+
 /** Changes the address without a new history entry. Safari allows it 100 times in 10 seconds and then throws, a held arrow key makes more. */
 export function setAddress(hash) {
   try {
@@ -92,7 +100,7 @@ if (typeof document !== 'undefined') {
 }
 export function userIsBusy() {
   const active = document.activeElement;
-  return touching || !!document.querySelector('.chart-expanded, .item-menu-list:not([hidden])') || !!active?.matches('input[type=text]') ||
+  return touching || !!document.querySelector('.item-menu-list:not([hidden])') || !!active?.matches('input[type=text]') ||
     (!!active?.matches('select') && Date.now() - selectUsed < 60000);
 }
 /** Waits until the user is free. False when `wanted` stops being true. */
@@ -121,7 +129,9 @@ export function keepPlace(root, render) {
     selector = names.map(n => `[${n}="${CSS.escape(active.getAttribute(n))}"]`).join('');
   }
   render();
-  if (active && !active.isConnected && selector) refocus(root.querySelector(active.tagName + selector));
+  // A chart that was only moved is the same element, but it has lost the focus too
+  if (active?.isConnected) { if (document.activeElement !== active) refocus(active); }
+  else if (selector) refocus(root.querySelector(active.tagName + selector));
   if (top && column()?.dataset.code === code) column().scrollTop = top;
   if (window.scrollY !== y) window.scrollTo({ top: y, behavior: 'instant' });
 }

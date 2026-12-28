@@ -184,7 +184,7 @@ export class HistoryChartWidget {
   }
 
   savePreference() {
-    store.save({ chartPrefs: { ...store.prefs.chartPrefs, [this.title]: { metric: this.activeMetric } } });
+    store.save({ chartPrefs: { [this.title]: { metric: this.activeMetric } } });
   }
 
   /** The period may have been changed on another screen. */

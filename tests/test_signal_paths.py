@@ -179,6 +179,17 @@ class Paths(unittest.TestCase):
                 move = front["periods"]["24h"]["items"]["steel"]["mid_vs_vwap_pct"]
                 self.assertEqual(move, None if ticks is None else round(ticks / 20 - 100, 2))
 
+    def test_percent_to_the_exact_average(self):
+        # The average in the file is rounded: 0.0685 is 0.069 there, and the whole percent would be about the rounding
+        grain = dict(total_money=68.5, total_units=1000, vwap=0.069, poc_price=0.068)
+        front = {"periods": {"24h": {"total_market_money": 100, "items": {"grain": grain}}}}
+        market_exports.enrich_trades(front, {"grain": {"best_bid": 0.068, "best_ask": 0.069}})
+        self.assertEqual((grain["mid_vs_vwap_pct"], grain["mid_vs_poc_pct"], grain["vwap"]), (0.0, 0.74, 0.069))
+        meta = {"generated_at": 1, "timestamps": {}}
+        card = market_exports.overview(meta, {"items": {}}, {}, {"grain": {"best_bid": 0.068, "best_ask": 0.069}}, front, {})["items"]["grain"]
+        self.assertEqual((card["bid_vs_vwap_pct"], card["ask_vs_vwap_pct"], card["vwap_24h"]), (-0.73, 0.73, 0.069))
+        self.assertIsNone(market_exports.average_price({}))
+
     def test_crossed_quotes_in_event_outcomes(self):
         # A fade needs a price on both ends. One skewed pair no longer erases it.
         log = series([0, 1, 1, 0, 0])

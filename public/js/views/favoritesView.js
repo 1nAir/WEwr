@@ -5,10 +5,10 @@ import { signalNow } from '../contracts.js';
 import { freshness } from '../utils/freshness.js';
 import { arrowText, change, linePath, lineGap, midText, priceDomain, strengthText, tone } from '../utils/series.js';
 import { readPref, signalCell, signalHills, spreadText, stamp, zonesOf } from '../utils/signals.js';
-import { escapeHtml, timeAgo, formatPrice, formatPPPrice, formatInt, formatSpreadPct } from '../utils/format.js';
+import { escapeHtml, fixed, timeAgo, formatDay, formatPrice, formatPPPrice, formatInt, formatSpreadPct } from '../utils/format.js';
 
 const RANGES = [[24, '24H', '24h'], [72, '3D', '3d'], [168, '7D', '7d']];
-const signed = (n, digits) => (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(n).toFixed(digits) + '%';
+const signed = (n, digits) => (n > 0 ? '+' : n < 0 ? '−' : '') + fixed(Math.abs(n), digits) + '%';
 
 /** Below 0.05% the price did not move for a reader, so it gets no sign and no colour. */
 function changeText(pct) {
@@ -55,7 +55,7 @@ export class FavoritesView {
   perDay(code) {
     const it = this.profit?.[code];
     const [min, max] = ['min', 'max'].map(side => it?.[`${side}_net_profit`] / it?.pp * store.prefs.pp);
-    return Number.isFinite(min) && Number.isFinite(max) ? `<span class="nowrap">Min ${formatInt(min)} ₿ ·</span> <span class="nowrap">Max ${formatInt(max)} ₿</span>` : '';
+    return Number.isFinite(min) && Number.isFinite(max) ? `<span class="nowrap">Min ${formatDay(min)} ₿ ·</span> <span class="nowrap">Max ${formatDay(max)} ₿</span>` : '';
   }
 
   /** Another tab of the browser changed the items or the PP. */
@@ -126,7 +126,7 @@ export class FavoritesView {
     } else if (retry != null) this.history();
     else if (hours) {
       this.hours = Number(hours);
-      store.save({ chartPrefs: { ...store.prefs.chartPrefs, myMarket: { hours: this.hours } } });
+      store.save({ chartPrefs: { myMarket: { hours: this.hours } } });
       keepPlace(this.root, () => this.render());
     } else if (button.dataset.show != null) this.toggle(button.closest('.market-card'));
   }

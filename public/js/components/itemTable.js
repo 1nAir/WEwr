@@ -1,6 +1,6 @@
 import { store } from '../store.js';
 import { escapeHtml, renderItemName } from '../utils/format.js';
-import { WIDE, chartLibrary, keepPlace, observeOnce, refreshHistory, renderKeepingFocus, syncParams } from '../utils/dom.js';
+import { WIDE, chartLibrary, holdStill, keepPlace, observeOnce, refreshHistory, renderKeepingFocus, syncParams } from '../utils/dom.js';
 import { HistoryChartWidget } from './historyChart.js';
 import { ownHeight, ownHistory } from './ownHistory.js';
 
@@ -100,13 +100,7 @@ export class ItemTableView {
 
   row(code) { return this.mountEl.querySelector(`[data-${this.rowAttr}="${CSS.escape(code)}"]`); }
 
-  /** The page can change its height above the row, the row itself stays where it was. */
-  anchored(code, render) {
-    const top = this.row(code)?.getBoundingClientRect().top;
-    render();
-    const next = this.row(code)?.getBoundingClientRect().top;
-    if (top != null && next != null && Math.abs(next - top) > 1) window.scrollBy({ top: next - top, behavior: 'instant' });
-  }
+  anchored(code, render) { holdStill(() => this.row(code), render); }
 
   toggle(code, row) {
     const open = this.isOpen(code), rows = this.openRows();
@@ -197,11 +191,16 @@ export class ItemTableView {
     this.syncUrl();
   }
 
-  /** The star was pressed. The details stay until the next visit, on a phone the row too, so a slip can be undone. */
-  onPreferences() {
+  /**
+   * The star of `code` was pressed. The details stay until the next visit, on a phone the row too, so a slip can be undone.
+   * Without the last star there is no Mine: all rows come back, and the next star does not take them away again.
+   */
+  onPreferences(code) {
     if (!this.data) return;
+    const over = this.drawnMine && !this.mineOnly();
+    if (over) store.save({ mineOnly: false });
     if (this.drawn && !this.inList(this.drawn)) this.unwatched = this.drawn;
-    if (this.wide.matches && store.prefs.mineOnly) this.redraw();
+    if (over || (this.wide.matches && store.prefs.mineOnly)) this.anchored(code, () => this.redraw());
     else this.renderPills();
     this.syncUrl();
   }
@@ -287,6 +286,7 @@ export class ItemTableView {
     this.renderSide();
     this.shown = this.signature();
     this.drawn = this.current;
+    this.drawnMine = this.mineOnly();
     this.followChart();
   }
 
