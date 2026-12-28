@@ -103,6 +103,7 @@ export const GUIDE_CONTENT = {
     <details class="guide-formulas"><summary>Formulas</summary>
       <div><strong>Closed</strong>: the score passed to the other side, or there was no arrow for a day. The percent next to it is how the price changed from the start of the signal to its close: green when it went with the arrow, red when against it. The spread is not taken off.</div>
       <div><strong>Turned</strong>: the arrow changed its side, so one signal closed and another began.</div>
+      <div><strong>Back</strong>: the arrow lit up again before its signal closed. Important has it when it was off for 3 hours or more, or went out over a day ago.</div>
       <div><strong>Volume</strong>: the last hour was at least 3× the 24h hourly average and at least 5,000 ₿.</div>
     </details>`,
   companies: `

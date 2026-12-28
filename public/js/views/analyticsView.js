@@ -67,29 +67,36 @@ export class AnalyticsView {
   refresh(data) {
     this.data = data;
     keepPlace(this.mountEl, () => this.refreshTable());
-    this.updateHistory(Math.max(data.timestamp, this.historyChart?.linked || 0));
+    this.updateHistory();
   }
 
-  updateHistory(minTs, now = false) {
+  /**
+   * Brings the chart up to the newest moment the site knows about. The table, Events and a link can be ahead of its file:
+   * they already have a signal that has just begun, or the end of one. `now` does not wait until the chart is in view.
+   */
+  updateHistory(now = false) {
+    const events = store.cache.get(SECTIONS.events.file)?.snapshot_ts || 0;
     this.stopHistory?.();
     this.stopHistory = refreshHistory(store, HISTORY,
       this.mountEl.querySelector('#analytics-history-chart-mount'), history => {
+        if (history === this.historyData) return;
         this.historyData = history;
         this.mountHistoryChart();
-      }, { minTs, now });
+      }, { minTs: Math.max(this.data.timestamp, events, this.historyChart?.linked || 0), now, held: this.historyData });
   }
 
   async loadHistory() {
-    const data = this.data;
+    const turn = this.loading = {}; // The table can be updated while the history is on its way
     try {
       const history = await store.fetchSlice(HISTORY);
-      if (data !== this.data) return;
+      if (turn !== this.loading) return;
       this.historyData = history;
       this.mountHistoryChart();
-      if (store.state.section === 'analytics' && store.state.analyticsSubtab === 'signals') this.jump();
+      if (this.pendingJump && store.state.section === 'analytics' && store.state.analyticsSubtab === 'signals') this.jump();
+      else this.updateHistory();
     } catch {
       const mount = this.mountEl.querySelector('#analytics-history-chart-mount');
-      if (!mount || data !== this.data) return;
+      if (!mount || turn !== this.loading) return;
       mount.innerHTML = '<button class="action">Retry signal history</button>';
       mount.firstChild.onclick = () => this.loadHistory();
     }
@@ -115,12 +122,9 @@ export class AnalyticsView {
 
   jump() {
     if (!this.pendingJump || !this.historyChart || !this.historyData) return;
-    const { ts } = this.pendingJump;
     this.historyChart.jump({ ...this.pendingJump, period: this.chartState.period });
     this.pendingJump = null;
-    // Events can be newer than this history: it knows a signal that has just begun, or the end of this one
-    const known = Math.max(ts, store.cache.get(SECTIONS.events.file)?.snapshot_ts || 0);
-    if (known > this.historyData.snapshot_ts) this.updateHistory(known, true);
+    this.updateHistory(true);
   }
 
   /** A link with a time or a period opens the chart, any other link opens the row. Old links also had a model. */

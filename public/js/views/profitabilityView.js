@@ -64,25 +64,25 @@ export class ProfitabilityView extends ItemTableView {
       store.save({ pp });
       this.redraw();
     };
-    // Of "300,7" only 300 gets in, typed or copied. A point and the digits after it wait here: a third digit makes them thousands
+    // Of "300,7" only 300 gets in. While typing, a point and the digits after it wait here: a third digit makes them thousands
     let rest = '', place = '';
     const here = () => [input.value, input.selectionStart, input.selectionEnd].join();
-    const put = (e, text) => {
-      const waiting = here() === place ? rest : '', [whole, tail] = wholePart(waiting + text), number = /\d/.test(text);
-      if (number && !waiting && !tail) return; // The browser puts it in
+    const put = (e, text, typed = false) => {
+      const [whole, tail] = wholePart((typed && here() === place ? rest : '') + text);
+      if (whole === text) return; // The browser puts digits in
       e.preventDefault();
-      if (number) {
+      if (/\d/.test(text)) {
         input.setRangeText(whole, input.selectionStart, input.selectionEnd, 'end');
         read();
       }
-      rest = tail;
+      rest = typed ? tail : '';
       place = here();
     };
     input.addEventListener('input', () => {
       rest = '';
       read();
     });
-    input.addEventListener('beforeinput', e => { if (e.data && e.inputType === 'insertText') put(e, e.data); });
+    input.addEventListener('beforeinput', e => { if (e.data && e.inputType === 'insertText') put(e, e.data, true); });
     input.addEventListener('paste', e => put(e, e.clipboardData.getData('text')));
     input.addEventListener('drop', e => put(e, e.dataTransfer.getData('text')));
     const tidy = () => {

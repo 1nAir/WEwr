@@ -129,10 +129,11 @@ export function keepPlace(root, render) {
 /**
  * Keeps a history file in step with its screen: at once when the chart is near or `now` is set,
  * otherwise on the way to it. `minTs` is the time of the data on the screen: a file that already has it
- * is not loaded again. Returns a function that cancels the wait.
+ * is not loaded again. `held` is the file the chart has: while a chart waits, the store is empty, so another screen
+ * asks for a new one. Returns a function that cancels the wait.
  */
-export function refreshHistory(store, file, mount, apply, { minTs = 0, now = false } = {}) {
-  const known = store.cache.get(file);
+export function refreshHistory(store, file, mount, apply, { minTs = 0, now = false, held = null } = {}) {
+  const known = store.cache.get(file) || held;
   if (!known || !mount) return () => {};
   const shown = sliceTime(file, known);
   // The files of one snapshot are written within half a minute

@@ -62,7 +62,7 @@ export function signalPlot(root, data, code, hours, { selected = null, onCursor,
     // Without that update the signal keeps its own price: old samples are thinned
     return i >= 0 && ok(mids[i]) ? [times[i], mids[i]] : [s.start, ok(s.price) ? s.price : mids[lower(times, s.start)]];
   };
-  const home = () => selected && selected.start >= from ? Math.min(last, lower(times, selected.start)) : last;
+  const home = () => selected ? Math.min(last, lower(times, selected.start)) : last;
 
   function draw() {
     const w = Math.max(200, root.clientWidth), height = Math.max(150, root.clientHeight);
@@ -189,7 +189,7 @@ export function signalPlot(root, data, code, hours, { selected = null, onCursor,
       const i = { ArrowLeft: cursor - 1, ArrowRight: cursor + 1, Home: 0, End: last }[e.key];
       if (i !== undefined) { e.preventDefault(); show(i); }
       else if (e.key === 'Escape' && !hidden) { e.preventDefault(); e.stopPropagation(); rest(); }
-      else if (e.key === 'Enter' && onSelect) {
+      else if (e.key === 'Enter' && onSelect && !(hidden && selected)) { // At rest it is the selected signal already
         const pick = signalAt(signals, times[cursor]);
         if (pick) onSelect(pick);
       }

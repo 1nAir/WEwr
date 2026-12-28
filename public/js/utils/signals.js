@@ -190,9 +190,17 @@ export function countedOf(s, times, mids) {
   let z = s.end && s.end < times[newest] ? updateAfter(times, s.end) : newest;
   while (z > a && !Number.isFinite(mids[z])) z--;
   if (!Number.isFinite(s.last) || a < 0 || z <= a || !(mids[a] > 0)) return null;
-  // A jump that has not lasted for two updates is cut from the result, then the line goes to the price on the way it was cut to
-  const cut = Math.abs(100 * s.side * (mids[z] / mids[a] - 1) - s.last) > 0.011, to = mids[a] * (1 + s.side * s.last / 100);
-  return [[times[a], mids[a]], [times[z], cut ? mids.slice(a, z).reduce((best, v) => Math.abs(v - to) < Math.abs(best - to) ? v : best) : mids[z]]];
+  // The server cuts a jump that has not lasted for two updates from the result, the line ends on the same price
+  let low = mids[a], high = low;
+  for (let i = a + 1; i <= z; i++) {
+    const pair = [mids[i - 1], mids[i]];
+    if (!pair.every(Number.isFinite)) continue;
+    high = Math.max(high, Math.min(...pair));
+    low = Math.min(low, Math.max(...pair));
+  }
+  const last = Math.max(low, Math.min(high, mids[z]));
+  // Among old thinned samples the prices of the result can be missing, then there is no line
+  return Math.abs(100 * s.side * (last / mids[a] - 1) - s.last) < 0.011 ? [[times[a], mids[a]], [times[z], last]] : null;
 }
 
 /**

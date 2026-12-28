@@ -277,15 +277,18 @@ try {
   assert.equal(outcomeOf(past({ result: 'later' }))[0], 'Signal details unavailable', 'A word that this page does not know');
 
   // Oil fell from 0.1825 to 0.1820 while the price at the start was 0.1815
-  const times = [0, 600, 1200, 1800, 2400], mids = [0.1815, 0.1825, 0.183, 0.1822, 0.182], oil = { start: 0, end: 1800, side: -1, last: 0.27 };
+  const times = [0, 600, 1200, 1800, 2400], mids = [0.1815, 0.1825, 0.183, 0.182, 0.182], oil = { start: 0, end: 1800, side: -1, last: 0.27 };
   const line = [[600, 0.1825], [2400, 0.182]];
   assert.deepEqual(countedOf(oil, times, mids), line);
   assert.deepEqual(countedOf({ ...oil, end: null }, times, mids), line, 'Not closed: until now');
   assert.deepEqual(countedOf({ ...oil, end: 2400 }, times, mids), line, 'Closed by the newest update');
-  assert.deepEqual(countedOf({ ...oil, end: null, last: 0.16 }, times, [...mids.slice(0, 4), null]), [[600, 0.1825], [1800, 0.1822]], 'The newest price is lost');
-  assert.deepEqual(countedOf({ ...oil, last: 0 }, times, mids), [[600, 0.1825], [2400, 0.1825]], 'The last jump was not counted, the line ends where it was cut');
+  assert.deepEqual(countedOf({ ...oil, end: null }, [...times, 3000], [...mids, null]), line, 'The newest price is lost');
+  assert.deepEqual(countedOf({ ...oil, last: 0.16 }, times, [0.1815, 0.1825, 0.183, 0.1822, 0.182]), [[600, 0.1825], [2400, 0.1822]], 'A price of one update is not counted yet, the line ends on the one that was held');
+  assert.deepEqual(countedOf({ ...oil, last: 0 }, times, [0.1815, 0.1825, null, 0.183, 0.07]), [[600, 0.1825], [2400, 0.1825]], 'A lost price is not a zero');
   assert.deepEqual(countedOf({ ...oil, side: 1, last: 0.55 }, times, [0.18, 0.1825, 0.183, 0.1835, 0.19]), [[600, 0.1825], [2400, 0.1835]]);
   assert.deepEqual(countedOf({ start: 0, end: 1800, side: 1, last: 0.29 }, times, [28, 28.031, 28.07, 28.1135, 29]), [[600, 28.031], [2400, 28.1135]], 'A price that was there: 0.29% of 28 is not exact');
+  assert.deepEqual(countedOf({ start: 0, end: null, side: -1, last: 0.12 }, times, [8.2, 8.1455, 8.14, 8.136, 8.135]), [[600, 8.1455], [2400, 8.136]], 'So close that the percent is almost the same');
+  assert.equal(countedOf({ ...oil, last: 1.4 }, times, mids), null, 'The prices of the result are not in the file');
   assert.equal(countedOf({ ...oil, start: 2400, end: null, last: null }, times, mids), null);
   assert.equal(countedOf({ ...oil, start: 1800, end: null, last: 0 }, times, mids), null, 'One update is a point, not a line');
   assert.equal(countedOf(oil, [0, 7200, 9000], [1, 2, 3]), null, 'Old samples are thinned');
@@ -462,7 +465,7 @@ try {
   // A link to a signal reaches the chart whole, now or after the history loads
   const jumps = [], chart = { period: '7d', jump: link => jumps.push(link), selectItem: () => assert.fail('This would rewrite the address') };
   const signals = Object.assign(Object.create(AnalyticsView.prototype), {
-    data: { items: { iron: {} } }, chartState: { item: 'wood', period: '7d' }, showSelected() {}, historyChart: chart, historyData: {},
+    data: { items: { iron: {} } }, chartState: { item: 'wood', period: '7d' }, showSelected() {}, updateHistory() {}, historyChart: chart, historyData: {},
   });
   const link = { item: 'iron', ts: 123, period: '7d' }, params = new URLSearchParams('item=iron&horizon=6h&ts=123'); // An old link had a model
   signals.focusItem('iron', params);
@@ -473,15 +476,64 @@ try {
   signals.historyData = {};
   signals.jump();
   assert.deepEqual(jumps, [link, link]);
-  // Events is newer than the history: the end of the signal, or a signal that has just begun, is known only there
-  const asked = [], events = 'signal_events.json';
-  signals.updateHistory = (...args) => asked.push(args);
-  for (const [seen, shown, ts] of [[200, 100, 50], [200, 200, 50], [null, 200, 50], [200, 200, 300]]) {
-    if (seen) store.cache.set(events, { snapshot_ts: seen }); else store.cache.delete(events);
-    signals.historyData = { snapshot_ts: shown };
-    signals.focusItem('iron', new URLSearchParams(`item=iron&ts=${ts}`));
+}
+
+// The chart of signals follows the newest moment the site knows about: from the table, from Events or from a link
+{
+  const { AnalyticsView } = await import('../public/js/views/analyticsView.js');
+  const { replaceSlice, fetchSlice, state } = store, name = 'signals_history.json', events = 'signal_events.json', tick = () => new Promise(resolve => setTimeout(resolve));
+  const mount = { isConnected: true, near: true, getClientRects: () => [1], getBoundingClientRect: () => ({ top: mount.near ? 0 : 5000, bottom: mount.near ? 100 : 5100 }) };
+  const seen = [], file = time => ({ snapshot_ts: time, labels: [time] }), asked = [];
+  let scroll = null;
+  globalThis.innerHeight = 800;
+  globalThis.IntersectionObserver = class { constructor(found) { this.found = found; } observe() { scroll = () => this.found([{ isIntersecting: true }]); } disconnect() { scroll = null; } };
+  globalThis.document.querySelector = () => null;
+  store.replaceSlice = async (which, minTs) => { asked.push(minTs); store.cache.set(which, file(minTs)); return store.cache.get(which); };
+  const screen = (table, shown) => {
+    store.clearCache();
+    asked.length = seen.length = 0;
+    scroll = null;
+    const view = Object.assign(Object.create(AnalyticsView.prototype), {
+      data: { timestamp: table, items: { iron: {} } }, chartState: { period: '7d' }, showSelected() {}, refreshTable() {}, mountEl: { contains: () => false, querySelector: q => q[0] === '#' ? mount : null },
+      historyChart: { linked: null, jump({ ts }) { this.linked = ts; } }, historyData: shown && file(shown), mountHistoryChart() { seen.push(this.historyData.snapshot_ts); },
+    });
+    if (shown) store.cache.set(name, view.historyData);
+    return view;
+  };
+  const jumpTo = async (view, ts) => { view.focusItem('iron', new URLSearchParams(`item=iron&ts=${ts}`)); await tick(); return [asked.join(), seen.join()]; };
+  assert.deepEqual(await jumpTo(screen(1000, 1000), 50), ['', ''], 'Nothing is newer, the chart is not drawn twice');
+  assert.deepEqual(await jumpTo(screen(1600, 1000), 50), ['1600', '1600'], 'The table is newer');
+  assert.deepEqual(await jumpTo(screen(1000, 1000), 1600), ['1600', '1600'], 'The link is newer');
+  const ahead = screen(1000, 1000);
+  store.cache.set(events, { snapshot_ts: 1600 });
+  assert.deepEqual(await jumpTo(ahead, 50), ['1600', '1600'], 'Events is newer');
+  // New data come again and again while the chart is far below, then a link opens it, or the player scrolls to it
+  for (const [link, times] of [[true, 1], [true, 2], [false, 1], [false, 3]]) {
+    const view = screen(1000, 1000);
+    mount.near = false;
+    for (let i = 1; i <= times; i++) view.refresh({ timestamp: 1000 + 600 * i, items: { iron: {} } });
+    await tick();
+    assert.deepEqual([asked.length, seen.length], [0, 0], 'A chart nobody looks at does not load anything');
+    mount.near = true;
+    if (link) await jumpTo(view, 50); else { scroll(); await tick(); }
+    assert.deepEqual([asked.join(), seen.join()], [`${1000 + 600 * times}`, `${1000 + 600 * times}`], `${link ? 'A link' : 'A scroll'} after ${times}`);
   }
-  assert.deepEqual([asked, jumps.length], [[[200, true], [300, true]], 6]);
+  // The history is still on its way when the table gets newer
+  for (const link of [false, true]) {
+    const view = screen(1000, null);
+    let come;
+    store.state = { ...state, section: 'analytics', analyticsSubtab: 'signals' };
+    store.fetchSlice = async which => { await new Promise(resolve => { come = resolve; }); store.cache.set(which, file(1000)); return store.cache.get(which); };
+    const loaded = view.loadHistory();
+    view.refresh({ timestamp: 1600, items: { iron: {} } });
+    if (link) view.focusItem('iron', new URLSearchParams('item=iron&ts=50'));
+    come();
+    await loaded;
+    await tick();
+    assert.deepEqual([seen, asked, view.historyChart.linked], [[1000, 1600], [1600], link ? 50 : null], 'The old one first, the new one right after it');
+  }
+  Object.assign(store, { replaceSlice, fetchSlice, state });
+  delete globalThis.IntersectionObserver;
   store.clearCache();
 }
 
@@ -961,7 +1013,46 @@ console.log('Series, freshness and slice replacement passed');
   const { delta, wholePart } = await import('../public/js/utils/format.js');
   assert.deepEqual([delta(0.2), delta(-0.2), delta(-0.004), delta(-5.14, 1), delta(0.04, 1), delta(null)], ['+0.20%', '−0.20%', '0.00%', '−5.1%', '0.0%', '—']);
   const parts = (...texts) => texts.map(text => wholePart(text).join('|'));
-  assert.deepEqual(parts('500', '1,250', '1.250', '1 250', '1.250.000', '005', '1,2500'), ['500|', '1250|', '1250|', '1250|', '1250000|', '005|', '12500|'], 'Thousands');
-  assert.deepEqual(parts('300.7', '12,5', '300.', '12,345.6', '300,75 PP', '.5'), ['300|.7', '12|,5', '300|.', '12345|.6', '300|,75', '|.5'], 'A fraction');
+  assert.deepEqual(parts('500', '1,250', '1.250', '1 250', '1.250.000', '005', '1,2500'), ['500|', '1250|', '1250|', '1250|', '1250000|', '005|', '1|,2500'], 'Thousands');
+  assert.deepEqual(parts('300.7', '12,5', '300.', '12,345.6', '300,75 PP', '.5', '33.3333', '1,234.56789'), ['300|.7', '12|,5', '300|.', '12345|.6', '300|,75', '|.5', '33|.3333', '1234|.56789'], 'A fraction');
   assert.deepEqual(parts('', '0', 'abc', '.'), ['|', '0|', '|', '|.']);
+}
+// My PP per day: whole numbers only, whatever is typed, copied or corrected
+{
+  const { ProfitabilityView } = await import('../public/js/views/profitabilityView.js');
+  const { prefs, save } = store;
+  store.save = patch => Object.assign(store.prefs, patch);
+  /** A text field as far as the page uses it: keys, a paste with maxlength, a caret and a selection. */
+  class Field {
+    constructor() { Object.assign(this, { value: '', selectionStart: 0, selectionEnd: 0, on: {} }); }
+    addEventListener(type, call) { this.on[type] = call; }
+    setSelectionRange(a, b) { this.selectionStart = a; this.selectionEnd = b; }
+    setRangeText(text, a, b) { this.value = this.value.slice(0, a) + text + this.value.slice(b); this.setSelectionRange(a + text.length, a + text.length); }
+    send(type, more) { let kept = true; this.on[type]({ preventDefault() { kept = false; }, ...more }); return kept; }
+    insert(text) { this.setRangeText(text.slice(0, 11 - this.value.length + this.selectionEnd - this.selectionStart), this.selectionStart, this.selectionEnd); this.on.input(); }
+    paste(text) { if (this.send('paste', { clipboardData: { getData: () => text } })) this.insert(text); }
+    key(k) {
+      if (k === '*') { if (this.selectionStart === this.selectionEnd) this.selectionStart = Math.max(0, this.selectionStart - 1); this.insert(''); }
+      else if (k === '<' || k === '>') this.setSelectionRange(...Array(2).fill(Math.max(0, this.selectionStart + (k === '<' ? -1 : 1))));
+      else if (k === 'A') this.setSelectionRange(0, this.value.length);
+      else if (k === '!') { this.on.blur(); this.setSelectionRange(this.value.length, this.value.length); }
+      else if (this.send('beforeinput', { inputType: 'insertText', data: k })) this.insert(k);
+    }
+  }
+  // Keys one after another: * Backspace, < and > arrows, A selects everything, ! leaves the field and comes back. A text in [] is pasted
+  const after = script => {
+    const field = new Field(), view = Object.assign(Object.create(ProfitabilityView.prototype), { mountEl: { querySelector: () => field }, redraw() {} });
+    store.prefs = { ...prefs, pp: null };
+    view.bindControls();
+    for (const [, pasted, key] of script.matchAll(/\[(.*?)\]|(.)/g)) pasted == null ? field.key(key) : field.paste(pasted);
+    field.key('!');
+    return [store.prefs.pp, field.value];
+  };
+  for (const [script, pp] of Object.entries({
+    '300.7': 300, '300,75': 300, '12.': 12, '.5': null, '0.5': null, '1,250': 1250, '1.250': 1250, '1 250': 1250, '1,250.5': 1250, '1x2 3': 123, '123456789012': 123456789,
+    '12.5*3': 13, '12.*25': 125, '12.<3': 132, '105<,>7': 1057, '1250!A7': 7, '1250!Ax': 1250, '1250!A.': 1250, '1250!A.5': null, '300.7!5': 3005,
+    '[300,7]': 300, '[300.75]': 300, '1000A[300,7]': 300, '1000A[0]': null, '12[005]': 12005, '1000A[abc]': 1000, '1000A[1 250 PP]': 1250, '[33.3333]': 33, '[1,234.5678]': 1234,
+    '[300,75]0': 3000, '[300,7]00': 30000, '1000A[.5]50': 50, '[300,7][5]': 3005, '300.7[5]': 3005, '[My PP: 1,250]': 1250, '[  12,345,678 ]': 12345678, '[300,7].250': 300250,
+  })) assert.deepEqual(after(script), [pp, pp ? pp.toLocaleString('en-US') : ''], script);
+  Object.assign(store, { prefs, save });
 }

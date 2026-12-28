@@ -203,11 +203,11 @@ export function delta(n, digits = 2) {
   return `${!Number(size) ? '' : n > 0 ? '+' : '−'}${size}%`;
 }
 /**
- * A typed or copied number as [digits of its whole part, the rest]. One or two digits after the last point or comma are
- * a fraction, three are thousands: "300,7" is ["300", ",7"], "1,250" and "1 250" are ["1250", ""].
+ * A typed or copied number as [digits of its whole part, the rest]. Three digits after the last point or comma are
+ * thousands, any other number of them is a fraction: "1,250" and "1 250" are ["1250", ""], "300,7" is ["300", ",7"].
  */
 export function wholePart(text) {
-  const [, whole, rest = ''] = /^(.*?)([.,]\d{0,2})?$/.exec(text.replace(/[^\d.,]/g, ''));
+  const [, whole, rest = ''] = /^(.*?)([.,](?:\d{0,2}|\d{4,}))?$/.exec(text.replace(/[^\d.,]/g, ''));
   return [whole.replace(/\D/g, ''), rest];
 }
 export const pct = n => Number.isFinite(n) ? n + '%' : '—';
