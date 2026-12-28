@@ -196,17 +196,28 @@ export function buildLinearTimeTicks(xMin, xMax, maxTicks = 7) {
   return ticks;
 }
 
+/** toFixed() makes 0.9 of 0.95, because the computer keeps 0.95 a little smaller. Here it is 1.0 as on paper. */
+export const fixed = (n, digits) => (Math.sign(n) * Math.round(Math.abs(n) * 10 ** digits + 1e-9) / 10 ** digits).toFixed(digits);
+
+/** ₿ a day: a small sum keeps one decimal, so it does not read as nothing. */
+export const formatDay = n => Math.abs(n) < 100 ? fixed(n, 1) : formatInt(n);
+
 /** "+0.20%", "−5.1%", "0.0%" */
 export function delta(n, digits = 2) {
   if (!Number.isFinite(n)) return '—';
-  const size = Math.abs(n).toFixed(digits);
+  const size = fixed(Math.abs(n), digits);
   return `${!Number(size) ? '' : n > 0 ? '+' : '−'}${size}%`;
 }
 /**
- * Digits of the whole part of a typed or copied number. Three digits after the last point or comma are thousands, any
- * other number of them is a fraction: "1,250" and "1 250" are "1250", "300,7" is "300".
+ * Digits of the whole part of a typed or copied number: "1,250" and "1 250" are "1250", "300,7" is "300".
+ * The last point or comma stands for thousands when three digits follow it, and before it are up to three digits or more
+ * marks of the same kind. Any other one begins a fraction: "1,000.000" is "1000", "1250.500" is "1250", "0.500" is "0".
  */
 export function wholePart(text) {
-  return text.replace(/[^\d.,]/g, '').replace(/[.,](?:\d{0,2}|\d{4,})$/, '').replace(/\D/g, '');
+  const number = text.replace(/[^\d.,]/g, ''), at = Math.max(number.lastIndexOf('.'), number.lastIndexOf(','));
+  if (at < 0) return number;
+  const before = number.slice(0, at), [mark, other] = number[at] === '.' ? '.,' : ',.';
+  const thousands = number.length - at === 4 && !before.includes(other) && (before.length < 4 || before.includes(mark)) && /[1-9]/.test(before);
+  return (thousands ? number : before).replace(/\D/g, '');
 }
 export const pct = n => Number.isFinite(n) ? n + '%' : '—';

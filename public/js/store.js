@@ -1,6 +1,6 @@
 import { validSlice } from './contracts.js';
 import { escapeHtml } from './utils/format.js';
-import { mayReplace } from './utils/freshness.js';
+import { mayReplace, sliceTime } from './utils/freshness.js';
 
 const IS_LOCAL =
   typeof window !== 'undefined' &&
@@ -15,6 +15,16 @@ export const PREFS = 'wealthrate_prefs_v1';
 /** Until when the data come through the site and not straight from GitHub, see load(). */
 const DETOUR = 'wealthrate_detour_until', HOUR = 3600000;
 
+/** Choices kept separately for each table or screen. */
+const BY_SCREEN = ['sort', 'chartPrefs'];
+
+/** The time of a file, to tell an older answer from a newer one. */
+const newest = meta => Math.max(0, ...Object.values(meta?.timestamps || {}).filter(Number.isFinite));
+const timeOf = (filename, data) => filename === 'meta.json' ? newest(data) : sliceTime(filename, data);
+
+/** Mine shows only the items of My Market. Without them it is off, wherever the last star was taken away, so the next star does not turn it on by itself. */
+const checkMine = prefs => { if (prefs.favorites?.length === 0) prefs.mineOnly = false; };
+
 /** Saved choices of the user, with a default for everything missing or broken. */
 function cleanPrefs(saved) {
   const { favorites, chartPrefs, last_seen_events_ts: seen, sort, mineOnly, detailsClosed, sideTab, historyPeriod, pp } = saved || {};
@@ -23,7 +33,7 @@ function cleanPrefs(saved) {
     chartPrefs: chartPrefs && typeof chartPrefs === 'object' ? chartPrefs : {},
     last_seen_events_ts: Number.isFinite(seen) ? seen : null,
     sort: sort && typeof sort === 'object' ? Object.fromEntries(Object.entries(sort).filter(([, value]) => Array.isArray(value))) : {},
-    mineOnly: mineOnly === true,
+    mineOnly: mineOnly === true && Array.isArray(favorites) && favorites.length > 0,
     detailsClosed: detailsClosed === true,
     sideTab: sideTab === 'history' ? 'history' : 'details',
     historyPeriod: typeof historyPeriod === 'string' ? historyPeriod : null,
@@ -41,6 +51,9 @@ function cleanPrefs(saved) {
 class DataStore {
   constructor() {
     this.cache = new Map();
+    this.spare = new Map(); // Files from before the refresh button was pressed, see loadNewer()
+    this.missed = new Set(); // Files that the refresh button did not bring
+    this.late = new Map(); // Files that did not come, or came old twice, with the time of the ones in use. Until a chart catches up it says so
     this.prefs = cleanPrefs(null);
     try { this.prefs = cleanPrefs(JSON.parse(localStorage.getItem(PREFS))); }
     catch { this.sessionOnly = true; }
@@ -57,9 +70,11 @@ class DataStore {
   }
 
   /**
-   * Clears the in-memory JSON cache so subsequent tab views fetch fresh data slices.
+   * Every screen asks for its files again. The files that were here stay aside in case nothing newer comes.
    */
   clearCache() {
+    for (const [filename, data] of this.cache) if (!filename.startsWith('rev/')) this.spare.set(filename, data);
+    this.missed.clear();
     this.cache.clear();
     this.inflight.clear();
     this.meta = null;
@@ -80,12 +95,12 @@ class DataStore {
       return this.inflight.get(filename);
     }
 
-    const promise = this.load(filename, forceRefresh);
+    const promise = this.loadNewer(filename, forceRefresh);
     this.inflight.set(filename, promise);
     try {
       const data = await promise;
       if (this.inflight.get(filename) !== promise) throw new Error('Superseded request');
-      this.cache.set(filename, data);
+      this.keep(filename, data);
       if (filename === 'meta.json') {
         this.meta = data;
         if (this.prefs.last_seen_events_ts == null) this.markRead(data);
@@ -94,6 +109,26 @@ class DataStore {
     } finally {
       if (this.inflight.get(filename) === promise) this.inflight.delete(filename);
     }
+  }
+
+  keep(filename, data) {
+    this.cache.set(filename, data);
+    this.spare.delete(filename);
+    if (this.late.has(filename)) this.late.set(filename, timeOf(filename, data));
+  }
+
+  /** Should the chart say that its file is older than `ts`, the time of its screen? */
+  behind(filename, ts) { return this.late.get(filename) < ts - 120; }
+
+  /** After the refresh button a file that did not come, or came older than the one before, does not take the numbers away from the screen. */
+  async loadNewer(filename, force) {
+    const old = this.spare.get(filename);
+    if (!old) return this.load(filename, force);
+    const data = await this.load(filename, force).catch(() => null);
+    if (data && !(timeOf(filename, data) < timeOf(filename, old))) return data;
+    this.missed.add(filename);
+    this.late.set(filename, timeOf(filename, old));
+    return old;
   }
 
   /** For an hour the site itself brings the files from GitHub. The next visit remembers it. */
@@ -144,15 +179,18 @@ class DataStore {
 
   /**
    * Swaps a cached file for a newer one. Returns null and keeps the old file when the
-   * network fails or the CDN still serves an earlier snapshot.
+   * network fails or the CDN still serves an earlier snapshot. `held` is the old file when the cache does not have it.
    */
-  async replaceSlice(filename, minTs = 0) {
+  async replaceSlice(filename, minTs = 0, held = this.cache.get(filename)) {
     const epoch = this.epoch;
     let data;
     try { data = await this.load(filename, true); }
-    catch { return null; }
+    catch {
+      if (held && epoch === this.epoch) this.late.set(filename, timeOf(filename, held));
+      return null;
+    }
     if (epoch !== this.epoch || !mayReplace(filename, data, minTs, this.cache.get(filename))) return null;
-    this.cache.set(filename, data);
+    this.keep(filename, data);
     // Pinned revisions belong to one snapshot. Drop the others so a long session stays small.
     for (const key of this.cache.keys()) {
       if (key.startsWith('rev/') && !key.endsWith(`_${data.snapshot_ts}.json`) && data.snapshot_ts) this.cache.delete(key);
@@ -170,9 +208,8 @@ class DataStore {
     const epoch = this.epoch;
     const data = await this.load('meta.json', true);
     if (epoch !== this.epoch) return null;
-    const newest = meta => Math.max(0, ...Object.values(meta?.timestamps || {}).filter(Number.isFinite));
     if (this.meta && newest(data) < newest(this.meta)) return this.meta;
-    this.cache.set('meta.json', data);
+    this.keep('meta.json', data);
     this.meta = data;
     if (this.prefs.last_seen_events_ts == null) this.markRead(data);
     return data;
@@ -208,25 +245,31 @@ class DataStore {
     throw Object.assign(new Error('Snapshot changed'), { code: 'SNAPSHOT_CHANGED' });
   }
 
-  /** Takes over what another tab of the browser has saved. Sorting and open tabs stay as they are here. */
+  /** Takes over what another tab of the browser has saved. Sorting and open tabs stay as they are here. Returns all that is saved. */
   pull() {
-    if (this.sessionOnly) return;
+    if (this.sessionOnly) return null;
     try {
-      const saved = JSON.parse(localStorage.getItem(PREFS));
-      if (saved) for (const key of ['favorites', 'pp', 'last_seen_events_ts']) this.prefs[key] = cleanPrefs(saved)[key];
-    } catch { /* The next save repairs it */ }
+      const text = JSON.parse(localStorage.getItem(PREFS)), saved = text && cleanPrefs(text);
+      if (saved) for (const key of ['favorites', 'pp', 'last_seen_events_ts']) this.prefs[key] = saved[key];
+      checkMine(this.prefs);
+      return saved;
+    } catch { return null; } // This save repairs it
   }
 
+  /** Writes only the change. The rest of what is saved can be newer than here: another tab has its own sorting, filter and periods. */
   save(patch) {
-    this.pull();
-    Object.assign(this.prefs, patch);
-    try { localStorage.setItem(PREFS, JSON.stringify(this.prefs)); } catch { this.sessionOnly=true; }
+    const saved = this.pull() || { ...this.prefs };
+    for (const prefs of [this.prefs, saved]) {
+      for (const [key, value] of Object.entries(patch)) prefs[key] = BY_SCREEN.includes(key) ? { ...prefs[key], ...value } : value;
+      checkMine(prefs);
+    }
+    try { localStorage.setItem(PREFS, JSON.stringify(saved)); } catch { this.sessionOnly=true; }
     window.dispatchEvent(new Event('preferences'));
   }
 
   /** Each table opens the way it was sorted last time. */
   saveSort(table, field, desc) {
-    this.save({ sort: { ...this.prefs.sort, [table]: [field, desc] } });
+    this.save({ sort: { [table]: [field, desc] } });
   }
 
   markRead(source) {

@@ -9,7 +9,8 @@ import {
   formatDateRange,
   formatDateShort,
 } from '../utils/format.js';
-import { keepPlace, renderKeepingFocus, syncParams } from '../utils/dom.js';
+import { keepPlace, refreshHistory, renderKeepingFocus, syncParams } from '../utils/dom.js';
+import { isOlder } from '../utils/freshness.js';
 import { ALL_ICON, itemMenu } from '../components/itemMenu.js';
 import { renderEntityInline, renderProfileLink } from '../components/entityBadge.js';
 
@@ -82,6 +83,7 @@ export class LeaderboardsView {
 
   /** New boards need new days. */
   setData(data, freshDays) {
+    this.stopDays?.();
     this.data = data;
     this.days = null;
     this.freshDays = freshDays;
@@ -403,6 +405,7 @@ export class LeaderboardsView {
     if (this.days === false) return head('Daily details are not available right now.');
     if (!this.days) return head('Loading days…');
     const days = this.daysOf(entry.id, x);
+    if (!this.addsUp(days, x)) return head('Daily details are not available right now.');
     if (!days.length) return head('No daily details for this item.');
     const top = Math.max(1, ...days.filter(d => d.date).map(d => d.units));
     return `${head('by day')}<table class="ladder"><thead><tr><th>Day</th><th></th><th>pcs</th><th>avg price</th></tr></thead><tbody>${days.map(d =>
@@ -435,17 +438,31 @@ export class LeaderboardsView {
     return days;
   }
 
-  /** Loaded once, for an open row of a longer period. */
+  /**
+   * The two files can be of different snapshots. The days of 7D and 30D are over, so their numbers are mostly the same,
+   * but not right after midnight. All time has today in it, and there an older file would hide the difference in Earlier.
+   */
+  addsUp(days, x) {
+    const { timestamp: ts } = this.days, board = this.data.timestamp;
+    return ts === board || (!(this.window === 'all' && ts < board) && days.reduce((sum, d) => sum + d.units, 0) === x.units);
+  }
+
+  /** Loaded once, for an open row of a longer period, and again while the file is missing or older than the board. */
   async loadDays() {
     if (this.days || !this.isByDay() || !this.expandedRows.size || this.daysFor === this.data) return;
     const data = this.daysFor = this.data;
-    let days = false;
-    try { days = await store.fetchSlice(DAYS_FILE, this.freshDays); } catch { /* The text in the row says so */ }
+    const show = days => {
+      this.days = days;
+      keepPlace(this.mountEl, () => this.render());
+    };
+    const days = await store.fetchSlice(DAYS_FILE, this.freshDays).catch(() => false); // The text in the row says so
     if (data !== this.data) return;
     this.daysFor = null;
-    this.days = days;
     if (days) this.freshDays = false;
-    keepPlace(this.mountEl, () => this.render());
+    if (days.timestamp > data.timestamp) window.dispatchEvent(new Event('newer-data')); // The board is the old one
+    show(days);
+    this.stopDays?.();
+    if (isOlder(DAYS_FILE, days, data.timestamp)) this.stopDays = refreshHistory(store, DAYS_FILE, this.mountEl, show, { minTs: data.timestamp, now: true, held: days || {} });
   }
 
   // ---- Events ----------------------------------------------------------------------------------

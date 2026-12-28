@@ -1,7 +1,7 @@
 /**
  * DOM Utilities & Lazy IntersectionObserver Wrapper.
  */
-import { sliceTime } from './freshness.js';
+import { isOlder, sliceTime } from './freshness.js';
 
 export function observeOnce(element, callback, rootMargin = '220px') {
   if (!element) return;
@@ -59,6 +59,14 @@ export const chartLibrary = () => library ||= new Promise(done => {
 /** Instead of params.size: Safari has it only since version 17, so an iPhone with iOS 16 lost the item from the address. */
 export const hasParams = params => Boolean(params && String(params));
 
+/** The page can change its height above a row, the row itself stays where it was. `find` is asked again: the row can be built anew. */
+export function holdStill(find, render) {
+  const top = find()?.getBoundingClientRect().top;
+  render();
+  const next = find()?.getBoundingClientRect().top;
+  if (top != null && next != null && Math.abs(next - top) > 1) window.scrollBy({ top: next - top, behavior: 'instant' });
+}
+
 /** Changes the address without a new history entry. Safari allows it 100 times in 10 seconds and then throws, a held arrow key makes more. */
 export function setAddress(hash) {
   try {
@@ -92,7 +100,7 @@ if (typeof document !== 'undefined') {
 }
 export function userIsBusy() {
   const active = document.activeElement;
-  return touching || !!document.querySelector('.chart-expanded, .item-menu-list:not([hidden])') || !!active?.matches('input[type=text]') ||
+  return touching || !!document.querySelector('.item-menu-list:not([hidden])') || !!active?.matches('input[type=text]') ||
     (!!active?.matches('select') && Date.now() - selectUsed < 60000);
 }
 /** Waits until the user is free. False when `wanted` stops being true. */
@@ -121,23 +129,26 @@ export function keepPlace(root, render) {
     selector = names.map(n => `[${n}="${CSS.escape(active.getAttribute(n))}"]`).join('');
   }
   render();
-  if (active && !active.isConnected && selector) refocus(root.querySelector(active.tagName + selector));
+  // A chart that was only moved is the same element, but it has lost the focus too
+  if (active?.isConnected) { if (document.activeElement !== active) refocus(active); }
+  else if (selector) refocus(root.querySelector(active.tagName + selector));
   if (top && column()?.dataset.code === code) column().scrollTop = top;
   if (window.scrollY !== y) window.scrollTo({ top: y, behavior: 'instant' });
 }
 
 /**
- * Keeps a history file in step with its screen: at once when the chart is near or `now` is set,
+ * Keeps a second file, like a history, in step with its screen: at once when the chart is near or `now` is set,
  * otherwise on the way to it. `minTs` is the time of the data on the screen: a file that already has it
- * is not loaded again. `held` is the file the chart has: while a chart waits, the store is empty, so another screen
- * asks for a new one. Returns a function that cancels the wait.
+ * is not loaded again. GitHub can give the old file for 5 minutes and it looks like any good answer, so only the time
+ * inside tells. The first old answer stays quiet, after the second one store.behind() is true.
+ * `held` is the file the chart has: while a chart waits, the store is empty, so another screen
+ * asks for a new one. `tried` runs after an attempt without the right file. Returns a function that cancels the wait.
  */
-export function refreshHistory(store, file, mount, apply, { minTs = 0, now = false, held = null } = {}) {
-  const known = store.cache.get(file) || held;
+export function refreshHistory(store, file, mount, apply, { minTs = 0, now = false, held = null, tried } = {}) {
+  let known = store.cache.get(file) || held;
   if (!known || !mount) return () => {};
-  const shown = sliceTime(file, known);
-  // The files of one snapshot are written within half a minute
-  if (minTs && shown >= minTs - 120) {
+  if (minTs && !isOlder(file, known, minTs)) {
+    store.late.delete(file);
     apply(known);
     return () => {};
   }
@@ -150,12 +161,20 @@ export function refreshHistory(store, file, mount, apply, { minTs = 0, now = fal
   const load = async () => {
     if (!live()) return;
     if (!mount.getClientRects().length) return wait(); // Another screen is open
-    const cached = store.cache.get(file);
-    const data = cached && sliceTime(file, cached) > shown ? cached : await store.replaceSlice(file, minTs);
+    const newer = data => data && sliceTime(file, data) > sliceTime(file, known), cached = store.cache.get(file);
+    const data = newer(cached) ? cached : await store.replaceSlice(file, minTs, known);
     if (!live()) return;
-    if (data && sliceTime(file, data) > shown) {
-      if (await userIsBusy.settled(live)) apply(data);
-    } else if (++tries < 3) timer = setTimeout(load, 150000); // The CDN still has the old file
+    if (newer(data)) {
+      if (!await userIsBusy.settled(live)) return;
+      known = data;
+      const late = isOlder(file, data, minTs); // Newer, but not yet the one of this screen
+      if (!late) store.late.delete(file);
+      apply(data);
+      if (!late) return;
+    }
+    if (++tries > 1) store.late.set(file, sliceTime(file, known));
+    if (tries < 5) timer = setTimeout(load, tries < 3 ? 150000 : 300000);
+    tried?.();
   };
   if (now || nearViewport(mount)) load();
   else wait();

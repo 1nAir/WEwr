@@ -107,6 +107,123 @@ try {
 } finally {
   globalThis.fetch = realFetch;
   store.clearCache();
+  store.spare.clear();
+}
+// The refresh button: a file that is late, older or broken does not take the numbers away. The first visit has nothing to keep
+try {
+  const book = ts => ({ timestamp: ts, items: { steel: {} } }), meta = ts => ({ items: { steel: {} }, timestamps: { orderbook: ts } }), rows = (...labels) => ({ labels, items: { steel: Object.fromEntries(['hourly_units', 'hourly_money', 'hourly_pp', 'hourly_vwap', 'hourly_tx'].map(f => [f, labels])) } });
+  let answers = {};
+  globalThis.fetch = async url => { const body = answers[/([\w/]+\.json)/.exec(url.replace(/^.*?data\//, ''))[1]]; return new Response(JSON.stringify(body || {}), { status: body ? 200 : 503 }); };
+  const press = async next => { answers = next; store.clearCache(); const got = []; for (const file of ['meta.json', 'orderbook.json', 'trades_history.json']) got.push(await store.fetchSlice(file, file !== 'trades_history.json').then(d => d.timestamp ?? d.timestamps?.orderbook ?? d.labels.at(-1), () => 'nothing')); return [...got, [...store.missed.keys()].map(f => f.split('.')[0]).join()]; };
+  assert.deepEqual(await press({}), ['nothing', 'nothing', 'nothing', ''], 'The first visit without a connection');
+  assert.deepEqual(await press({ 'meta.json': meta(500), 'orderbook.json': book(500), 'trades_history.json': rows(100, 400) }), [500, 500, 400, '']);
+  assert.deepEqual(await press({ 'meta.json': meta(400), 'orderbook.json': book(400), 'trades_history.json': rows(100, 300) }), [500, 500, 400, 'meta,orderbook,trades_history'], 'Older answers');
+  assert.deepEqual(await press({ 'meta.json': meta(600) }), [600, 500, 400, 'orderbook,trades_history'], 'Only one file has come');
+  assert.deepEqual(await press({}), [600, 500, 400, 'meta,orderbook,trades_history'], 'And the next time nothing at all');
+  assert.deepEqual(await press({ 'meta.json': meta(600), 'orderbook.json': book(500), 'trades_history.json': rows(100, 400) }), [600, 500, 400, ''], 'The same time is a good answer');
+  assert.deepEqual(await press({ 'meta.json': meta(700), 'orderbook.json': book(700), 'trades_history.json': rows(100, 700) }), [700, 700, 700, '']);
+  // A chart that stayed older than its table says so and asks again. The same snapshot is not older, half a minute between the files neither
+  const history = 'trades_history.json', late = ts => store.behind(history, ts);
+  assert.equal(late(700), false, 'It has come');
+  assert.deepEqual(await press({ 'meta.json': meta(1400), 'orderbook.json': book(1400) }), [1400, 1400, 700, 'trades_history']);
+  assert.deepEqual([late(1400), late(730), late(undefined)], [true, false, false]);
+  assert.equal(await store.replaceSlice(history, 1400), null);
+  assert.equal(late(1400), true, 'Failed again');
+  answers = { [history]: rows(100, 700) };
+  assert.equal((await store.replaceSlice(history, 1400)).labels.at(-1), 700);
+  assert.equal(late(1400), true, 'It works again, but still with the older file');
+  answers = { [history]: rows(100, 1390) };
+  await store.replaceSlice(history, 1400);
+  assert.equal(late(1400), false);
+  // The same without the button. A chart that waits out of view has its file, the store does not
+  answers = {};
+  store.cache.delete(history);
+  await store.replaceSlice(history, 2000, rows(100, 1390));
+  assert.equal(late(2000), true);
+  store.cache.set(history, rows(100, 1390));
+  assert.deepEqual(await press({ 'meta.json': meta(700), 'orderbook.json': book(700), [history]: rows(100, 1390) }), [1400, 1400, 1390, 'meta,orderbook'], 'The button starts from the beginning');
+  assert.deepEqual([late(1400), late(2000)], [false, true], 'The same old file with a good answer is still old');
+  assert.deepEqual(await press({ 'meta.json': meta(1500), 'orderbook.json': book(700), [history]: rows(100, 1500) }), [1500, 1400, 1500, 'orderbook']);
+  {
+    const { refreshHistory } = await import('../public/js/utils/dom.js'), { mock } = await import('node:test'), log = [];
+    const mount = { isConnected: true, getClientRects: () => [1] }, realDocument = globalThis.document;
+    globalThis.document = { activeElement: null, querySelector: () => null };
+    mock.timers.enable({ apis: ['setTimeout'] });
+    const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)); };
+    answers = {};
+    const stop = refreshHistory(store, history, mount, data => log.push(data.labels.at(-1)), { minTs: 2100, now: true, tried: () => log.push(late(2100) ? 'late' : 'in time') });
+    await settle();
+    assert.deepEqual(log, ['late']);
+    answers = { [history]: rows(100, 2100) };
+    mock.timers.tick(150000);
+    await settle();
+    assert.deepEqual([log, late(2100), late(9999)], [['late', 2100], false, false], 'It comes by itself');
+    stop();
+    // GitHub gives the old file with a good answer. The first time stays quiet, then the chart says so until the right file is here
+    const next = async ms => { mock.timers.tick(ms); await settle(); return log.splice(0).join(); };
+    const again = refreshHistory(store, history, mount, data => log.push(data.labels.at(-1)), { minTs: 3300, now: true, tried: () => log.push(late(3300) ? 'late' : 'quiet') });
+    log.length = 0;
+    await settle();
+    assert.equal(log.splice(0).join(), 'quiet');
+    assert.equal(await next(149000), '');
+    assert.equal(await next(1000), 'late');
+    assert.deepEqual([await press({ 'meta.json': meta(3300), 'orderbook.json': book(3300), [history]: rows(100, 2100) }), late(3300)], [[3300, 3300, 2100, ''], true], 'The refresh button brings the same old file: the note stays');
+    answers = { [history]: rows(100, 2700) };
+    assert.equal(await next(150000), '2700,late', 'Newer, but still not the one of the table');
+    answers = { [history]: rows(100, 3290) };
+    assert.equal(await next(300000), '3290');
+    assert.deepEqual([late(3300), late(9999), await next(3600000)], [false, false, ''], 'In time, nothing is asked again');
+    again();
+    answers = {};
+    const alone = refreshHistory(store, history, mount, () => log.push('?'), { minTs: 9000, now: true, tried: () => log.push('x') });
+    await settle();
+    for (let i = 0; i < 12; i++) { mock.timers.tick(300000); await settle(); }
+    assert.equal(log.splice(0).join(''), 'xxxxx', 'Not forever');
+    alone();
+    mock.timers.reset();
+    if (realDocument) globalThis.document = realDocument; else delete globalThis.document;
+  }
+  answers = { 'meta.json': meta(700), 'orderbook.json': book(700), [history]: rows(100, 700) };
+  store.clearCache();
+  store.spare.clear();
+  for (const file of Object.keys(answers)) await store.fetchSlice(file);
+  // A file that has come leaves nothing aside, and two screens that wait for one file get the same
+  assert.equal(store.spare.size, 0);
+  store.clearCache();
+  answers = {};
+  const both = await Promise.all([store.fetchSlice('orderbook.json'), store.fetchSlice('orderbook.json')]);
+  assert.deepEqual(both.map(d => d.timestamp), [700, 700]);
+} finally {
+  globalThis.fetch = realFetch;
+  store.clearCache();
+  store.spare.clear();
+}
+// Two tabs of the browser: a tab writes only its own change
+{
+  const real = Object.getOwnPropertyDescriptor(globalThis, 'localStorage'), saved = {}, { prefs, sessionOnly } = store;
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: key => saved[key] ?? null, setItem: (key, text) => { saved[key] = text; } } });
+  try {
+    const start = () => ({ favorites: ['iron'], chartPrefs: {}, sort: {}, mineOnly: false, detailsClosed: false, sideTab: 'details', historyPeriod: null, pp: null, last_seen_events_ts: 1 });
+    store.sessionOnly = false;
+    const tabs = [start(), start()], inTab = (i, act) => { store.prefs = tabs[i]; act(); }, stored = () => JSON.parse(Object.values(saved)[0]);
+    inTab(0, () => { store.save({ mineOnly: true }); store.saveSort('trades', 'vwap', false); store.save({ historyPeriod: '7d' }); });
+    inTab(1, () => { store.save({ chartPrefs: { myMarket: { hours: 72 } } }); store.saveSort('orderbook', 'spread', true); });
+    inTab(0, () => { store.save({ pp: 2400 }); store.save({ chartPrefs: { signals: { period: '7d' } } }); });
+    const { mineOnly, sort, historyPeriod, chartPrefs, pp } = stored();
+    assert.deepEqual({ mineOnly, sort, historyPeriod, chartPrefs, pp }, { mineOnly: true, sort: { trades: ['vwap', false], orderbook: ['spread', true] }, historyPeriod: '7d', chartPrefs: { myMarket: { hours: 72 }, signals: { period: '7d' } }, pp: 2400 }, 'After F5 both choices are there');
+    assert.deepEqual([tabs[1].mineOnly, tabs[1].sort, tabs[0].sort], [false, { orderbook: ['spread', true] }, { trades: ['vwap', false] }], 'Until then each tab stays as it is');
+    inTab(1, () => store.save({ favorites: [] }));
+    assert.deepEqual([tabs[1].pp, stored().favorites, stored().mineOnly], [2400, [], false], 'My Market and the PP are common, and without the last star there is no Mine');
+    inTab(0, () => store.pull());
+    inTab(1, () => store.save({ favorites: ['wood'] }));
+    inTab(0, () => store.pull());
+    assert.deepEqual([tabs[0].mineOnly, tabs[0].favorites, stored().mineOnly], [false, ['wood'], false], 'The next star of any tab does not turn it on');
+    inTab(0, () => store.save({ mineOnly: true }));
+    for (const text of ['null', '{broken']) { saved[Object.keys(saved)[0]] = text; inTab(0, () => store.save({ pp: 5 })); assert.deepEqual([stored().pp, stored().mineOnly, stored().historyPeriod], [5, true, '7d'], 'A broken text is replaced with all that this tab knows'); }
+  } finally {
+    if (real) Object.defineProperty(globalThis, 'localStorage', real); else delete globalThis.localStorage;
+    Object.assign(store, { prefs, sessionOnly });
+  }
 }
 // GitHub is blocked for a visitor: nothing answers and there is no error. The site brings the same file by itself
 {
@@ -846,7 +963,32 @@ try {
   });
   profit.restoreSort('min_pp');
   assert.deepEqual([profit.sortField, profit.sortDesc], ['min_pp', true], 'An unknown column falls back');
+  // The star: the filter goes off with the last one, on a phone all rows come back at once and the next star does not take them away
+  {
+    const { save } = store, table = Object.assign(Object.create(TradesView.prototype), trades, { mountEl: { querySelector: () => null, querySelectorAll: () => [] }, drawn: null, row: () => null, syncUrl() {}, renderPills() { log.push('pills'); }, redraw() { log.push('rows ' + this.visibleCodes().length); this.drawnMine = this.mineOnly(); } });
+    let log = [];
+    store.save = patch => Object.assign(store.prefs, patch);
+    const star = (...favorites) => { log = []; store.prefs.favorites = favorites; table.onPreferences('case'); return [...log, store.prefs.mineOnly]; };
+    for (const matches of [false, true]) {
+      table.wide = { matches };
+      Object.assign(store.prefs, { mineOnly: true, detailsClosed: true });
+      table.drawnMine = true;
+      assert.deepEqual([star('steel'), star(), star('iron')], [[matches ? 'rows 1' : 'pills', true], ['rows 3', false], ['pills', false]], matches ? 'A wide screen' : 'A phone');
+      // Mine is on, but nothing of My Market is on this screen, so it has all rows. A star here does not take them away
+      store.prefs.mineOnly = true;
+      table.drawnMine = false;
+      assert.deepEqual(star('bread', 'iron'), ['rows 3', false]);
+    }
+    store.save = save;
+    Object.assign(store.prefs, { favorites: ['bread'], mineOnly: true, detailsClosed: false });
+  }
   assert.equal(profit.perDay(profit.data.items.steel, 'min'), '229');
+  // A small sum is the same on both screens and not a zero
+  const { FavoritesView } = await import('../public/js/views/favoritesView.js');
+  Object.assign(store.prefs, { pp: 4 });
+  const card = Object.assign(Object.create(FavoritesView.prototype), { profit: { steel: { min_net_profit: 0.955, max_net_profit: -0.01, pp: 10 } } });
+  assert.equal(profit.perDay(profit.data.items.steel, 'min'), '0.4');
+  assert.equal(card.perDay('steel').replace(/<.*?>/g, ''), 'Min 0.4 ₿ · Max 0.0 ₿');
   store.prefs.pp = null;
   assert.equal(profit.perDay(profit.data.items.steel, 'min'), '');
   store.state.item = 'case';
@@ -900,6 +1042,14 @@ try {
   assert.deepEqual(lines(), [['17 Dec', 4, 8], ['16 Dec', 2, 3]]);
   board.window = 'all';
   assert.deepEqual(lines(), [['18 Dec', 5, 9], ['17 Dec', 4, 8], ['16 Dec', 2, 3], ['15 Dec', 1, 1], ['Earlier', 8, 10]]);
+  // Days of another snapshot are shown while they add up to the total of this one
+  const shown = (total, days, now) => { Object.assign(board.days, { timestamp: days }); board.data.timestamp = now; return !/not available/.test(board.renderMore('0', { id: 'me' }, { ...item, units: total, meta: { name: 'Iron' } })); };
+  assert.deepEqual([shown(20, 5, 5), shown(20, 4, 5), shown(20, 6, 5), shown(11, 6, 5)], [true, false, true, false], 'All time: today is not over');
+  board.window = '7d';
+  assert.deepEqual([shown(6, 5, 5), shown(6, 4, 5), shown(6, 6, 5), shown(7, 4, 5), shown(7, 6, 5)], [true, true, true, false, false], 'Whole days');
+  board.window = 'all';
+  delete board.days.timestamp;
+  delete board.data.timestamp;
   const old = board.daysOf('nobody', item);
   assert.deepEqual(old, [{ label: 'Earlier', units: 20, money: 31 }], 'Nothing in the last days: all of it is older');
   assert.match(board.renderMore('0', { id: 'nobody' }, { ...item, meta: { name: 'Iron' } }), /Earlier/);
@@ -973,6 +1123,12 @@ try {
   assert.equal(spreadText(34.15, 1), '&lt;0.01%', 'One tick is not zero');
   assert.equal(spreadText(20, 1), '0.01%');
   assert.equal(spreadText(2, null) + spreadText(2, undefined) + spreadText(null, 3), '');
+  // The line above the chart and the row under it are about the same two prices
+  const { formatSpreadPct } = await import('../public/js/utils/format.js');
+  assert.deepEqual([spreadText(1.6635, 65), formatSpreadPct(1.631, 1.696)], ['4.0%', '3.99%']);
+  for (const [bid, ask] of [[0.068, 0.07], [0.1, 0.12], [1.631, 1.696], [34.1, 35.9], [2, 3]]) {
+    assert(Math.abs(parseFloat(spreadText((bid + ask) / 2, Math.round((ask - bid) * 1000))) - parseFloat(formatSpreadPct(bid, ask))) <= 0.0501, `${bid} ${ask}`);
+  }
   const { spreadRow } = await import('../public/js/contracts.js');
   assert.deepEqual(spreadRow({ w: [1, null, 0] }, 3), [1, null, 0]);
   for (const w of [undefined, [1], [1, -1, 0], [1, 'x', 0]]) assert.equal(spreadRow({ w }, 3), null, 'A broken field only hides the band');
@@ -1019,7 +1175,9 @@ console.log('Series, freshness and slice replacement passed');
   const fresh = [T + 26 * HOUR, T + 27 * HOUR, null, 1, 1, 1, 3.6, 'open', null, 0, null, 0, null, 2, null, null];
   const at = (value, inside) => labels.map(t => inside(t) ? value : 0), levels = at(-2, t => t >= down[0] && t <= down[1]).map((v, i) => labels[i] >= fresh[0] && labels[i] <= fresh[1] ? 1 : v);
   const data = { labels, gaps: [], signal_fields: fields, items: { steak: { mid: labels.map(() => 3.53), w: labels.map(() => 10), s: levels.map(v => v / 2), t: levels, signals: [up, down, fresh] } } };
-  const element = () => { const parts = {}, attributes = {}; return { style: {}, children: [{}, {}, {}], attributes, setAttribute(k, v) { attributes[k] = v; }, getAttribute: k => attributes[k], querySelector: q => parts[q] ||= element() }; };
+  const realDocument = globalThis.document;
+  globalThis.document = { activeElement: null };
+  const element = () => { const parts = {}, attributes = {}; return { contains: el => !!el && el === globalThis.document.activeElement, focus() { globalThis.document.activeElement = this; }, style: {}, children: [{}, {}, {}], attributes, setAttribute(k, v) { attributes[k] = v; }, getAttribute: k => attributes[k], querySelector: q => parts[q] ||= element() }; };
   const rest = (index, hours, points = () => {}) => {
     const root = { ...element(), clientWidth: 600, clientHeight: 300, firstElementChild: element() }, box = element(), signals = data.items.steak.signals.map(r => Object.fromEntries(fields.map((f, i) => [f, r[i]])));
     const chart = Object.assign(Object.create(SignalChart.prototype), { mountEl: { querySelector: () => box }, chosen: signals[index] });
@@ -1029,17 +1187,103 @@ console.log('Series, freshness and slice replacement passed');
   for (const hours of [null, 24, 6]) assert.deepEqual(rest(0, hours), [stamp(up[0]), 'From 3.410 · up 2.9%', '↑↑', `${stamp(up[0])}, price 3.410, Strong up`], `Its start is not in the file, ${hours}`);
   assert.deepEqual(rest(1, null), [stamp(down[0]), 'From 3.530 · up 1.0%', '↓↓', `${stamp(down[0])}, price 3.530, Strong down`], 'Its start is in the file, the update after it is not');
   assert.deepEqual(rest(2, null).slice(1, 3), ['Price 3.530 · spread 0.3%', '↑'], 'A signal without a result yet: the sample itself');
+  // A link to a moment between two samples: the chart is drawn again when its size changes, the moment stays
+  {
+    const real = globalThis.ResizeObserver, root = { ...element(), isConnected: true, clientWidth: 600, clientHeight: 300, firstElementChild: element() }, seen = [];
+    let resized;
+    globalThis.ResizeObserver = class { constructor(call) { resized = call; } observe() {} disconnect() {} };
+    signalPlot(root, data, 'steak', null, { onCursor: point => seen.push([point.ts, point.missing]) }).goTo(T + 4.5 * HOUR);
+    root.clientWidth = 500;
+    resized();
+    assert.deepEqual(seen.slice(-2), Array(2).fill([T + 4.5 * HOUR, true]));
+    globalThis.ResizeObserver = real;
+  }
   assert.deepEqual(rest(0, null, plot => plot.goTo(T + 6 * HOUR)).slice(1, 3), ['Price 3.530 · spread 0.3%', '↓↓'], 'Pointed at: the sample under the cursor');
+  // Fresh data in the same place: the cursor stays at its time and the chart keeps the focus. Another period or item starts from the end
+  {
+    const root = { ...element(), clientWidth: 600, clientHeight: 300, firstElementChild: element() }, svg = root.firstElementChild, seen = [];
+    const next = { ...data, labels: [...labels.slice(1), labels.at(-1) + 600], items: { steak: { ...data.items.steak, mid: labels.map(() => 3.6) }, iron: data.items.steak } };
+    const show = (source, code, hours) => { const plot = signalPlot(root, source, code, hours, { onCursor: point => seen.push([point.ts, point.rest]) }); return [seen.at(-1), plot.resumed, svg.contains(globalThis.document.activeElement)]; };
+    const key = name => svg.onkeydown({ key: name, preventDefault() {}, stopPropagation() {} });
+    assert.deepEqual(show(data, 'steak', null), [[labels.at(-1), true], false, false]);
+    svg.focus();
+    key('Home');
+    key('ArrowRight');
+    assert.deepEqual(show(next, 'steak', null), [[labels[1], false], true, true], 'The same time has another number now');
+    assert.deepEqual(show({ ...next, labels: [...labels.slice(2), T + 31 * HOUR, T + 32 * HOUR] }, 'steak', null), [[labels[2], false], true, true], 'That moment is not on the chart any more');
+    assert.deepEqual(show(next, 'iron', null).slice(0, 2), [[next.labels.at(-1), true], false]);
+    key('ArrowLeft');
+    assert.deepEqual(show(next, 'iron', 24).slice(0, 2), [[next.labels.at(-1), true], false]);
+    key('End');
+    key('Escape');
+    assert.deepEqual(show({ ...next, labels: [...next.labels.slice(1), T + 40 * HOUR] }, 'iron', 24).slice(0, 2), [[T + 40 * HOUR, true], false], 'At rest it follows the newest sample');
+  }
+  if (realDocument) globalThis.document = realDocument; else delete globalThis.document;
+}
+
+// The background is bright only while the arrow was on: a pause inside of the signal is as faint as its end
+{
+  const { signalPlot } = await import('../public/js/components/signalPlot.js'), { litOf } = await import('../public/js/utils/signals.js');
+  const T = 1797681600, UP = 600, labels = Array.from({ length: 101 }, (_, i) => T + i * UP), fields = ['start', 'lit', 'end', 'side', 'level', 'best', 'price', 'result', 'last'];
+  // On at 10-19 and 40-49, a pause between them, quiet until the turn at 70, and there the other side begins
+  const on = i => i >= 10 && i < 20 ? 2 : i >= 40 && i < 50 ? 1 : i >= 70 && i < 80 ? -1 : 0;
+  const signals = [[T + 10 * UP, T + 49 * UP, T + 70 * UP, 1, 2, 2, 1, 'with', 1], [T + 70 * UP, T + 79 * UP, null, -1, 1, 1, 1, 'open', null]];
+  const spans = hours => {
+    const cut = f => labels.map((_, i) => f(i));
+    const root = { style: {}, contains: () => false, clientWidth: 600, clientHeight: 300, firstElementChild: { style: {}, setAttribute() {}, querySelector: () => ({ setAttribute() {} }) } };
+    signalPlot(root, { labels, gaps: [], signal_fields: fields, items: { iron: { mid: cut(() => 1), s: cut(on), t: cut(on), signals } } }, 'iron', hours);
+    const paths = [...root.innerHTML.matchAll(/<path d="([^"]*)" fill="(#\w+)" opacity="(.*?)"/g)].filter(m => ['0.05', '0.09'].includes(m[3])), from = hours ? 100 - hours * 6 : 0;
+    // Back from pixels to numbers of the samples. A start and an end narrower than 2 px are only there for old thinned samples
+    const right = Number(/M2 [\d.]+H([\d.]+)"/.exec(root.innerHTML)[1]), at = x => Math.round(from + (x - 2) / (right - 2) * (100 - from));
+    return paths.map(([, d, color, opacity]) => [color === '#34d399' ? 'up' : 'down', opacity, ...[...d.matchAll(/M([\d.]+) 0H([\d.]+)V/g)].filter(m => m[2] - m[1] > 2).map(m => `${at(m[1])}-${at(m[2])}`)]);
+  };
+  globalThis.document = { activeElement: null };
+  assert.deepEqual(spans(0), [['up', '0.05', '10-70'], ['up', '0.09', '10-20', '40-50'], ['down', '0.05', '70-100'], ['down', '0.09', '70-80']]);
+  assert.deepEqual(spans(9), [['up', '0.05', '46-70'], ['up', '0.09', '46-50'], ['down', '0.05', '70-100'], ['down', '0.09', '70-80']], 'A period that begins in the middle of it');
+  delete globalThis.document;
+  assert.deepEqual(litOf({ start: 10, lit: 40, end: null, side: 1 }, [], 100), [[10, 10], [40, 40]], 'Old samples are thinned: it was on at least at its start and at the last time');
+}
+
+// A signal that is not on the chart any more closes together with its card, after another period and after fresh data
+{
+  const { SignalChart } = await import('../public/js/components/signalChart.js');
+  const DAY = 86400, now = 100 * DAY, fields = ['start', 'end', 'side', 'level'], file = (end = now) => ({ labels: [now - 60 * DAY, end], signal_fields: fields, items: { steak: { signals: [[now - 9 * DAY, now - 8 * DAY, 1, 1], [now - 7.5 * DAY, now - 6.9 * DAY, 1, 2], [now - DAY, null, 1, 1]] } } });
+  let address = [], visible = true;
+  const make = (ago, how = 'chosen') => {
+    address = [];
+    const chart = Object.assign(Object.create(SignalChart.prototype), { item: 'steak', shell: 'steaksteak', chosen: null, linked: null, historyData: file(), mountEl: { querySelector: () => ({}), getClientRects: () => visible ? [1] : [] }, syncUrl() { address.push('address'); }, updateChart() { this.findChosen(); } });
+    return Object.assign(chart, { period: 'all', [how]: how === 'chosen' ? { start: now - ago * DAY } : now - ago * DAY });
+  };
+  const left = chart => [chart.chosen && (now - chart.chosen.start) / DAY, chart.linked && (now - chart.linked) / DAY, ...address];
+  const period = (key, ...args) => { const chart = make(...args); chart.setPeriod(key); return left(chart); };
+  assert.deepEqual([period('7d', 9), period('30d', 9), period('7d', 7.5), period('24h', 7.5), period('24h', 1)], [[null, null, 'address'], [9, null], [7.5, null], [null, null, 'address'], [1, null]], 'Seen at least in part, or gone');
+  assert.deepEqual([period('24h', 3, 'linked'), period('7d', 3, 'linked'), period('24h', -1, 'linked'), period('24h', 0, 'other')], [[null, null, 'address'], [null, 3], [null, -1], [null, null]], 'A moment of a link without a signal. A newer one than the file waits for it');
+  // The period stays, the window moves: 6.9 days ago is out of it after three hours
+  const wait = (hours, ...args) => { const chart = make(...args); chart.period = '7d'; chart.setData(file(now + hours * 3600)); return [chart.period, ...left(chart)]; };
+  assert.deepEqual([wait(0, 7.5), wait(2, 7.5), wait(3, 7.5), wait(3, 1)], [['7d', 7.5, null], ['7d', 7.5, null], ['7d', null, null, 'address'], ['7d', 1, null]]);
+  assert.deepEqual([wait(3, 6.9, 'linked'), wait(3, 6, 'linked'), wait(3, -1, 'linked')], [['7d', null, null, 'address'], ['7d', null, 6], ['7d', null, -1]]);
+  visible = false;
+  assert.deepEqual(wait(3, 7.5), ['7d', null, null], 'Another screen is open and has its own address');
 }
 
 // Signs of a change and a number from a copied text
 {
-  const { delta, wholePart } = await import('../public/js/utils/format.js');
+  const { delta, fixed, wholePart } = await import('../public/js/utils/format.js'), { tradeOf } = await import('../public/js/utils/signals.js');
+  for (let n = 1; n < 3000; n++) assert.equal(fixed(n / 100, 1), `${Math.floor((n + 5) / 100)}.${Math.floor((n + 5) % 100 / 10)}`, `${n / 100} is rounded as on paper`);
+  assert.deepEqual([fixed(-0.95, 1), fixed(-0.04, 1), fixed(0, 1), fixed(1.005, 2)], ['-1.0', '0.0', '0.0', '1.01']);
+  assert.deepEqual([0.95, -0.35, 0.47, 0.03].map(trip => tradeOf({ side: 1, trip })[1]), ['+1.0%', '−0.4%', '+0.47%', '+0.03%']);
   assert.deepEqual([delta(0.2), delta(-0.2), delta(-0.004), delta(-5.14, 1), delta(0.04, 1), delta(null)], ['+0.20%', '−0.20%', '0.00%', '−5.1%', '0.0%', '—']);
   const whole = (...texts) => texts.map(wholePart);
   assert.deepEqual(whole('500', '1,250', '1.250', '1 250', '1.250.000', '005'), ['500', '1250', '1250', '1250', '1250000', '005'], 'Thousands');
   assert.deepEqual(whole('300.7', '12,5', '300.', '12,345.6', '300,75 PP', '.5', '1,2500', '33.3333', '1,234.56789'), ['300', '12', '300', '12345', '300', '', '1', '33', '1234'], 'A fraction');
-  assert.deepEqual(whole('', '0', 'abc', '.'), ['', '0', '', '']);
+  assert.deepEqual(whole('', '0', 'abc', '.', '.500', '0.500', '0,125'), ['', '0', '', '', '', '0', '0']);
+  // Every way to write a number, with any count of digits after the point. Only "1.250" can be read in two ways, and it is 1250
+  const styles = { plain: ['', '.'], comma: ['', ','], English: [',', '.'], German: ['.', ','], French: [' ', ','], Ukrainian: ['\u00a0', ','], Swiss: ["'", '.'] };
+  for (const [name, [group, point]] of Object.entries(styles)) for (const n of [0, 7, 45, 300, 1000, 1250, 24999, 100000, 1234567]) for (const part of ['', '0', '5', '00', '75', '000', '500', '1234', '00000']) {
+    const number = String(n).replace(/\B(?=(\d{3})+$)/g, group), text = number + (part && point + part);
+    assert.equal(wholePart(text), part.length === 3 && n && n < 1000 ? n + part : String(n), `${name}: ${text}`);
+  }
+  assert.deepEqual(whole('1,25,000', '12,34,567'), ['125000', '1234567'], 'Lakhs');
 }
 // My PP per day: whole numbers only, whatever is typed, copied or corrected
 {
@@ -1075,10 +1319,11 @@ console.log('Series, freshness and slice replacement passed');
   };
   for (const [script, pp] of Object.entries({
     '300.7': 300, '300,75': 300, '12.': 12, '.5': null, '0.5': null, '1,250': 1250, '1.250': 1250, '1 250': 1250, '1,250.5': 1250, '1x2 3': 123, '123456789012': 123456789,
-    '33.3333': 33, '12,3456': 12, '1,234.5678': 1234, '1,234,567': 1234567, '.500': 500, '.5000': null, '1000A.5000': null, '1000A33.3333': 33, '1250<<.333': 1233350, '1250<<.3333': 1250, '33.333*': 3333, '33.333>3': 33, '33.333<3': 333333,
+    '33.3333': 33, '12,3456': 12, '1,234.5678': 1234, '1,234,567': 1234567, '.500': null, '[0.500]': null, '.5000': null, '1000A.5000': null, '1000A33.3333': 33, '1250<<.333': 1233350, '1250<<.3333': 1250, '33.333*': 3333, '33.333>3': 33, '33.333<3': 333333,
     '{300,7}': 300, '{1,250}': 1250, '{33.3333}': 33, '{300}': 300, '300.{75}': 300, '300.{75}0': 300750, '300.{7}5': 300, '300{,}7': 300, '12.<{3}': 132, '1000A{300,7}': 300, '1000A{x}': null, '1250!{0}': 12500, '{12}{.}{2}{5}{0}': 12250,
     '12.5*3': 13, '12.*25': 125, '12.<3': 132, '105<,>7': 1057, '1250!A7': 7, '1250!Ax': 1250, '1250!A.': 1250, '1250!A.5': null, '300.7!5': 3005,
     '[300,7]': 300, '[300.75]': 300, '1000A[300,7]': 300, '1000A[0]': null, '12[005]': 12005, '1000A[abc]': 1000, '1000A[1 250 PP]': 1250, '[33.3333]': 33, '[1,234.5678]': 1234,
+    '1,000.000': 1000, '[1,000.000]': 1000, '[20,000.500]': 20000, '1250.500': 1250, '1250.5000': 1250, '[1250.500]': 1250, '1250!.500': 1250, '1250!,500': 1250500, '1250!{.500}': 1250, '1250!<.5': 1250, '12500!<<,3': 12500,
     '[300,75]0': 3000, '[300,7]00': 30000, '1000A[.5]50': 50, '[300,7][5]': 3005, '300.7[5]': 3005, '[My PP: 1,250]': 1250, '[  12,345,678 ]': 12345678, '[300,7].250': 300250,
   })) assert.deepEqual(after(script), [pp, pp ? pp.toLocaleString('en-US') : ''], script);
   // One text is one number, typed or pasted, into an empty field and over an old number

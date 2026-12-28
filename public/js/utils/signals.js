@@ -3,10 +3,15 @@
  * A signal is { start, lit, end, side, level, best, … }. It is on from start to lit with pauses, then quiet,
  * and closed at end: when the score passes to the other side or after a day without the arrow.
  */
+import { fixed } from './format.js';
 import { arrowText, linePath, shortAge, strengthText, tone } from './series.js';
 
 const dt = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 export const stamp = t => t ? dt.format(t * 1000) : '—';
+
+/** Under a chart that is older than its screen: its file did not come. */
+const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' });
+export const lateText = t => `Not updated since ${Date.now() / 1000 - t < 86400 ? clock.format(t * 1000) : stamp(t)}`;
 
 export const PERIODS = [
   { key: '24h', label: '24H', hours: 24 },
@@ -51,6 +56,11 @@ export function zonesOf(times, levels, reach = () => 1800, gaps = null) {
   return out;
 }
 
+/** When the arrow of a signal was on, as [from, until]. It was on at its start and at `lit` even when old samples between them are thinned. */
+export const litOf = (s, zones, end) => [[s.start, s.start], [s.lit, s.lit],
+  ...zones.filter(([from, until, level]) => level * s.side > 0 && until > s.start && from < (s.end ?? end))
+    .map(([from, until]) => [Math.max(from, s.start), Math.min(until, s.end ?? end)])];
+
 const median = a => a.sort((x, y) => x - y)[a.length >> 1];
 const average = a => a.reduce((x, y) => x + y, 0) / a.length;
 
@@ -74,10 +84,11 @@ export function spreadBand(times, mids, ticks) {
   return { bid: side(-1), ask: side(1) };
 }
 
-/** The spread of one sample in percent. This is HTML. */
+/** The spread of one sample in percent of its Bid, the same as next to Bid and Ask everywhere else. This is HTML. */
 export function spreadText(mid, ticks) {
-  if (!Number.isFinite(mid) || !Number.isFinite(ticks) || mid <= 0) return '';
-  const pct = ticks / 10 / mid;
+  const bid = mid - ticks / 2000;
+  if (!Number.isFinite(mid) || !Number.isFinite(ticks) || bid <= 0) return '';
+  const pct = ticks / 10 / bid;
   if (pct > 0 && pct < 0.005) return '&lt;0.01%';
   return (pct > 0 && pct < 0.095 ? pct.toFixed(2) : pct.toFixed(1)) + '%';
 }
@@ -114,6 +125,9 @@ export function signalCounter(signals, selected) {
   return at >= 0 ? `Signal ${at + 1} / ${n}` : n ? `${n} signal${n === 1 ? '' : 's'}` : 'No signals';
 }
 
+/** Left edge of a chart of the last `hours`, or of the whole history. */
+export const rangeStart = (labels, hours) => hours ? Math.max(labels[0], labels.at(-1) - hours * 3600) : labels[0];
+
 /** Current range if the moment is at least an hour from its left edge, else the shortest that fits. */
 export function periodFor(ts, end, current) {
   const fits = p => !p.hours || ts >= end - p.hours * 3600 + 3600;
@@ -135,7 +149,7 @@ export const ROOMS = ['Low', 'Medium', 'High'];
 export const roomIcon = level => `<span class="room" role="img" aria-label="${ROOMS[level]}" title="Room to profit: ${ROOMS[level]}">${[0, 1, 2].map(i => `<i${i <= level ? ' class="on"' : ''}></i>`).join('')}</span>`;
 
 // 0.47% must not read as 0.5%, the level that decides the result
-const size = n => { const a = Math.abs(n); return (a && a < 0.095 ? a.toFixed(2) : a >= 0.45 && a < 0.5 ? (Math.floor(a * 100) / 100).toFixed(2) : a.toFixed(1)) + '%'; };
+const size = n => { const a = Math.abs(n); return (a && a < 0.095 ? a.toFixed(2) : a >= 0.45 && a < 0.5 ? (Math.floor(a * 100) / 100).toFixed(2) : fixed(a, 1)) + '%'; };
 const flat = n => Math.abs(n) < 0.005;
 const signed = n => (flat(n) ? '' : n > 0 ? '+' : '−') + size(flat(n) ? 0 : n);
 export const spell = s => { const m = Math.round(s / 60); return m < 60 ? m + 'm' : m < 1440 ? `${Math.floor(m / 60)}h ${m % 60}m`.replace(' 0m', '') : `${Math.floor(m / 1440)}d ${Math.floor(m / 60) % 24}h`.replace(' 0h', ''); };

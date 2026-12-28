@@ -1,6 +1,6 @@
 import { store } from '../store.js';
 import { signalNow } from '../contracts.js';
-import { formatInt, formatPrice, formatPPPrice, escapeHtml, wholePart } from '../utils/format.js';
+import { formatDay, formatInt, formatPrice, formatPPPrice, escapeHtml, wholePart } from '../utils/format.js';
 import { arrowText, tone } from '../utils/series.js';
 import { nowText, signalCell } from '../utils/signals.js';
 import { ItemTableView } from '../components/itemTable.js';
@@ -40,7 +40,7 @@ export class ProfitabilityView extends ItemTableView {
   /** ₿ a day from the player's PP. Taxes and wages are not included. */
   perDay(it, scenario) {
     const value = (it[`${scenario}_net_profit`] / it.pp) * store.prefs.pp;
-    return Number.isFinite(value) && store.prefs.pp ? `${Math.abs(value) < 100 ? value.toFixed(1) : formatInt(value)}` : '';
+    return Number.isFinite(value) && store.prefs.pp ? formatDay(value) : '';
   }
 
   renderToolbar() {
@@ -68,18 +68,19 @@ export class ProfitabilityView extends ItemTableView {
       save();
     };
     // Of "300,7" only 300 gets in. The field never shows the point, so all that is typed from it on is kept here with the
-    // field before it. Every key counts it again: ",333" are thousands, ",3333" is a fraction, the same as in a pasted number
+    // field before it. Every key counts the whole number again, the digits before the point too: 1 and ",333" are thousands,
+    // 1 and ",3333" is a fraction, the same as in a pasted number
     let typing = null;
     const here = () => [input.value, input.selectionStart, input.selectionEnd].join();
     const put = (e, text, typed = false) => {
       const from = typed && typing?.place === here() ? typing : { text: '', value: input.value, start: input.selectionStart, end: input.selectionEnd };
-      const full = from.text + text, whole = wholePart(full);
+      const full = from.text + text;
       typing = null;
-      if (whole === full && e.cancelable) return; // The browser puts digits in
+      if (!/\D/.test(full) && e.cancelable) return; // The browser puts digits in
       e.preventDefault();
       if (/\d/.test(full)) {
         input.value = from.value;
-        input.setRangeText(whole, from.start, from.end, 'end');
+        input.setRangeText(wholePart(from.value.slice(0, from.start) + full), 0, from.end, 'end');
         read();
       }
       if (typed && /[.,]/.test(full)) typing = { ...from, text: full, place: here() };

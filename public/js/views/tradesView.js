@@ -50,9 +50,9 @@ export class TradesView extends ItemTableView {
 
   items() { return this.getActivePeriodBlock().items; }
 
-  /** F5 and a shared link open the same period and item. */
+  /** F5, Back and a shared link open the same period and item. A link without a period keeps the one on the screen. */
   syncUrl() {
-    syncParams({ window: this.activeWindow === '24h' ? null : this.activeWindow });
+    syncParams({ window: this.activeWindow });
     super.syncUrl();
   }
 

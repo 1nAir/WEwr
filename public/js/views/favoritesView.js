@@ -1,14 +1,15 @@
 import { store } from '../store.js';
-import { keepPlace } from '../utils/dom.js';
+import { keepPlace, refreshHistory } from '../utils/dom.js';
 import { signalPlot } from '../components/signalPlot.js';
 import { signalNow } from '../contracts.js';
-import { freshness } from '../utils/freshness.js';
+import { freshness, isOlder } from '../utils/freshness.js';
 import { arrowText, change, linePath, lineGap, midText, priceDomain, strengthText, tone } from '../utils/series.js';
 import { readPref, signalCell, signalHills, spreadText, stamp, zonesOf } from '../utils/signals.js';
-import { escapeHtml, timeAgo, formatPrice, formatPPPrice, formatInt, formatSpreadPct } from '../utils/format.js';
+import { escapeHtml, fixed, timeAgo, formatDay, formatPrice, formatPPPrice, formatInt, formatSpreadPct } from '../utils/format.js';
 
+const PROFIT = 'profitability.json';
 const RANGES = [[24, '24H', '24h'], [72, '3D', '3d'], [168, '7D', '7d']];
-const signed = (n, digits) => (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(n).toFixed(digits) + '%';
+const signed = (n, digits) => (n > 0 ? '+' : n < 0 ? '−' : '') + fixed(Math.abs(n), digits) + '%';
 
 /** Below 0.05% the price did not move for a reader, so it gets no sign and no colour. */
 function changeText(pct) {
@@ -43,19 +44,32 @@ export class FavoritesView {
     this.seen();
   }
 
-  /** Only for the profit per day. The file has the exact profit, the summary a rounded one. */
-  async loadProfit(fresh = false) {
+  /**
+   * Only for the profit per day. The file has the exact profit, the summary a rounded one.
+   * While the file is missing or older than the summary, the card goes without this line and asks again.
+   */
+  async loadProfit(data = this.data, fresh = false) {
+    const turn = this.profitTurn = {};
+    this.stopProfit?.();
     this.profit = null;
     this.pp = store.prefs.pp;
     if (!this.pp) return;
-    if (fresh) await store.replaceSlice('profitability.json');
-    try { this.profit = (await store.fetchSlice('profitability.json')).items; } catch { /* The card goes without this line */ }
+    const ts = data.timestamps.profitability;
+    if (fresh && isOlder(PROFIT, store.cache.get(PROFIT), ts)) await store.replaceSlice(PROFIT, ts);
+    const file = await store.fetchSlice(PROFIT).catch(() => null);
+    if (turn !== this.profitTurn) return;
+    if (file && !isOlder(PROFIT, file, ts)) this.profit = file.items;
+    else this.stopProfit = refreshHistory(store, PROFIT, this.root, newer => {
+      if (isOlder(PROFIT, newer, ts)) return;
+      this.profit = newer.items;
+      if (!this.editing) keepPlace(this.root, () => this.render());
+    }, { minTs: ts, now: true, held: file || {} });
   }
 
   perDay(code) {
     const it = this.profit?.[code];
     const [min, max] = ['min', 'max'].map(side => it?.[`${side}_net_profit`] / it?.pp * store.prefs.pp);
-    return Number.isFinite(min) && Number.isFinite(max) ? `<span class="nowrap">Min ${formatInt(min)} ₿ ·</span> <span class="nowrap">Max ${formatInt(max)} ₿</span>` : '';
+    return Number.isFinite(min) && Number.isFinite(max) ? `<span class="nowrap">Min ${formatDay(min)} ₿ ·</span> <span class="nowrap">Max ${formatDay(max)} ₿</span>` : '';
   }
 
   /** Another tab of the browser changed the items or the PP. */
@@ -84,7 +98,7 @@ export class FavoritesView {
     let pair;
     try { pair = await store.paired('summary.json', 'watchlist_history.json', data); }
     catch { return false; }
-    await this.loadProfit(true);
+    await this.loadProfit(pair[0], true);
     [this.data, this.series] = pair;
     keepPlace(this.root, () => this.render());
     this.seen();
@@ -126,7 +140,7 @@ export class FavoritesView {
     } else if (retry != null) this.history();
     else if (hours) {
       this.hours = Number(hours);
-      store.save({ chartPrefs: { ...store.prefs.chartPrefs, myMarket: { hours: this.hours } } });
+      store.save({ chartPrefs: { myMarket: { hours: this.hours } } });
       keepPlace(this.root, () => this.render());
     } else if (button.dataset.show != null) this.toggle(button.closest('.market-card'));
   }

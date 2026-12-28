@@ -3,7 +3,7 @@ import { store } from '../store.js';
 import { buildLinearTimeTicks, escapeHtml, exactText, renderItemName } from '../utils/format.js';
 import { WIDE } from '../utils/dom.js';
 import { change, niceTicks, priceDomain } from '../utils/series.js';
-import { PERIODS, stamp } from '../utils/signals.js';
+import { PERIODS, lateText, stamp } from '../utils/signals.js';
 import {
   dashesOf, defaultCodes, fade, lastOf, logDomain, logTicks, spreadLabels, rankRows, changeOf,
 } from '../utils/multiLine.js';
@@ -52,13 +52,14 @@ if (typeof document !== 'undefined') {
  * - layout 'rail': all items, ranked from top to bottom.
  * - layout 'labels': a few chosen items, each button sits next to the end of its line. A phone has them above the plot.
  * `state` belongs to the view, so the chosen lines survive a rebuild of the chart.
+ * `late` tells whether the history is older than the table because its file did not come.
  */
 export class HistoryChartWidget {
   constructor({
     mountEl, title, layout = 'labels', unit = '', metrics = [], defaultMetric = '', includeCases = false,
-    yFormatter = v => v, state = {},
+    yFormatter = v => v, state = {}, late = null,
   }) {
-    Object.assign(this, { mountEl, title, layout, unit, metrics, includeCases, yFormatter, state });
+    Object.assign(this, { mountEl, title, layout, unit, metrics, includeCases, yFormatter, state, late });
     state.selected ||= new Set(); // Highlighted lines
     state.shown ||= 'auto';       // 'auto', 'mine', 'all' or a Set picked by hand
     const pref = store.prefs.chartPrefs[title];
@@ -184,7 +185,7 @@ export class HistoryChartWidget {
   }
 
   savePreference() {
-    store.save({ chartPrefs: { ...store.prefs.chartPrefs, [this.title]: { metric: this.activeMetric } } });
+    store.save({ chartPrefs: { [this.title]: { metric: this.activeMetric } } });
   }
 
   /** The period may have been changed on another screen. */
@@ -527,9 +528,10 @@ export class HistoryChartWidget {
       delta.textContent = moved == null ? '' : this.changeText(moved);
       delta.className = this.layout !== 'rail' || delta.textContent === '0' ? '' : moved > 0 ? 'text-buy' : 'text-sell';
     }
-    const note = this.mountEl.querySelector('[data-note]');
+    const note = this.mountEl.querySelector('[data-note]'), late = at < 0 && this.late?.();
     note.classList.toggle('is-moment', at >= 0);
-    note.textContent = at < 0 ? this.note : stamp(this.cursor);
+    note.classList.toggle('is-late', !!late);
+    note.textContent = at >= 0 ? stamp(this.cursor) : late ? lateText(this.historyData.labels.at(-1)) : this.note;
   }
 
   domain() {

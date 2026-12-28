@@ -5,7 +5,7 @@ import { roomNow, signalNow } from '../contracts.js';
 import { tidyEvents } from '../utils/insights.js';
 import { PERIODS, ROOMS, nowText, readPref, roomIcon, signalCell } from '../utils/signals.js';
 import { arrowText, shortAge, tone } from '../utils/series.js';
-import { WIDE, hasParams, keepPlace, refreshHistory, syncParams } from '../utils/dom.js';
+import { WIDE, hasParams, holdStill, keepPlace, refreshHistory, syncParams } from '../utils/dom.js';
 import { SECTIONS } from '../utils/freshness.js';
 import {
   formatPrice,
@@ -82,7 +82,7 @@ export class AnalyticsView {
         if (history === this.historyData) return;
         this.historyData = history;
         this.mountHistoryChart();
-      }, { minTs: Math.max(this.data.timestamp, events, this.historyChart?.linked || 0), now, held: this.historyData });
+      }, { minTs: Math.max(this.data.timestamp, events, this.historyChart?.linked || 0), now, held: this.historyData, tried: () => this.historyChart?.markLate() });
   }
 
   async loadHistory() {
@@ -106,6 +106,7 @@ export class AnalyticsView {
   resume(params) {
     const code = store.state.item, wide = this.wide.matches;
     if (this.listed !== this.listKey()) keepPlace(this.mountEl, () => this.refreshTable()); // My Market was changed there
+    else this.renderFilters();
     if (hasParams(params) || !this.data?.items?.[code] || (code === this.chartState.item && (wide || this.expandedItems.has(code)))) return;
     this.selectItem(code);
     if (!wide) this.expandedItems.add(code);
@@ -115,9 +116,12 @@ export class AnalyticsView {
   /** My Market, while the table shows only it. */
   listKey() { return this.filter === 'mine' ? store.prefs.favorites.join() : ''; }
 
-  /** The star was pressed. On a phone the row stays until the next visit, so a slip can be undone. */
-  onPreferences() {
-    if (this.data && this.wide.matches && this.listed !== this.listKey()) keepPlace(this.mountEl, () => this.refreshTable());
+  /** The star of `code` was pressed. On a phone the row stays until the next visit, so a slip can be undone. Without the last star all rows come back. */
+  onPreferences(code) {
+    if (!this.data) return;
+    if (this.listed !== this.listKey() && (this.wide.matches || !this.getFilterCounts().mine)) {
+      holdStill(() => this.row(code), () => keepPlace(this.mountEl, () => this.refreshTable()));
+    } else this.renderFilters();
   }
 
   jump() {
@@ -319,6 +323,7 @@ export class AnalyticsView {
     this.historyChart ||= new SignalChart({
       ...this.chartState,
       item: this.chartState.item || topItem,
+      late: () => store.behind(HISTORY, this.data.timestamp),
       onStateChange: state => {
         // Not the first item, the chart opens it by itself
         if (state.item && state.item !== (this.chartState.item || topItem)) {
@@ -333,12 +338,13 @@ export class AnalyticsView {
     keepPlace(this.mountEl, () => this.historyChart.mountAt(chartMount, this.historyData, topItem));
   }
 
-  renderFilters(counts) {
+  renderFilters(counts = this.getFilterCounts()) {
     const box = this.mountEl.querySelector('.signal-filters');
+    if (!box) return;
     const pill = (id, label) => `<button type="button" class="filter-pill ${this.filter === id ? 'active' : ''}" data-filter="${id}"
       aria-pressed="${this.filter === id}">${label}</button>`;
     box.innerHTML = pill('all', `All ${counts.all}`) + pill('on', `On now ${counts.on}`) + pill('changed', `Changed 1h ${counts.changed}`) +
-      pill('mine', '★ Mine') + (counts.hot ? pill('hot', `Hot volume ${counts.hot}`) : '');
+      pill('mine', `★ Mine${counts.mine ? ' ' + counts.mine : ''}`) + (counts.hot ? pill('hot', `Hot volume ${counts.hot}`) : '');
     // The row scrolls on a phone. A fade tells that there is more on the right.
     box.onscroll = () => box.classList.toggle('has-more', box.scrollWidth - box.clientWidth - box.scrollLeft > 4);
     box.onscroll();

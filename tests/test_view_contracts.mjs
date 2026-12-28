@@ -96,6 +96,8 @@ try {
   }
   store.clearCache();
   globalThis.fetch=async()=>new Response('{}');
+  assert.deepEqual(await store.fetchSlice('signal_events.json'),good,'The file from before the refresh button stays');
+  store.cache.clear();
   await assert.rejects(store.fetchSlice('signal_events.json'));
   assert.equal(store.cache.size,0);
   globalThis.fetch=async()=>new Response(JSON.stringify(good));
