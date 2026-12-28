@@ -17,7 +17,7 @@ import {
 const HISTORY = 'signals_history.json';
 const SORTS = ['signal', 'room', 'vol_spike_x'];
 /** The chosen order works inside each group, so signals that are on now always come first. */
-const GROUPS = [['On now', ''], ['Fading', 'closed after 3 quiet hours'], ['No signal', '']];
+const GROUPS = [['On now', ''], ['Fading', 'too late to enter'], ['No signal', '']];
 const groupOf = it => {
   const s = signalNow(it.signal);
   return !s ? GROUPS.length : s.level ? 0 : s.side ? 1 : 2;
@@ -368,7 +368,7 @@ export class AnalyticsView {
     const day = room.level_24h, pct = n => (n > 0 && n < 0.095 ? n.toFixed(2) : n.toFixed(1)) + '%';
     const advice = ['Better for timing your own sale or purchase than for a quick trade.', 'A quick trade needs a good moment.', 'The usual move is well above the spread.'][day];
     return `<div class="room-note">${roomIcon(day)} <b>Room to profit: ${ROOMS[day]}</b>
-      <p>Usually moves ${pct(room.move_24h)} in 24h. The spread${room.order ? ' for 1,000 ₿' : ''} is ${pct(room.spread_pct)}.${signalNow(it.signal)?.side ? ' ' + advice : ''}</p></div>`;
+      <p>Usually moves ${pct(room.move_24h)} in 24h. The spread${room.order ? ' for 1,000 ₿' : ''} is ${pct(room.spread_pct)}.${signalNow(it.signal)?.level ? ' ' + advice : ''}</p></div>`;
   }
 
   renderRow(it, meta, expanded) {

@@ -1,8 +1,8 @@
 """What the site shows about the signals of src/one_signal.py: the signal now, the chart, results and events.
 
-A signal begins when the arrow lights up. It is closed when the arrow turns to the other side or has been off
-for three hours, a shorter pause still belongs to it. A player sees an update a little after it was counted,
-so every check here starts with the next one.
+A signal begins when the arrow lights up. An arrow that went out does not end it: the signal is closed when
+the score is no longer on its side, when the other arrow lights up, or after a day without its own arrow.
+A player sees an update a little after it was counted, so every check here starts with the next one.
 """
 
 from bisect import bisect_left, bisect_right
@@ -29,15 +29,17 @@ def side_of(arrows):
     return (arrows > 0) - (arrows < 0) if arrows else 0
 
 
-def episodes(ts, arrows):
-    """Signals of one item: [first lit sample, last lit one, where it was closed or None, side]."""
+def episodes(ts, arrows, scores):
+    """Signals of one item: [first lit sample, last lit one, where it was closed or None, side].
+
+    An update without a score says nothing about the side, so it does not close a signal."""
     out, now = [], None
     for i, v in enumerate(arrows):
         side = side_of(v)
         if now:
             if side == now[3]:
                 now[1] = i
-            elif side or ts[i] - ts[now[1]] >= CLOSED_AFTER:
+            elif side or (scores[i] is not None and scores[i] * now[3] <= 0) or ts[i] - ts[now[1]] >= CLOSED_AFTER:
                 now[2], now = i, None
         if side and not now:
             now = [i, i, None, side]
@@ -214,7 +216,9 @@ def build(log_data, history, head):
     lines = {
         group: dict(zip(journal["lines"]["block"], journal["lines"][group])) for group in GROUPS
     }
-    head = {**head, "coverage_start_ts": ts[0], "live_from": journal["live_from"]}
+    # Before this moment a signal was counted or closed afterwards. A log without the date meets the rule just now
+    live_from = max(journal["live_from"], journal.get("closing_from") or now)
+    head = {**head, "coverage_start_ts": ts[0], "live_from": live_from}
     chart = {**head, "labels": [ts[i] for i in chosen], "signal_fields": CHART_FIELDS, "items": {}}
     chart["gaps"] = cuts(chosen, [i for i in range(1, len(ts)) if ts[i] - ts[i - 1] > CHART_GAP])
     results = {**head, "signal_fields": RESULT_FIELDS, "groups": GROUPS, "items": {}}
@@ -224,7 +228,7 @@ def build(log_data, history, head):
         if not row or not prices:
             continue
         item, arrows = Item(labels, prices), row["t"]
-        found = episodes(ts, arrows)
+        found = episodes(ts, arrows, row["s"])
         signals = [judge(item, arrows, episode, shift) for episode in found]
         line = lines[group_of[code]]
         mids = item.quotes.mids[shift:]

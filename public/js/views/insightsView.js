@@ -115,7 +115,7 @@ export class InsightsView {
   /** Lines on screen, one for each change of a signal or a volume spike. */
   selection(kind = this.state.kind, scope = this.state.scope) {
     const { item } = this.state;
-    return tidyEvents(this.data.events)
+    return tidyEvents(this.data.events, this.data.snapshot_ts - 86400)
       .filter(e => item !== 'all_items' ? e.item === item : scope === 'all' || store.prefs.favorites.includes(e.item))
       .filter(e => kind === 'every' || important(e));
   }
@@ -129,7 +129,7 @@ export class InsightsView {
       stronger: () => `<b>Stronger ${arrows(e.from)} → ${arrows(e.to)}</b>`,
       turned: () => `<b>Turned ${arrows(e.from)} → ${arrows(e.to)}</b>`,
       quiet: () => `Quiet ${arrows(e.from)}`,
-      back: () => `Back ${arrows(e.to)}`,
+      back: () => important(e) ? `<b>Back ${arrows(e.to)}</b>` : `Back ${arrows(e.to)}`,
       closed: () => {
         const [words, color] = closeOf(e) || [];
         return `<b>Closed ${arrows(e.from)}</b>${words ? ` <small class="${color}">price ${words}</small>` : ''}`;

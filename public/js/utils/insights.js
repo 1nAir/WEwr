@@ -1,8 +1,9 @@
 /** Counting for Results and Events. No DOM. */
 import { signalsOf } from '../contracts.js';
-import { tone } from './series.js';
+import { changeText } from './signals.js';
 
 const DAY = 86400;
+const LONG_PAUSE = 3 * 3600; // An arrow that was off for so long is news again
 const DAYS = { '7d': 7, '30d': 30 };
 
 /** Signals of a selection, all of them together. */
@@ -35,12 +36,17 @@ export function totals(list) {
 /**
  * Changes of signals as { item, ts, start, kind, from, to }, arrows are from -2 to 2.
  * A turn closes one signal and begins another with the same update, so it becomes one line.
+ * An arrow that came back knows its pause. When it went out before the list begins, the pause is counted from `since`.
  */
-export function tidyEvents(events) {
+export function tidyEvents(events, since) {
   const begins = new Map(events.filter(e => e.kind === 'new').map(e => [`${e.item} ${e.ts}`, e])), merged = new Set();
   const out = events.map(e => {
     if (e.kind === 'volume') return e;
     const line = { ...e, from: e.side * e.from || 0, to: e.side * e.level || 0 };
+    if (e.kind === 'back') {
+      const off = Math.max(...events.filter(q => q.kind === 'quiet' && q.item === e.item && q.start === e.start && q.ts < e.ts).map(q => q.ts));
+      line.pause = e.ts - (Number.isFinite(off) ? off : since);
+    }
     const next = e.kind === 'closed' && e.turned ? begins.get(`${e.item} ${e.ts}`) : null;
     if (!next) return line;
     merged.add(next);
@@ -50,11 +56,7 @@ export function tidyEvents(events) {
 }
 
 /** The price from the start of a signal to its close: [words, colour], green when it went with the arrow. */
-export function closeOf({ move, from }) {
-  if (!Number.isFinite(move)) return null;
-  if (Math.abs(move) < 0.05) return ['the same', ''];
-  return [`${move > 0 ? 'up' : 'down'} ${Math.abs(move).toFixed(1)}%`, tone(move * from)];
-}
+export const closeOf = ({ move, from }) => Number.isFinite(move) ? changeText(move, from) : null;
 
-/** Signals when they begin, become strong or end, and volume spikes. */
-export const important = e => ['volume', 'new', 'stronger', 'turned', 'closed'].includes(e.kind);
+/** Signals when they begin, become strong, come back after a long pause or end, and volume spikes. */
+export const important = e => ['volume', 'new', 'stronger', 'turned', 'closed'].includes(e.kind) || e.pause >= LONG_PAUSE;

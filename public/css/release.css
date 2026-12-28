@@ -195,6 +195,7 @@
 .sig-result p { margin:2px 0 0; }
 .sig-result strong { color:var(--text-primary); font-size:14px; }
 .sig-result .sig-outcome { font-weight:600; }
+.sig-price { color:var(--text-primary); }
 .sig-facts .perf-row { font-size:13px; }
 .sig-result .sig-before { margin-top:8px; font-size:12px; color:var(--text-muted); }
 .sig-result .sig-outcome:not([class*=text-]) { color:var(--text-primary); }

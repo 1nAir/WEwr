@@ -22,7 +22,7 @@ from src.signal_paths import GROUPS
 HOUR, DAY = 3600, 86400
 MODEL = "s1"
 MOVE = 0.5  # Percent
-CLOSED_AFTER = 3 * HOUR  # A signal is over after so much silence
+CLOSED_AFTER = DAY  # A signal is over after so much silence, whatever the score says
 
 FAMILIES = {
     "raw": ("level", "top", "thin", "race", "quiet"),
@@ -484,6 +484,8 @@ def update(log_data, history):
             "models": models,
             # Everything before the first live reading was counted afterwards
             "live_from": old.get("live_from") or ts[-1],
+            # The rule that closes a signal in signal_feed is newer: before this moment it was applied afterwards
+            "closing_from": old.get("closing_from") or ts[-1],
             "labels": all_labels,
             "items": items,
             "lines": lines,

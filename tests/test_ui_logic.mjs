@@ -208,8 +208,8 @@ try {
 }
 // Signals: the cell of a table, words, navigation and what came of one
 {
-  const { countedOf, momentsOf, nowText, outcomeOf, pathOf, periodFor, readPref, signalAt, signalCell, signalCounter, stepSignal, tradeOf, zonesOf } =
-    await import('../public/js/utils/signals.js');
+  const { changeText, countedOf, dealOf, extremesOf, momentsOf, nowText, outcomeOf, periodFor, readPref, signalAt, signalCell, signalCounter, stepSignal,
+    tradeOf, zonesOf } = await import('../public/js/utils/signals.js');
   const T = 1_790_000_000, h = n => T + n * 3600, now = h(100);
   const live = (patch = {}) => ({ side: 1, level: 1, best: 2, started: now - 2400, lit: now, ended: null, ...patch });
   const plain = html => html.replace(/<[^>]*>/g, '').trim();
@@ -223,7 +223,8 @@ try {
 
   assert.equal(nowText(live(), now), 'Up · on for 40m');
   assert.equal(nowText(live({ side: -1, level: 2, started: now }), now), 'Strong down · new');
-  assert.equal(nowText(live({ level: 0, lit: now - 5400 }), now), 'Quiet for 1h, closes in 1h 30m unless it comes back');
+  assert.equal(nowText(live({ level: 0, lit: now - 5400 }), now), 'Quiet for 1h. Too late to buy now, hold if you did');
+  assert.equal(nowText(live({ side: -1, level: 0, lit: now - 9 * 3600 }), now), 'Quiet for 9h. Too late to sell now, wait if you did');
   assert.equal(nowText({ side: 0, level: 0, ended: [-1, 2, now - 7200] }, now), 'No signal. The last one, ↓↓, closed 2h ago');
   assert.equal(nowText({ side: 0, level: 0 }, now), 'No signal');
   assert.match(nowText(null, now), /next update/);
@@ -252,10 +253,18 @@ try {
 
   // Moves are counted with the arrow, a player reads them as the change of the price
   const past = (patch = {}) => ({ start: h(1), lit: h(5), end: h(8), side: -1, level: 2, best: 2, result: 'with', moved: h(3.5), high: 2.4, high_at: h(6), low: -0.31, last: 1.1, trip: -0.2, runs: [0, 1], ...patch });
-  assert.deepEqual(outcomeOf(past()), ['Went with the arrow: down by 0.5% or more after 2h 30m', 'text-buy']);
-  assert.deepEqual(outcomeOf(past({ result: 'against', side: 1 })), ['Went against the arrow: down by 0.5% or more after 2h 30m', 'text-sell']);
-  assert.match(outcomeOf(past({ moved: h(9) }))[0], /after 8h, when it was already closed$/);
+  assert.deepEqual(outcomeOf(past()), ['Went with the arrow after 2h 30m', 'text-buy']);
+  assert.deepEqual(outcomeOf(past({ result: 'against', side: 1, last: -0.8 })), ['Went against the arrow after 2h 30m', 'text-sell']);
+  assert.match(outcomeOf(past({ moved: h(9), last: 0 }))[0], /after 8h, when it was already closed$/);
   assert.doesNotMatch(outcomeOf(past({ moved: h(9), end: null }))[0], /closed/);
+  // The line on the chart shows where the price came to, so a green sentence must not argue with a red line
+  const later = patch => outcomeOf(past(patch))[0].replace(/^Went (with|against) the arrow after 2h 30m,? ?/, '');
+  assert.deepEqual([later({ last: 0.04 }), later({ last: -0.4 }), later({ last: 0.06 })], ['but was back by the close', 'but was back by the close', '']);
+  assert.equal(later({ last: -0.6 }), 'but ended against it');
+  assert.equal(later({ result: 'against', last: 0.6 }), 'but ended with it');
+  assert.equal(later({ result: 'against', last: 0.1, end: null }), 'but is back now');
+  assert.equal(later({ last: -0.6, end: null }), 'but is now against it');
+  assert.deepEqual([later({ last: null }), later({ result: 'against', last: -0.6 }), later({ end: null })], ['', '', '']);
   const calm = { result: 'still', moved: null, high: 0.3, low: -0.1 }, partly = 'Bid and Ask did not both move by 0.5% and hold it in 12 hours';
   assert.equal(outcomeOf(past(calm))[0], 'The price did not move by 0.5% in 12 hours');
   assert.match(outcomeOf(past({ ...calm, result: 'open' }))[0], /^No move by 0\.5% yet/);
@@ -269,20 +278,41 @@ try {
 
   // Oil fell from 0.1825 to 0.1820 while the price at the start was 0.1815
   const times = [0, 600, 1200, 1800, 2400], mids = [0.1815, 0.1825, 0.183, 0.1822, 0.182], oil = { start: 0, end: 1800, side: -1, last: 0.27 };
-  assert.deepEqual(countedOf(oil, times, mids), [0.1825, 0.182]);
-  assert.deepEqual(countedOf({ ...oil, end: null }, times, mids), [0.1825, 0.182], 'Not closed: until now');
-  assert.deepEqual(countedOf({ ...oil, end: 2400 }, times, mids), [0.1825, 0.182], 'Closed by the newest update');
-  assert.equal(countedOf({ ...oil, last: 0.1 }, times, mids), null, 'The last jump was not counted');
+  const line = [[600, 0.1825], [2400, 0.182]];
+  assert.deepEqual(countedOf(oil, times, mids), line);
+  assert.deepEqual(countedOf({ ...oil, end: null }, times, mids), line, 'Not closed: until now');
+  assert.deepEqual(countedOf({ ...oil, end: 2400 }, times, mids), line, 'Closed by the newest update');
+  assert.deepEqual(countedOf({ ...oil, end: null, last: 0.16 }, times, [...mids.slice(0, 4), null]), [[600, 0.1825], [1800, 0.1822]], 'The newest price is lost');
+  assert.deepEqual(countedOf({ ...oil, last: 0 }, times, mids), [[600, 0.1825], [2400, 0.1825]], 'The last jump was not counted, the line ends where it was cut');
+  assert.deepEqual(countedOf({ ...oil, side: 1, last: 0.55 }, times, [0.18, 0.1825, 0.183, 0.1835, 0.19]), [[600, 0.1825], [2400, 0.1835]]);
   assert.equal(countedOf({ ...oil, start: 2400, end: null, last: null }, times, mids), null);
+  assert.equal(countedOf({ ...oil, start: 1800, end: null, last: 0 }, times, mids), null, 'One update is a point, not a line');
   assert.equal(countedOf(oil, [0, 7200, 9000], [1, 2, 3]), null, 'Old samples are thinned');
   assert.equal(countedOf({ ...oil, last: null }, times, [1, 1, 1, 1, 1]), null, 'A gap in the data, nothing was counted');
-  assert.equal(pathOf(past()), 'Price until it closed: at best −2.4% after 5h, at worst +0.3%, at the close −1.1%.');
-  assert.equal(pathOf(past({ side: 1, end: null, high: 0, high_at: null, low: -0.47, last: 0 })), 'Price so far: never above the start, at worst −0.47%, now the same as at the start.', '0.47% must not look like 0.5%');
-  assert.equal(pathOf(past({ high: null })), '');
-  assert.deepEqual(tradeOf(past()), ['Sold at the start, bought back at the close', '−0.2%', 'text-sell']);
-  assert.deepEqual(tradeOf(past({ side: 1, trip: 0.03 })), ['Bought at the start, sold at the close', '+0.03%', 'text-buy']);
+
+  // Sold at Bid of the update after the start, bought back at Ask of the update after the close
+  const ticks = [1, 1, 2, 2, 2];
+  assert.deepEqual(dealOf({ ...oil, trip: -0.55 }, times, mids, ticks), [0.182, 0.183]);
+  assert.deepEqual(dealOf({ ...oil, side: 1, trip: -1.09 }, times, mids, ticks), [0.183, 0.181]);
+  assert.equal(dealOf({ ...oil, side: 1, trip: 0.3 }, times, mids, ticks), null, 'Prices that do not give this percent are not shown');
+  for (const [patch, spread] of [[{ end: null }, ticks], [{ end: 2400 }, ticks], [{ trip: null }, ticks], [{}, null]]) {
+    assert.equal(dealOf({ ...oil, trip: -0.55, ...patch }, times, mids, spread), null, JSON.stringify(patch));
+  }
+  assert.deepEqual(tradeOf(past(), [0.83, 0.824]), ['Sold at Bid <b class="sig-price">0.830</b>, bought back at Ask <b class="sig-price">0.824</b>', '−0.2%', 'text-sell']);
+  assert.equal(plain(tradeOf(past({ side: 1 }), [26.996, 26.93])[0]), 'Bought at Ask 26.996, sold at Bid 26.930');
+  assert.deepEqual(tradeOf(past()), ['Sold at the start, bought back at the close, after the spread', '−0.2%', 'text-sell']);
+  assert.deepEqual(tradeOf(past({ side: 1, trip: 0.03 })), ['Bought at the start, sold at the close, after the spread', '+0.03%', 'text-buy']);
   assert.deepEqual(tradeOf(past({ trip: 0 })).slice(1), ['0.0%', 'text-muted']);
-  assert.equal(tradeOf(past({ trip: null })), null, 'Not closed yet');
+  assert.equal(tradeOf(past({ trip: null }), [1, 2]), null, 'Not closed yet');
+
+  // The price in words: a minus after a down arrow would read as a loss
+  assert.deepEqual([changeText(-1.02, -1), changeText(0.4, -1), changeText(0.12, 1), changeText(-0.6, 1), changeText(0.04, 1)],
+    [['down 1.0%', 'text-buy'], ['up 0.4%', 'text-sell'], ['up 0.1%', 'text-buy'], ['down 0.6%', 'text-sell'], ['the same', '']]);
+  assert.equal(changeText(0.499, 1)[0], 'up 0.49%', 'It must not look like 0.5%, the level that decides the result');
+  assert.deepEqual(extremesOf(past()), [['Best on the way', 'down 2.4% after 5h'], ['Worst on the way', 'up 0.3%']]);
+  assert.deepEqual(extremesOf(past({ side: 1, high: 0, high_at: null, low: -0.47 })), [['Best on the way', 'never above the start'], ['Worst on the way', 'down 0.47%']]);
+  assert.deepEqual(extremesOf(past({ low: 0 }))[1], ['Worst on the way', 'never above the start']);
+  assert.deepEqual(extremesOf(past({ high: null })), []);
 
   // The same question at every moment while the arrow was on
   let bar = momentsOf(past({ lit: h(2.5), runs: [0, 0, 20, 1, 80, 3, 90, 2] }), h(4));
@@ -327,13 +357,14 @@ try {
   assert.deepEqual(tidyEvents([ev('closed', 1, 2, 0, { turned: true })]).map(e => [e.kind, e.to]), [['closed', 0]], 'The new signal is not in the file');
   const volume = { item: 'x', ts: 5, kind: 'volume', times: 3.4 };
   assert.deepEqual(tidyEvents([volume]), [volume]);
-  // A price that fell after a down arrow is good news, so it has no minus
-  assert.deepEqual(closeOf({ move: -1.02, from: -2 }), ['down 1.0%', 'text-buy']);
-  assert.deepEqual(closeOf({ move: 0.4, from: -1 }), ['up 0.4%', 'text-sell']);
-  assert.deepEqual(closeOf({ move: 0.12, from: 1 }), ['up 0.1%', 'text-buy']);
-  assert.deepEqual(closeOf({ move: -0.6, from: 1 }), ['down 0.6%', 'text-sell']);
-  assert.deepEqual(closeOf({ move: 0.04, from: 1 }), ['the same', '']);
-  assert.equal(closeOf({ move: null, from: 1 }), null);
+  assert.deepEqual([closeOf({ move: -1.02, from: -2 }), closeOf({ move: null, from: 1 })], [['down 1.0%', 'text-buy'], null]);
+  // An arrow that comes back after three hours is news again, a flicker is not
+  const H = 3600, returned = (pause, before = [], since = 0) => tidyEvents([ev('back', 1, 0, 2, { ts: 90000 }), ...before, ...(pause ? [ev('quiet', 1, 2, 0, { ts: 90000 - pause })] : [])], since)[0];
+  assert.deepEqual([3 * H, 3 * H - 1].map(pause => [returned(pause).pause, important(returned(pause))]), [[3 * H, true], [3 * H - 1, false]]);
+  assert.equal(returned(9 * H, [ev('quiet', 1, 2, 0, { ts: 90000 - H })]).pause, H, 'The last pause counts, not the first one');
+  assert.equal(returned(9 * H, [ev('quiet', 1, 2, 0, { ts: 89000, item: 'y' }), ev('quiet', 1, 2, 0, { ts: 89000, start: 700 }), ev('quiet', 1, 2, 0, { ts: 91000 })]).pause, 9 * H,
+    'Of the same signal and before it came back');
+  assert.deepEqual([2 * H, 5 * H].map(age => important(returned(0, [], 90000 - age))), [false, true], 'It went out before the list begins: at least so long');
   const kept = (...args) => important(tidyEvents([ev(...args)])[0]);
   assert.deepEqual([kept('new', 1, 0, 1), kept('new', -1, 0, 2), kept('stronger', -1, 1, 2), kept('closed', 1, 1, 0), kept('level', 1, 2, 1), kept('quiet', 1, 2, 0), kept('back', 1, 0, 2)],
     [true, true, true, true, false, false, false], 'When a signal begins, first becomes strong or ends');
@@ -554,12 +585,22 @@ try {
   assert.equal(view.selection().map(e => `${e.item} ${e.kind}`).join(), 'iron new,steel new,iron volume');
   view.state.kind = 'every';
   assert.equal(shown(), 'iron,steel,iron,iron');
-  const meta = store.meta;
-  store.meta = { items: { iron: { name: 'Iron' }, steel: { name: 'Steel' } } };
-  const html = view.events();
-  store.meta = meta;
+  const meta = store.meta, draw = () => {
+    store.meta = { items: { iron: { name: 'Iron' }, steel: { name: 'Steel' } } };
+    const html = view.events();
+    store.meta = meta;
+    return html;
+  };
+  const html = draw();
   assert.match(html, /href="#analytics\/signals\?item=iron&ts=1"/);
   assert.match(html, /<b>New <span class="text-buy">↑↑<\/span><\/b>/);
+  // The list has 24 hours. Iron came back 5 hours after it went quiet, steel after 1 hour, and then once more 4 hours after the list begins
+  const H = 3600, now = 100 * H, ev = (item, kind, hours, more) => ({ item, ts: now - hours * H, start: 1, kind, side: 1, from: 0, level: 2, ...more });
+  view.data = { snapshot_ts: now, events: [ev('iron', 'back', 2), ev('steel', 'back', 3), ev('steel', 'quiet', 4, { from: 2, level: 0 }), ev('iron', 'quiet', 7, { from: 2, level: 0 }), ev('steel', 'back', 20, { start: 0 })] };
+  view.state.kind = 'important';
+  assert.equal(view.selection().map(e => `${e.item} ${(now - e.ts) / H}`).join(), 'iron 2,steel 20');
+  view.state.kind = 'every';
+  assert.deepEqual(draw().match(/<strong>\w+<\/strong><span>(<b>)?Back/g).map(row => /<b>/.test(row)), [true, false, true], 'Bold in Important, like the other lines there');
   store.prefs.favorites = favorites;
 }
 
@@ -842,6 +883,7 @@ try {
   assert.deepEqual([...html.matchAll(/factor-bar-fill (\w+)" style="width:([\d.]+)%/g)].map(m => [m[1], Number(m[2])]), [['neg', 40], ['pos', 10], ['neg', 50], ['pos', 0]], 'The bar never leaves its half');
   assert.equal(signalWhy(null) + signalWhy({ score: 1, why: {} }) + signalWhy({ score: null, why: { level: 1 } }), '');
   const rule = more => /<\/b>\. (.*?)<\/p>/.exec(signalWhy({ side: 0, level: 0, score: 1.3, stays: 0.75, chance: null, why: { level: 1 }, ...more }))[1];
+  assert.equal(rule({ side: 1, score: 0.3 }), 'An arrow lights up again beyond ±1.00, at 0 the signal closes.', 'A quiet signal waits for one of the two');
   assert.equal(rule(), 'An arrow lights up beyond ±1.00 and stays on beyond ±0.75.');
   assert.match(rule({ chance: 14 }), /^Large enough for an arrow, but .* only 14%\. An arrow needs 20%\.$/, 'A large score without an arrow is explained');
   assert.match(rule({ side: 1, level: 1, chance: 14 }), /^An arrow lights up/, 'A signal that is on needs no chance to stay');
