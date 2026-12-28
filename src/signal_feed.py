@@ -227,21 +227,19 @@ def build(log_data, history, head):
         row, prices = journal["items"].get(code), history["items"].get(code)
         if not row or not prices:
             continue
-        item, arrows = Item(labels, prices), row["t"]
-        found = episodes(ts, arrows, row["s"])
+        item, arrows, line = Item(labels, prices), row["t"], lines[group_of[code]]
+        # The score against the line where the arrow lights up. A signal is closed by the same two digits a player sees
+        scores = []
+        for t, score in zip(ts, row["s"]):
+            drawn = line.get(t // BLOCK)
+            scores.append(round(score / drawn[0], 2) if drawn and drawn[0] and score is not None else None)
+        found = episodes(ts, arrows, scores)
         signals = [judge(item, arrows, episode, shift) for episode in found]
-        line = lines[group_of[code]]
         mids = item.quotes.mids[shift:]
-
-        def relative(i, line=line, row=row):
-            """The score against the line where the arrow lights up."""
-            drawn, score = line.get(ts[i] // BLOCK), row["s"][i]
-            return score / drawn[0] if drawn and drawn[0] and score is not None else None
-
         chart["items"][code] = {
             "mid": [mids[i] / 2000 if mids[i] else None for i in chosen],
             "w": [spread_ticks(prices, i + shift) if mids[i] else None for i in chosen],
-            "s": [plain(relative(i), 2) for i in chosen],
+            "s": [scores[i] for i in chosen],
             "t": [arrows[i] for i in chosen],
             "mg": cuts(chosen, [i for i, m in enumerate(mids) if not m]),
             "signals": [[signal[name] for name in CHART_FIELDS] for signal in signals],
@@ -266,7 +264,7 @@ def build(log_data, history, head):
             "closes": last["lit"] + CLOSED_AFTER if quiet else None,
             "ended": [ended["side"], ended["best"], ended["end"]] if ended else None,
             "news": [change for change in news if change["ts"] > now - 3600],
-            "score": plain(relative(len(ts) - 1), 2),
+            "score": scores[-1],
             "stays": plain(drawn[1] / drawn[0], 2) if drawn and drawn[0] else None,
             # Percent, only while the score is large enough for an arrow
             "chance": None if likely is None else likely // 10,

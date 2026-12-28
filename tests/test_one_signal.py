@@ -540,6 +540,15 @@ class Feed(unittest.TestCase):
         self.assertEqual((now["lit"], now["closes"]), (ts[7], ts[7] + DAY))  # At the latest
         self.assertEqual(feed.brief(now), [1, 0, ts[3], ts[7], 2])
 
+    def test_a_signal_is_closed_by_the_score_on_the_screen(self):
+        log_data, history = log_for([0] * 3 + [2] * 5 + [0] * 4, [1.0] * 1212)
+        ts, row = log_data["signal"]["labels"], log_data["signal"]["items"]["steel"]
+        for score, shown, end in ((0.003, 0.01, None), (0.002, 0, ts[9])):  # The arrow lights up at 0.5
+            row["s"][9] = score
+            out = feed.build(log_data, history, {"snapshot_ts": ts[-1]})["chart"]["items"]["steel"]
+            signal = dict(zip(feed.CHART_FIELDS, out["signals"][0]))
+            self.assertEqual((out["s"][9], signal["end"]), (shown, end))
+
     def test_the_day_of_the_newest_rule_is_on_the_site(self):
         log_data, history = log_for([0] * 3 + [2] * 5 + [0] * 4, [1.0] * 1212)
         journal = log_data["signal"]
