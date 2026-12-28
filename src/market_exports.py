@@ -186,8 +186,8 @@ def update_windows(root, snapshot, new_rows, daily):
 
 def average_price(item):
     """The file has the average rounded to 0.001. For the cheapest items half of that step is already 0.7% of the price."""
-    units = item.get("total_units")
-    return item.get("total_money", 0) / units if units else item.get("vwap")
+    money, units = item.get("total_money"), item.get("total_units")
+    return money / units if money and units else item.get("vwap")
 
 
 def enrich_trades(front, ob):

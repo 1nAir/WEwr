@@ -193,11 +193,11 @@ export class ItemTableView {
 
   /**
    * The star of `code` was pressed. The details stay until the next visit, on a phone the row too, so a slip can be undone.
-   * Without the last star there is no Mine: all rows come back, and the next star does not take them away again.
+   * Without the last star there is no Mine: all rows come back. And a star pressed among all rows never leaves only Mine, that is what the button is for.
    */
   onPreferences(code) {
     if (!this.data) return;
-    const over = this.drawnMine && !this.mineOnly();
+    const over = !!this.drawnMine !== this.mineOnly();
     if (over) store.save({ mineOnly: false });
     if (this.drawn && !this.inList(this.drawn)) this.unwatched = this.drawn;
     if (over || (this.wide.matches && store.prefs.mineOnly)) this.anchored(code, () => this.redraw());
@@ -351,7 +351,13 @@ export class ItemTableView {
     const boxes = this.ownBoxes.filter(box => !box.closest('.side') || this.fitOwn(box)), history = store.cache.get(this.historyFile);
     if (!boxes.length) return;
     if (history) boxes.forEach(box => ownHistory(box, history, box.dataset.own, this.ownChart()));
-    else store.fetchSlice(this.historyFile).then(() => { if (boxes[0].isConnected) this.fillOwn(); }, () => boxes.forEach(box => { box.hidden = true; }));
+    else {
+      store.fetchSlice(this.historyFile).then(() => {
+        if (!boxes[0].isConnected) return;
+        this.fillOwn();
+        this.catchUp();
+      }, () => boxes.forEach(box => { box.hidden = true; }));
+    }
   }
 
   /** One chart: in the card while its History tab is open, else below the table. */
@@ -430,8 +436,12 @@ export class ItemTableView {
     this.stopHistory = refreshHistory(store, this.historyFile, this.historyMount, history => {
       if (this.chartWidget?.historyData !== history) this.chartWidget?.refreshData(history);
       this.fillOwn();
-    }, { minTs: this.data.timestamp, now: this.ownBoxes.some(box => !box.hidden), held: this.chartWidget?.historyData });
+    }, { minTs: this.data.timestamp, now: this.ownBoxes.some(box => !box.hidden), held: this.chartWidget?.historyData, tried: () => this.chartWidget?.showValues() });
   }
+
+  /** The history did not come together with the table: ask for it again. Until then the chart says how old it is. */
+  historyLate() { return store.behind(this.historyFile, this.data.timestamp); }
+  catchUp() { if (this.historyLate()) this.refreshChart(); }
 
   setupLazyChart() {
     const mount = this.historyMount;
@@ -442,9 +452,10 @@ export class ItemTableView {
         if (!mount.isConnected) return true;
         const [history] = await Promise.all([store.fetchSlice(this.historyFile), chartLibrary()]);
         if (!mount.isConnected) return true;
-        this.chartWidget = new HistoryChartWidget({ mountEl: mount, state: this.chartState ||= {}, ...this.chartOptions() });
+        this.chartWidget = new HistoryChartWidget({ mountEl: mount, state: this.chartState ||= {}, late: () => this.historyLate(), ...this.chartOptions() });
         this.followChart();
         this.chartWidget.setData(history);
+        this.catchUp();
         if (history.labels?.at(-1) - this.data.timestamp > 120) window.dispatchEvent(new Event('newer-data'));
         return true;
       } catch {

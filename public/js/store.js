@@ -22,6 +22,9 @@ const BY_SCREEN = ['sort', 'chartPrefs'];
 const newest = meta => Math.max(0, ...Object.values(meta?.timestamps || {}).filter(Number.isFinite));
 const timeOf = (filename, data) => filename === 'meta.json' ? newest(data) : sliceTime(filename, data);
 
+/** Mine shows only the items of My Market. Without them it is off, wherever the last star was taken away, so the next star does not turn it on by itself. */
+const checkMine = prefs => { if (prefs.favorites?.length === 0) prefs.mineOnly = false; };
+
 /** Saved choices of the user, with a default for everything missing or broken. */
 function cleanPrefs(saved) {
   const { favorites, chartPrefs, last_seen_events_ts: seen, sort, mineOnly, detailsClosed, sideTab, historyPeriod, pp } = saved || {};
@@ -30,7 +33,7 @@ function cleanPrefs(saved) {
     chartPrefs: chartPrefs && typeof chartPrefs === 'object' ? chartPrefs : {},
     last_seen_events_ts: Number.isFinite(seen) ? seen : null,
     sort: sort && typeof sort === 'object' ? Object.fromEntries(Object.entries(sort).filter(([, value]) => Array.isArray(value))) : {},
-    mineOnly: mineOnly === true,
+    mineOnly: mineOnly === true && Array.isArray(favorites) && favorites.length > 0,
     detailsClosed: detailsClosed === true,
     sideTab: sideTab === 'history' ? 'history' : 'details',
     historyPeriod: typeof historyPeriod === 'string' ? historyPeriod : null,
@@ -49,7 +52,7 @@ class DataStore {
   constructor() {
     this.cache = new Map();
     this.spare = new Map(); // Files from before the refresh button was pressed, see loadNewer()
-    this.missed = new Set(); // Those of them that stayed in use
+    this.missed = new Map(); // Files that did not come the last time, with the time of the older ones that stay in use
     this.prefs = cleanPrefs(null);
     try { this.prefs = cleanPrefs(JSON.parse(localStorage.getItem(PREFS))); }
     catch { this.sessionOnly = true; }
@@ -110,7 +113,11 @@ class DataStore {
   keep(filename, data) {
     this.cache.set(filename, data);
     this.spare.delete(filename);
+    if (!(timeOf(filename, data) <= this.missed.get(filename))) this.missed.delete(filename);
   }
+
+  /** The file did not come, and the one in use is older than `ts`, the time of its screen. The files of one snapshot are written within half a minute. */
+  behind(filename, ts) { return this.missed.get(filename) < ts - 120; }
 
   /** After the refresh button a file that did not come, or came older than the one before, does not take the numbers away from the screen. */
   async loadNewer(filename, force) {
@@ -118,7 +125,7 @@ class DataStore {
     if (!old) return this.load(filename, force);
     const data = await this.load(filename, force).catch(() => null);
     if (data && !(timeOf(filename, data) < timeOf(filename, old))) return data;
-    this.missed.add(filename);
+    this.missed.set(filename, timeOf(filename, old));
     return old;
   }
 
@@ -170,13 +177,16 @@ class DataStore {
 
   /**
    * Swaps a cached file for a newer one. Returns null and keeps the old file when the
-   * network fails or the CDN still serves an earlier snapshot.
+   * network fails or the CDN still serves an earlier snapshot. `held` is the old file when the cache does not have it.
    */
-  async replaceSlice(filename, minTs = 0) {
+  async replaceSlice(filename, minTs = 0, held = this.cache.get(filename)) {
     const epoch = this.epoch;
     let data;
     try { data = await this.load(filename, true); }
-    catch { return null; }
+    catch {
+      if (held && epoch === this.epoch) this.missed.set(filename, timeOf(filename, held));
+      return null;
+    }
     if (epoch !== this.epoch || !mayReplace(filename, data, minTs, this.cache.get(filename))) return null;
     this.keep(filename, data);
     // Pinned revisions belong to one snapshot. Drop the others so a long session stays small.
@@ -239,6 +249,7 @@ class DataStore {
     try {
       const text = JSON.parse(localStorage.getItem(PREFS)), saved = text && cleanPrefs(text);
       if (saved) for (const key of ['favorites', 'pp', 'last_seen_events_ts']) this.prefs[key] = saved[key];
+      checkMine(this.prefs);
       return saved;
     } catch { return null; } // This save repairs it
   }
@@ -248,6 +259,7 @@ class DataStore {
     const saved = this.pull() || { ...this.prefs };
     for (const prefs of [this.prefs, saved]) {
       for (const [key, value] of Object.entries(patch)) prefs[key] = BY_SCREEN.includes(key) ? { ...prefs[key], ...value } : value;
+      checkMine(prefs);
     }
     try { localStorage.setItem(PREFS, JSON.stringify(saved)); } catch { this.sessionOnly=true; }
     window.dispatchEvent(new Event('preferences'));

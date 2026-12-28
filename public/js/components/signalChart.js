@@ -6,16 +6,17 @@ import { signalsOf, spreadRow } from '../contracts.js';
 import { WIDE, refocus, syncParams } from '../utils/dom.js';
 import { arrowText, midText, strengthText, tone } from '../utils/series.js';
 import {
-  PERIODS, ROOMS, changeText, countedOf, dealOf, extremesOf, momentsOf, outcomeOf, periodFor, signalAt, signalCounter, spreadText, stamp, stepSignal, tradeOf,
+  PERIODS, ROOMS, changeText, countedOf, dealOf, extremesOf, lateText, momentsOf, outcomeOf, periodFor, rangeStart, signalAt, signalCounter, spreadText, stamp, stepSignal, tradeOf,
 } from '../utils/signals.js';
 
 /**
  * Price and signals of one item, with the result of a selected signal below.
  * One instance serves the screen for its whole life: `mountAt` moves it to a new place.
+ * `late` tells whether the history is older than the screen because its file did not come.
  */
 export class SignalChart {
-  constructor({ item = null, period = '3d', onStateChange = null }) {
-    Object.assign(this, { item, period, onStateChange });
+  constructor({ item = null, period = '3d', onStateChange = null, late = null }) {
+    Object.assign(this, { item, period, onStateChange, late });
     this.title = 'Signal history';
     this.chosen = null;     // Selected signal of this item
     this.linked = null;     // Time of a link: the start of a signal or any other moment
@@ -34,12 +35,13 @@ export class SignalChart {
     this.plot?.destroy();
   }
 
-  /** Fresh data keeps the item, the period and the selected signal. */
+  /** Fresh data keeps the item, the period and the selected signal while it is on the chart. */
   setData(historyData, fallback = null) {
     this.historyData = historyData;
     const codes = this.codes();
     if (!codes.includes(this.item)) this.item = codes.includes(fallback) ? fallback : codes[0] || null;
     if (!this.mountEl.querySelector('.sig-chart') || this.shell !== this.item + codes) this.renderShell();
+    this.dropGone();
     this.updateChart();
   }
 
@@ -75,12 +77,24 @@ export class SignalChart {
     this.updateChart();
   }
 
-  /** A signal or a moment that the new period does not have closes with it: the card would tell about nothing on the chart. */
   setPeriod(period) {
     this.period = period;
+    this.dropGone();
     this.updateChart();
-    const { chosen, linked, plot } = this;
-    if (plot && (chosen ? !plot.signals.includes(chosen) : linked && !this.early && linked < plot.from)) this.close();
+  }
+
+  get hours() { return PERIODS.find(p => p.key === this.period).hours; }
+
+  /** A signal or a moment that is not on the chart after a new period or fresh data closes: its card would tell about nothing there. */
+  dropGone() {
+    const { labels } = this.historyData;
+    if (!labels.length) return;
+    this.findChosen();
+    const until = this.chosen ? this.chosen.end : this.early ? null : this.linked, from = rangeStart(labels, this.hours);
+    if (!until || until >= from) return;
+    this.forget();
+    if (this.plot?.held()?.ts < from) this.plot.select(null); // The cursor stood there too
+    if (this.mountEl.getClientRects().length) this.syncUrl(); // Another screen has its own address
   }
 
   close() {
@@ -139,7 +153,7 @@ export class SignalChart {
     }
     this.mountEl.innerHTML = `<div class="chart-panel sig-chart">
       <div class="sig-top">
-        ${itemMenu({ name: 'signal_item', value: this.item, groups: [{ codes }] })}
+        ${itemMenu({ name: 'signal_item', value: this.item, groups: [{ codes }] })}<span class="sig-late"></span>
         <button type="button" class="action sig-full" data-fhc="full"></button>
       </div>
       <div class="sig-readout"><time></time><span></span><b></b></div>
@@ -172,15 +186,21 @@ export class SignalChart {
     if (!box) return;
     this.mountEl.querySelectorAll('[data-period]').forEach(el => el.setAttribute('aria-pressed', String(el.dataset.period === this.period)));
     this.findChosen();
-    this.plot = signalPlot(box, this.historyData, this.item, PERIODS.find(p => p.key === this.period).hours, {
+    this.plot = signalPlot(box, this.historyData, this.item, this.hours, {
       selected: this.chosen,
       onCursor: point => this.readout(point),
       onSelect: signal => this.select(signal),
     });
-    // A volume spike can be inside of a signal, the cursor stands on the spike
-    if (this.linked >= this.plot?.from && !this.early && this.linked !== this.chosen?.start) this.plot.goTo(this.linked);
+    // A volume spike can be inside of a signal, the cursor stands on the spike until the user moves it
+    if (this.linked >= this.plot?.from && !this.plot.resumed && !this.early && this.linked !== this.chosen?.start) this.plot.goTo(this.linked);
     this.updateNav();
     this.renderResult();
+    this.markLate();
+  }
+
+  markLate() {
+    const box = this.mountEl?.querySelector('.sig-late');
+    if (box) box.textContent = this.late?.() ? lateText(this.historyData.labels.at(-1)) : '';
   }
 
   /** The sample under the cursor. At rest it is where the price came to in the selected signal, the same as its line. */

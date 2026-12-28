@@ -1,6 +1,6 @@
-import { buildLinearTimeTicks } from '../utils/format.js';
+import { buildLinearTimeTicks, escapeHtml } from '../utils/format.js';
 import { arrowText, lineGap, linePath, midText, niceTicks, priceDomain, strengthText } from '../utils/series.js';
-import { countedOf, litOf, same, signalAt, signalHills, spreadBand, stamp, updateAfter, zonesOf } from '../utils/signals.js';
+import { countedOf, litOf, rangeStart, same, signalAt, signalHills, spreadBand, stamp, updateAfter, zonesOf } from '../utils/signals.js';
 import { signalsOf, spreadRow } from '../contracts.js';
 
 const ok = Number.isFinite;
@@ -40,12 +40,14 @@ function lineShape(points, last, x, y) {
  *
  * onCursor gets the sample under the cursor, onSelect gets a tapped signal. `rest` is true while nobody
  * points at the chart, then onCursor gets the selected signal and its line: the two points its percent is counted between.
+ * Fresh data in the same place keep the focus and the cursor at its time, or at the left edge when that time is not on the chart any more.
  */
 export function signalPlot(root, data, code, hours, { selected = null, onCursor, onSelect } = {}) {
-  const row = data.items[code], all = data.labels;
-  root._plot?.destroy();
+  const row = data.items[code], all = data.labels, old = root._plot;
+  const held = old?.code === code && old.hours === hours ? old.held() : null;
+  old?.destroy();
   if (!row || !all.length) { root.textContent = 'No observations'; return null; }
-  const end = all.at(-1), from = hours ? Math.max(all[0], end - hours * 3600) : all[0];
+  const end = all.at(-1), from = rangeStart(all, hours);
   const start = lower(all, from), times = all.slice(start), last = times.length - 1;
   const cut = name => row[name]?.slice(start) || [];
   const mids = cut('mid'), scores = cut('s'), levels = cut('t');
@@ -63,6 +65,10 @@ export function signalPlot(root, data, code, hours, { selected = null, onCursor,
     return i >= 0 && ok(mids[i]) ? [times[i], mids[i]] : [s.start, ok(s.price) ? s.price : mids[lower(times, s.start)]];
   };
   const home = () => selected ? Math.min(last, lower(times, selected.start)) : last;
+  const nearest = t => {
+    const i = Math.min(last, lower(times, t));
+    return i && t - times[i - 1] < times[i] - t ? i - 1 : i;
+  };
 
   function draw() {
     const w = Math.max(200, root.clientWidth), height = Math.max(150, root.clientHeight);
@@ -95,7 +101,8 @@ export function signalPlot(root, data, code, hours, { selected = null, onCursor,
     const spread = band && domain ? spreadShape(times, band, x, y, reach, gaps) : '';
     const label = end - from <= 26 * 3600 ? hour : day;
     geo = { x, y, left, right, bottom, middle, width: w, height };
-    root.innerHTML = `<svg class="signal-plot" viewBox="0 0 ${w} ${height}" width="${w}" height="${height}" role="slider" tabindex="0"
+    const focused = root.contains(document.activeElement);
+    root.innerHTML = `<svg class="signal-plot" data-plot="${escapeHtml(code)}" viewBox="0 0 ${w} ${height}" width="${w}" height="${height}" role="slider" tabindex="0"
         aria-label="Price and signal over time" aria-valuemin="0" aria-valuemax="${last}">
       ${behind}
       <rect data-hover y="0" height="${height - DATES}" fill="#beb6ff" opacity=".1" width="0"/>
@@ -117,6 +124,7 @@ export function signalPlot(root, data, code, hours, { selected = null, onCursor,
       <path data-cursor stroke="#d6deef" opacity=".55" pointer-events="none"/>
       <circle data-cursor-dot r="3" fill="#e6eefc" pointer-events="none" visibility="hidden"/></svg>`;
     svg = root.firstElementChild;
+    if (focused) svg.focus({ preventScroll: true });
     bind();
     mark();
     show(cursor, hidden, moment); // Another size of the window does not move it
@@ -169,9 +177,7 @@ export function signalPlot(root, data, code, hours, { selected = null, onCursor,
   function bind() {
     let downX = 0;
     const track = e => {
-      const t = timeAt(e);
-      let i = Math.min(last, lower(times, t));
-      if (i && t - times[i - 1] < times[i] - t) i--;
+      const t = timeAt(e), i = nearest(t);
       // Between two samples that no line joins there is nothing to read.
       const far = Math.abs(t - times[i]) > 900 && i + (t > times[i]) <= last &&
         times[i + (t > times[i])] - times[i + (t > times[i]) - 1] > reach(i + (t > times[i]));
@@ -200,8 +206,9 @@ export function signalPlot(root, data, code, hours, { selected = null, onCursor,
     };
   }
 
-  cursor = home();
-  hidden = true;
+  cursor = held ? nearest(held.ts) : home();
+  hidden = !held;
+  if (held?.moment >= from) moment = held.moment;
   draw();
   const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
     if (!root.isConnected) return;
@@ -209,7 +216,8 @@ export function signalPlot(root, data, code, hours, { selected = null, onCursor,
   }) : null;
   observer?.observe(root);
   return root._plot = {
-    signals, from, end,
+    signals, from, end, code, hours, resumed: !!held,
+    held: () => hidden ? null : { ts: moment ?? times[cursor], moment },
     cursorTime: () => hidden && !selected ? Infinity : times[cursor],
     select(next) { selected = next; mark(); rest(); },
     goTo(ts) { const i = Math.min(last, lower(times, ts)); show(i, false, times[i] === ts ? null : ts); },

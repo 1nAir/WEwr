@@ -82,7 +82,7 @@ export class AnalyticsView {
         if (history === this.historyData) return;
         this.historyData = history;
         this.mountHistoryChart();
-      }, { minTs: Math.max(this.data.timestamp, events, this.historyChart?.linked || 0), now, held: this.historyData });
+      }, { minTs: Math.max(this.data.timestamp, events, this.historyChart?.linked || 0), now, held: this.historyData, tried: () => this.historyChart?.markLate() });
   }
 
   async loadHistory() {
@@ -323,6 +323,7 @@ export class AnalyticsView {
     this.historyChart ||= new SignalChart({
       ...this.chartState,
       item: this.chartState.item || topItem,
+      late: () => store.behind(HISTORY, this.data.timestamp),
       onStateChange: state => {
         // Not the first item, the chart opens it by itself
         if (state.item && state.item !== (this.chartState.item || topItem)) {

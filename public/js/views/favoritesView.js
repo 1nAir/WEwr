@@ -43,13 +43,16 @@ export class FavoritesView {
     this.seen();
   }
 
-  /** Only for the profit per day. The file has the exact profit, the summary a rounded one. */
-  async loadProfit(fresh = false) {
+  /** Only for the profit per day. The file has the exact profit, the summary a rounded one. The card goes without this line when the file is missing or older. */
+  async loadProfit(data = this.data, fresh = false) {
     this.profit = null;
     this.pp = store.prefs.pp;
     if (!this.pp) return;
     if (fresh) await store.replaceSlice('profitability.json');
-    try { this.profit = (await store.fetchSlice('profitability.json')).items; } catch { /* The card goes without this line */ }
+    try {
+      const { items } = await store.fetchSlice('profitability.json');
+      if (!store.behind('profitability.json', data.timestamps.profitability)) this.profit = items;
+    } catch { /* No line */ }
   }
 
   perDay(code) {
@@ -84,7 +87,7 @@ export class FavoritesView {
     let pair;
     try { pair = await store.paired('summary.json', 'watchlist_history.json', data); }
     catch { return false; }
-    await this.loadProfit(true);
+    await this.loadProfit(pair[0], true);
     [this.data, this.series] = pair;
     keepPlace(this.root, () => this.render());
     this.seen();

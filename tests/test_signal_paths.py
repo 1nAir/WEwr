@@ -189,6 +189,7 @@ class Paths(unittest.TestCase):
         card = market_exports.overview(meta, {"items": {}}, {}, {"grain": {"best_bid": 0.068, "best_ask": 0.069}}, front, {})["items"]["grain"]
         self.assertEqual((card["bid_vs_vwap_pct"], card["ask_vs_vwap_pct"], card["vwap_24h"]), (-0.73, 0.73, 0.069))
         self.assertIsNone(market_exports.average_price({}))
+        self.assertEqual(market_exports.average_price(dict(total_units=5, total_money=None, vwap=0.069)), 0.069)
 
     def test_crossed_quotes_in_event_outcomes(self):
         # A fade needs a price on both ends. One skewed pair no longer erases it.

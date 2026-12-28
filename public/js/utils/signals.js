@@ -9,6 +9,10 @@ import { arrowText, linePath, shortAge, strengthText, tone } from './series.js';
 const dt = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 export const stamp = t => t ? dt.format(t * 1000) : '—';
 
+/** Under a chart that is older than its screen: its file did not come. */
+const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' });
+export const lateText = t => `Not updated since ${Date.now() / 1000 - t < 86400 ? clock.format(t * 1000) : stamp(t)}`;
+
 export const PERIODS = [
   { key: '24h', label: '24H', hours: 24 },
   { key: '3d', label: '3D', hours: 72 },
@@ -120,6 +124,9 @@ export function signalCounter(signals, selected) {
   const n = signals.length, at = selected ? signals.findIndex(s => s.start === selected.start) : -1;
   return at >= 0 ? `Signal ${at + 1} / ${n}` : n ? `${n} signal${n === 1 ? '' : 's'}` : 'No signals';
 }
+
+/** Left edge of a chart of the last `hours`, or of the whole history. */
+export const rangeStart = (labels, hours) => hours ? Math.max(labels[0], labels.at(-1) - hours * 3600) : labels[0];
 
 /** Current range if the moment is at least an hour from its left edge, else the shortest that fits. */
 export function periodFor(ts, end, current) {

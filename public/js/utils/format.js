@@ -211,13 +211,13 @@ export function delta(n, digits = 2) {
 /**
  * Digits of the whole part of a typed or copied number: "1,250" and "1 250" are "1250", "300,7" is "300".
  * The last point or comma stands for thousands when three digits follow it, and before it are up to three digits or more
- * marks of the same kind. Any other one begins a fraction: "1,000.000" is "1000", "1250.500" is "1250".
+ * marks of the same kind. Any other one begins a fraction: "1,000.000" is "1000", "1250.500" is "1250", "0.500" is "0".
  */
 export function wholePart(text) {
   const number = text.replace(/[^\d.,]/g, ''), at = Math.max(number.lastIndexOf('.'), number.lastIndexOf(','));
   if (at < 0) return number;
   const before = number.slice(0, at), [mark, other] = number[at] === '.' ? '.,' : ',.';
-  const thousands = number.length - at === 4 && !before.includes(other) && (before.length < 4 || before.includes(mark));
+  const thousands = number.length - at === 4 && !before.includes(other) && (before.length < 4 || before.includes(mark)) && /[1-9]/.test(before);
   return (thousands ? number : before).replace(/\D/g, '');
 }
 export const pct = n => Number.isFinite(n) ? n + '%' : '—';

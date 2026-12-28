@@ -140,9 +140,9 @@ export function keepPlace(root, render) {
  * Keeps a history file in step with its screen: at once when the chart is near or `now` is set,
  * otherwise on the way to it. `minTs` is the time of the data on the screen: a file that already has it
  * is not loaded again. `held` is the file the chart has: while a chart waits, the store is empty, so another screen
- * asks for a new one. Returns a function that cancels the wait.
+ * asks for a new one. `tried` runs after an attempt without a newer file. Returns a function that cancels the wait.
  */
-export function refreshHistory(store, file, mount, apply, { minTs = 0, now = false, held = null } = {}) {
+export function refreshHistory(store, file, mount, apply, { minTs = 0, now = false, held = null, tried } = {}) {
   const known = store.cache.get(file) || held;
   if (!known || !mount) return () => {};
   const shown = sliceTime(file, known);
@@ -161,11 +161,14 @@ export function refreshHistory(store, file, mount, apply, { minTs = 0, now = fal
     if (!live()) return;
     if (!mount.getClientRects().length) return wait(); // Another screen is open
     const cached = store.cache.get(file);
-    const data = cached && sliceTime(file, cached) > shown ? cached : await store.replaceSlice(file, minTs);
+    const data = cached && sliceTime(file, cached) > shown ? cached : await store.replaceSlice(file, minTs, known);
     if (!live()) return;
     if (data && sliceTime(file, data) > shown) {
       if (await userIsBusy.settled(live)) apply(data);
-    } else if (++tries < 3) timer = setTimeout(load, 150000); // The CDN still has the old file
+    } else {
+      if (++tries < 3) timer = setTimeout(load, 150000); // The CDN still has the old file
+      tried?.();
+    }
   };
   if (now || nearViewport(mount)) load();
   else wait();

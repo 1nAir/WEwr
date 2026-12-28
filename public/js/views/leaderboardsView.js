@@ -442,6 +442,7 @@ export class LeaderboardsView {
     let days = false;
     try { days = await store.fetchSlice(DAYS_FILE, this.freshDays); } catch { /* The text in the row says so */ }
     if (data !== this.data) return;
+    if (store.behind(DAYS_FILE, data.timestamp)) days = false; // Older days would not add up to the total
     this.daysFor = null;
     this.days = days;
     if (days) this.freshDays = false;

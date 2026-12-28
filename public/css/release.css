@@ -158,6 +158,9 @@
 .sig-chart { display:flex; flex-direction:column; gap:8px; padding:12px; }
 .sig-top, .sig-readout, .sig-range, .sig-nav { display:flex; align-items:center; gap:8px; }
 .sig-top { justify-content:space-between; }
+.sig-late { flex:1 100 66px; min-width:66px; font-size:12px; line-height:1.25; text-align:right; font-variant-numeric:tabular-nums; }
+.sig-late:empty { display:none; }
+.sig-late, .multi-note.is-late { color:var(--color-btc-bright); }
 .item-menu { position:relative; min-width:0; }
 .item-menu-btn {
   display:flex; align-items:center; gap:8px; min-width:0; min-height:38px; max-width:100%; padding:6px 30px 6px 10px; font:600 14px var(--font-sans); color:var(--text-primary);
