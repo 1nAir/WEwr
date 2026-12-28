@@ -115,7 +115,7 @@ export class InsightsView {
   /** Lines on screen, one for each change of a signal or a volume spike. */
   selection(kind = this.state.kind, scope = this.state.scope) {
     const { item } = this.state;
-    return tidyEvents(this.data.events, this.data.snapshot_ts - 86400)
+    return tidyEvents(this.data.events)
       .filter(e => item !== 'all_items' ? e.item === item : scope === 'all' || store.prefs.favorites.includes(e.item))
       .filter(e => kind === 'every' || important(e));
   }

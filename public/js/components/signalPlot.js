@@ -109,7 +109,7 @@ export function signalPlot(root, data, code, hours, { selected = null, onCursor,
       ${domain ? '' : `<text x="${(left + right) / 2}" y="${bottom / 2}" text-anchor="middle">No price data in this range</text>`}
       ${dates.map(t => `<text x="${px(x(t))}" y="${height - 4}" text-anchor="middle">${label.format(t * 1000)}</text>`).join('')}
       <path data-pick stroke="#a5b4fc" stroke-dasharray="4 3" pointer-events="none"/>
-      <g data-line pointer-events="none"></g>
+      <svg data-line width="${w}" height="${bottom + SPACE}" pointer-events="none"></svg>
       <circle data-pick-dot r="4.5" fill="#0d121d" stroke="#a5b4fc" stroke-width="2" pointer-events="none" visibility="hidden"/>
       <path data-cursor stroke="#d6deef" opacity=".55" pointer-events="none"/>
       <circle data-cursor-dot r="3" fill="#e6eefc" pointer-events="none" visibility="hidden"/></svg>`;
@@ -132,25 +132,27 @@ export function signalPlot(root, data, code, hours, { selected = null, onCursor,
     const dot = svg.querySelector('[data-pick-dot]'), priced = seen && domain && ok(mid);
     dot.setAttribute('visibility', priced ? 'visible' : 'hidden');
     if (priced) { dot.setAttribute('cx', px(geo.x(when))); dot.setAttribute('cy', px(geo.y(mid))); }
-    line = seen ? countedOf(selected, times, mids) : null;
-    svg.querySelector('[data-line]').innerHTML = line ? lineShape(line, selected.last, geo.x, geo.y) : '';
+    line = selected && countedOf(selected, all, row.mid || []);
+    svg.querySelector('[data-line]').innerHTML = line && domain ? lineShape(line, selected.last, geo.x, geo.y) : '';
   }
 
   /** `quiet` keeps the crosshair off the resting position. */
   function show(i, quiet = false, at = null) {
     cursor = Math.max(0, Math.min(last, i));
     hidden = quiet;
-    const ts = at ?? times[cursor], missing = at != null || !ok(mids[cursor]);
+    // At rest it is the selected signal, also when it began before the range
+    const older = quiet && selected && selected.start < from ? selected : null;
+    const ts = older?.start ?? at ?? times[cursor], mid = older ? older.price : at == null ? mids[cursor] : null, missing = !ok(mid);
     svg.querySelector('[data-cursor]').setAttribute('d', quiet ? '' : `M${px(geo.x(ts))} 0V${geo.height - DATES}`);
     const dot = svg.querySelector('[data-cursor-dot]');
     dot.setAttribute('visibility', quiet || missing || !domain ? 'hidden' : 'visible');
-    if (!missing && domain) { dot.setAttribute('cx', px(geo.x(ts))); dot.setAttribute('cy', px(geo.y(mids[cursor]))); }
-    const level = missing ? null : levels[cursor] ?? null;
+    if (!missing && domain) { dot.setAttribute('cx', px(geo.x(ts))); dot.setAttribute('cy', px(geo.y(mid))); }
+    const level = missing ? null : older ? older.side * older.level : levels[cursor] ?? null;
     // Quiet, but not closed: the signal still waits for its arrow
     const waits = level === 0 ? signalAt(signals.filter(s => ts < (s.end ?? Infinity)), ts) : null;
     svg.setAttribute('aria-valuenow', cursor);
-    svg.setAttribute('aria-valuetext', stamp(ts) + (missing ? ', no data at this time' : `, price ${midText(mids[cursor])}, ${waits ? 'quiet signal' : strengthText(level)}`));
-    onCursor?.({ ts, missing, mid: missing ? null : mids[cursor], ticks: missing ? null : ticks?.[cursor], level, waits, index: cursor, live: cursor === last && at == null, line: quiet ? line : null });
+    svg.setAttribute('aria-valuetext', stamp(ts) + (missing ? ', no data at this time' : `, price ${midText(mid)}, ${waits ? 'quiet signal' : strengthText(level)}`));
+    onCursor?.({ ts, missing, mid: missing ? null : mid, ticks: missing || older ? null : ticks?.[cursor], level, waits, index: cursor, live: cursor === last && at == null, line: quiet ? line : null });
   }
 
   const rest = () => { const i = home(); show(i, true); };

@@ -1,6 +1,6 @@
 import { store } from '../store.js';
 import { signalNow } from '../contracts.js';
-import { formatInt, formatPrice, formatPPPrice, escapeHtml, typedInt } from '../utils/format.js';
+import { formatInt, formatPrice, formatPPPrice, escapeHtml, wholePart } from '../utils/format.js';
 import { arrowText, tone } from '../utils/series.js';
 import { nowText, signalCell } from '../utils/signals.js';
 import { ItemTableView } from '../components/itemTable.js';
@@ -64,18 +64,31 @@ export class ProfitabilityView extends ItemTableView {
       store.save({ pp });
       this.redraw();
     };
-    // Of a copied "300,7" only 300 gets in
-    const put = e => {
+    // Of "300,7" only 300 gets in, typed or copied. A point and the digits after it wait here: a third digit makes them thousands
+    let rest = '', place = '';
+    const here = () => [input.value, input.selectionStart, input.selectionEnd].join();
+    const put = (e, text) => {
+      const waiting = here() === place ? rest : '', [whole, tail] = wholePart(waiting + text), number = /\d/.test(text);
+      if (number && !waiting && !tail) return; // The browser puts it in
       e.preventDefault();
-      const pp = typedInt((e.clipboardData || e.dataTransfer).getData('text'));
-      if (!pp) return;
-      input.setRangeText(pp, input.selectionStart, input.selectionEnd, 'end');
-      read();
+      if (number) {
+        input.setRangeText(whole, input.selectionStart, input.selectionEnd, 'end');
+        read();
+      }
+      rest = tail;
+      place = here();
     };
-    input.addEventListener('input', read);
-    input.addEventListener('paste', put);
-    input.addEventListener('drop', put);
-    const tidy = () => { input.value = store.prefs.pp ? formatInt(store.prefs.pp) : ''; };
+    input.addEventListener('input', () => {
+      rest = '';
+      read();
+    });
+    input.addEventListener('beforeinput', e => { if (e.data && e.inputType === 'insertText') put(e, e.data); });
+    input.addEventListener('paste', e => put(e, e.clipboardData.getData('text')));
+    input.addEventListener('drop', e => put(e, e.dataTransfer.getData('text')));
+    const tidy = () => {
+      rest = '';
+      input.value = store.prefs.pp ? formatInt(store.prefs.pp) : '';
+    };
     input.addEventListener('blur', tidy);
     input.addEventListener('keydown', e => { if (e.key === 'Enter') input.blur(); });
   }

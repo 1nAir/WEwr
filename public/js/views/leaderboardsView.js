@@ -327,24 +327,27 @@ export class LeaderboardsView {
 
   // ---- One participant -------------------------------------------------------------------------
 
+  /** Sellers now are compared by PP, but cases and scraps have none. */
+  sharesPP(items) { return this.metric === 'live_sell' && items.some(x => x.pp); }
+
   /** Items of a participant with everything the two layouts need. Shares are of the total in the row: PP for sellers now, else ₿. */
   breakdown(entry) {
-    const selling = this.metric === 'live_sell';
     const items = (entry.by_item || []).map(b => {
       const meta = store.getItemMeta(b.item), units = Number(b.units) || 0, money = Number(b.money) || 0;
       const orders = this.isByDay() ? [] : (b.orders || []).map(o => ({ price: Number(o.price ?? o.p), units: Number(o.quantity ?? o.q) })).filter(o => o.units > 0);
       const pp = b.pp > 0 ? b.pp : meta.pp > 0 ? units * meta.pp : 0;
       return {
         code: b.item, meta, units, orders, money, pp, average: b.avg_price,
-        weight: selling ? pp : money,
         // One price that equals the average tells nothing new
         more: this.isByDay() || orders.length > 1,
       };
     });
+    const byPP = this.sharesPP(items);
+    for (const x of items) x.weight = byPP ? x.pp : x.money;
     const total = items.reduce((sum, x) => sum + x.weight, 0) + this.archivedMoney(entry);
     for (const x of items) x.share = this.shareText(x.weight, total);
     // The file sorts sellers by PP, so cases and scraps went last there whatever their share
-    return selling ? items : items.sort((a, b) => b.money - a.money);
+    return byPP ? items : items.sort((a, b) => b.money - a.money);
   }
 
   /** Items that are not in the game any more: the total has their money, the list does not. */
@@ -369,19 +372,19 @@ export class LeaderboardsView {
     const rows = this.breakdown(entry);
     if (!rows.length) return '<p class="text-muted">No items to show.</p>';
     const open = this.openItem(key, rows), id = `data-lb-key="${escapeHtml(key)}"`;
-    const archived = this.archivedMoney(entry), selling = this.metric === 'live_sell', rest = this.shareText(archived, Number(entry.value));
+    const archived = this.archivedMoney(entry), byPP = this.sharesPP(rows), rest = this.shareText(archived, Number(entry.value));
     const image = (code, size) => `<img src="assets/${escapeHtml(code)}.webp" width="${size}" height="${size}" alt="" loading="lazy">`;
     if (this.mobile.matches) {
       return `<div class="lb-items">${rows.map(x => {
         const on = open === x.code && x.more, tag = x.more ? 'button' : 'div';
         return `<${tag} class="lb-item" ${x.more ? `type="button" ${id} data-lb-item="${escapeHtml(x.code)}" aria-expanded="${on}"` : ''}>${image(x.code, 26)}
           <b>${renderItemName(x.meta)}</b><strong>${formatMoney(x.money)} ₿</strong>
-          <small>${x.pp ? `${formatInt(x.pp)} PP` : pieces(x.units)}${x.pp && x.pp !== x.units ? ` · ${pieces(x.units)}` : ''}</small><small>avg ${formatPrice(x.average)}${rows.length > 1 || archived ? ` · ${x.share}${selling ? ' of PP' : ''}` : ''}</small>
+          <small>${x.pp ? `${formatInt(x.pp)} PP` : pieces(x.units)}${x.pp && x.pp !== x.units ? ` · ${pieces(x.units)}` : ''}</small><small>avg ${formatPrice(x.average)}${rows.length > 1 || archived ? ` · ${x.share}${byPP ? ' of PP' : ''}` : ''}</small>
           <i>${x.more ? (on ? '▾' : '▸') : ''}</i></${tag}>${on ? `<div class="lb-more">${this.renderMore(key, entry, x)}</div>` : ''}`;
       }).join('')}${archived ? `<div class="lb-item archived"><span></span><b>Archived items</b><strong>${formatMoney(archived)} ₿</strong><small>not in the game now</small><small>${rest}</small><i></i></div>` : ''}</div>`;
     }
     const chosen = rows.find(x => x.code === open) || rows[0];
-    return `<div class="lb-split"><table class="fact-table lb-facts"><thead><tr><th>Item</th><th>PP</th><th>Pieces</th><th>Average price</th><th>Value</th><th>${selling ? 'PP share' : 'Share'}</th></tr></thead><tbody>${
+    return `<div class="lb-split"><table class="fact-table lb-facts"><thead><tr><th>Item</th><th>PP</th><th>Pieces</th><th>Average price</th><th>Value</th><th>${byPP ? 'PP share' : 'Share'}</th></tr></thead><tbody>${
       rows.map(x => `<tr tabindex="0" ${id} data-lb-item="${escapeHtml(x.code)}" ${x === chosen ? 'class="on" aria-current="true"' : ''}>
         <td>${image(x.code, 22)}${escapeHtml(x.meta.name)}</td><td>${x.pp ? formatInt(x.pp) : '<span class="text-muted">–</span>'}</td><td>${formatInt(x.units)}</td>
         <td>${formatPrice(x.average)}</td><td class="text-btc">${formatMoney(x.money)} ₿</td><td class="text-muted">${x.share}</td></tr>`).join('')}${

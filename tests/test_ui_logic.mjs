@@ -285,6 +285,7 @@ try {
   assert.deepEqual(countedOf({ ...oil, end: null, last: 0.16 }, times, [...mids.slice(0, 4), null]), [[600, 0.1825], [1800, 0.1822]], 'The newest price is lost');
   assert.deepEqual(countedOf({ ...oil, last: 0 }, times, mids), [[600, 0.1825], [2400, 0.1825]], 'The last jump was not counted, the line ends where it was cut');
   assert.deepEqual(countedOf({ ...oil, side: 1, last: 0.55 }, times, [0.18, 0.1825, 0.183, 0.1835, 0.19]), [[600, 0.1825], [2400, 0.1835]]);
+  assert.deepEqual(countedOf({ start: 0, end: 1800, side: 1, last: 0.29 }, times, [28, 28.031, 28.07, 28.1135, 29]), [[600, 28.031], [2400, 28.1135]], 'A price that was there: 0.29% of 28 is not exact');
   assert.equal(countedOf({ ...oil, start: 2400, end: null, last: null }, times, mids), null);
   assert.equal(countedOf({ ...oil, start: 1800, end: null, last: 0 }, times, mids), null, 'One update is a point, not a line');
   assert.equal(countedOf(oil, [0, 7200, 9000], [1, 2, 3]), null, 'Old samples are thinned');
@@ -359,15 +360,17 @@ try {
   assert.deepEqual(tidyEvents([volume]), [volume]);
   assert.deepEqual([closeOf({ move: -1.02, from: -2 }), closeOf({ move: null, from: 1 })], [['down 1.0%', 'text-buy'], null]);
   // An arrow that comes back after three hours is news again, a flicker is not
-  const H = 3600, returned = (pause, before = [], since = 0) => tidyEvents([ev('back', 1, 0, 2, { ts: 90000 }), ...before, ...(pause ? [ev('quiet', 1, 2, 0, { ts: 90000 - pause })] : [])], since)[0];
+  const H = 3600, returned = (pause, before = []) => tidyEvents([ev('back', 1, 0, 2, { ts: 90000 }), ...before, ...(pause ? [ev('quiet', 1, 2, 0, { ts: 90000 - pause })] : [])])[0];
   assert.deepEqual([3 * H, 3 * H - 1].map(pause => [returned(pause).pause, important(returned(pause))]), [[3 * H, true], [3 * H - 1, false]]);
   assert.equal(returned(9 * H, [ev('quiet', 1, 2, 0, { ts: 90000 - H })]).pause, H, 'The last pause counts, not the first one');
   assert.equal(returned(9 * H, [ev('quiet', 1, 2, 0, { ts: 89000, item: 'y' }), ev('quiet', 1, 2, 0, { ts: 89000, start: 700 }), ev('quiet', 1, 2, 0, { ts: 91000 })]).pause, 9 * H,
     'Of the same signal and before it came back');
-  assert.deepEqual([2 * H, 5 * H].map(age => important(returned(0, [], 90000 - age))), [false, true], 'It went out before the list begins: at least so long');
+  assert.deepEqual([returned(0), returned(0, [ev('quiet', 1, 2, 0, { ts: 91000 })])].map(e => [e.pause, important(e)]), [[Infinity, true], [Infinity, true]],
+    'It went out before the list begins, so nobody knows the pause: a line too many is better than a lost one');
+  assert.deepEqual(tidyEvents([ev('closed', 1, 2, 0, { turned: false }), ev('new', 1, 0, 1, { start: 9000 })]).map(e => e.kind), ['closed', 'new'], 'It came back after a whole day');
   const kept = (...args) => important(tidyEvents([ev(...args)])[0]);
-  assert.deepEqual([kept('new', 1, 0, 1), kept('new', -1, 0, 2), kept('stronger', -1, 1, 2), kept('closed', 1, 1, 0), kept('level', 1, 2, 1), kept('quiet', 1, 2, 0), kept('back', 1, 0, 2)],
-    [true, true, true, true, false, false, false], 'When a signal begins, first becomes strong or ends');
+  assert.deepEqual([kept('new', 1, 0, 1), kept('new', -1, 0, 2), kept('stronger', -1, 1, 2), kept('closed', 1, 1, 0), kept('level', 1, 2, 1), kept('quiet', 1, 2, 0)],
+    [true, true, true, true, false, false], 'When a signal begins, first becomes strong or ends');
   assert.ok(important(volume) && important({ kind: 'turned', from: 1, to: -1 }));
 
   const { store } = await import('../public/js/store.js');
@@ -470,6 +473,16 @@ try {
   signals.historyData = {};
   signals.jump();
   assert.deepEqual(jumps, [link, link]);
+  // Events is newer than the history: the end of the signal, or a signal that has just begun, is known only there
+  const asked = [], events = 'signal_events.json';
+  signals.updateHistory = (...args) => asked.push(args);
+  for (const [seen, shown, ts] of [[200, 100, 50], [200, 200, 50], [null, 200, 50], [200, 200, 300]]) {
+    if (seen) store.cache.set(events, { snapshot_ts: seen }); else store.cache.delete(events);
+    signals.historyData = { snapshot_ts: shown };
+    signals.focusItem('iron', new URLSearchParams(`item=iron&ts=${ts}`));
+  }
+  assert.deepEqual([asked, jumps.length], [[[200, true], [300, true]], 6]);
+  store.clearCache();
 }
 
 // Signals: a filter stays while it shows the item of a link, and when the item is on the right already
@@ -703,6 +716,9 @@ try {
   assert.equal(shares('live_sell', selling), 'grain 100%,livestock &lt;1%', 'Sellers now are ranked by PP');
   assert.match(board('live_sell').renderTopItemsPreview(selling), /Grain: 100%/);
   assert.equal(board('live_sell').archivedMoney(selling), 0);
+  const cases = { value: 0, by_item: [{ item: 'case', units: 9, pp: 0, money: 500 }] };
+  assert.equal(shares('live_sell', cases), 'case 100%', 'A case has no PP, its share is of the money');
+  assert.equal(shares('live_sell', { value: 20, by_item: [...cases.by_item, { item: 'grain', units: 20, pp: 20, money: 1 }] }), 'case 0%,grain 100%', 'With PP beside it stays a share of PP');
   store.meta = meta;
 }
 
@@ -942,8 +958,10 @@ console.log('Series, freshness and slice replacement passed');
 
 // Signs of a change and a number from a copied text
 {
-  const { delta, typedInt } = await import('../public/js/utils/format.js');
+  const { delta, wholePart } = await import('../public/js/utils/format.js');
   assert.deepEqual([delta(0.2), delta(-0.2), delta(-0.004), delta(-5.14, 1), delta(0.04, 1), delta(null)], ['+0.20%', '−0.20%', '0.00%', '−5.1%', '0.0%', '—']);
-  assert.deepEqual(['500', '1,250', '1.250', '1 250', '12,345.6', '300.7', '12,5', '300.', '1,2500'].map(typedInt), [500, 1250, 1250, 1250, 12345, 300, 12, 300, 12500]);
-  assert.deepEqual(['', '0', 'abc', '.5'].map(typedInt), [null, null, null, null]);
+  const parts = (...texts) => texts.map(text => wholePart(text).join('|'));
+  assert.deepEqual(parts('500', '1,250', '1.250', '1 250', '1.250.000', '005', '1,2500'), ['500|', '1250|', '1250|', '1250|', '1250000|', '005|', '12500|'], 'Thousands');
+  assert.deepEqual(parts('300.7', '12,5', '300.', '12,345.6', '300,75 PP', '.5'), ['300|.7', '12|,5', '300|.', '12345|.6', '300|,75', '|.5'], 'A fraction');
+  assert.deepEqual(parts('', '0', 'abc', '.'), ['|', '0|', '|', '|.']);
 }

@@ -190,9 +190,9 @@ export function countedOf(s, times, mids) {
   let z = s.end && s.end < times[newest] ? updateAfter(times, s.end) : newest;
   while (z > a && !Number.isFinite(mids[z])) z--;
   if (!Number.isFinite(s.last) || a < 0 || z <= a || !(mids[a] > 0)) return null;
-  // A jump that has not lasted for two updates is cut from the result, then the line goes to the price it was cut to
-  const cut = Math.abs(100 * s.side * (mids[z] / mids[a] - 1) - s.last) > 0.011;
-  return [[times[a], mids[a]], [times[z], cut ? Math.round(2000 * mids[a] * (1 + s.side * s.last / 100)) / 2000 : mids[z]]];
+  // A jump that has not lasted for two updates is cut from the result, then the line goes to the price on the way it was cut to
+  const cut = Math.abs(100 * s.side * (mids[z] / mids[a] - 1) - s.last) > 0.011, to = mids[a] * (1 + s.side * s.last / 100);
+  return [[times[a], mids[a]], [times[z], cut ? mids.slice(a, z).reduce((best, v) => Math.abs(v - to) < Math.abs(best - to) ? v : best) : mids[z]]];
 }
 
 /**

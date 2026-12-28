@@ -449,7 +449,12 @@ class Feed(unittest.TestCase):
         # Updates without a score say nothing, but a day is a day
         self.assertEqual(found((None, None, 3), (1, 0.5, 2), (None, None, 60), (1, 0.5, 1)), [[3, 65, None, 1]])
         self.assertEqual(found((1, 0.5, 2), (None, None, 150)), [[0, 1, 145, 1]])
-        self.assertEqual(feed.episodes([T0, T0 + 3 * DAY], [1, 0], [0.5, 0.1]), [[0, 0, 1, 1]])  # A hole in the data
+        # Its arrow a second before the day is over goes on with the signal, later it is a new one, also after a hole in the data
+        for wait, side, want in ((DAY - 1, 1, [[0, 1, None, 1]]), (DAY, 1, [[0, 0, 1, 1], [1, 1, None, 1]]), (DAY, -1, [[0, 0, 1, 1], [1, 1, None, -1]]),
+                                 (3 * DAY, 1, [[0, 0, 1, 1], [1, 1, None, 1]]), (3 * DAY, 0, [[0, 0, 1, 1]])):
+            self.assertEqual(feed.episodes([T0, T0 + wait], [1, side], [0.5, side or 0.1]), want)
+        self.assertEqual(found((1, 0.5, 1), (0, 0.1, 143), (1, 0.5, 3)), [[0, 0, 144, 1], [144, 146, None, 1]])
+        self.assertEqual(found((1, 0.5, 1), (0, 0.1, 142), (1, 0.5, 3)), [[0, 145, None, 1]])
 
     def test_a_signal_that_worked(self):
         # On for an hour from update 0 of the log, the price goes up at update 4 and stays there
@@ -543,11 +548,11 @@ class Feed(unittest.TestCase):
     def test_a_signal_is_closed_by_the_score_on_the_screen(self):
         log_data, history = log_for([0] * 3 + [2] * 5 + [0] * 4, [1.0] * 1212)
         ts, row = log_data["signal"]["labels"], log_data["signal"]["items"]["steel"]
-        for score, shown, end in ((0.003, 0.01, None), (0.002, 0, ts[9])):  # The arrow lights up at 0.5
+        for score, shown, end in ((0.003, "0.01", None), (0.002, "0", ts[9]), (-0.002, "0", ts[9])):  # The arrow lights up at 0.5
             row["s"][9] = score
             out = feed.build(log_data, history, {"snapshot_ts": ts[-1]})["chart"]["items"]["steel"]
             signal = dict(zip(feed.CHART_FIELDS, out["signals"][0]))
-            self.assertEqual((out["s"][9], signal["end"]), (shown, end))
+            self.assertEqual((str(out["s"][9]), signal["end"]), (shown, end))
 
     def test_the_day_of_the_newest_rule_is_on_the_site(self):
         log_data, history = log_for([0] * 3 + [2] * 5 + [0] * 4, [1.0] * 1212)

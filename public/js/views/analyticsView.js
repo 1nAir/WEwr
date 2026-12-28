@@ -6,6 +6,7 @@ import { tidyEvents } from '../utils/insights.js';
 import { PERIODS, ROOMS, nowText, readPref, roomIcon, signalCell } from '../utils/signals.js';
 import { arrowText, shortAge, tone } from '../utils/series.js';
 import { WIDE, hasParams, keepPlace, refreshHistory, syncParams } from '../utils/dom.js';
+import { SECTIONS } from '../utils/freshness.js';
 import {
   formatPrice,
   formatBtcShort,
@@ -117,7 +118,9 @@ export class AnalyticsView {
     const { ts } = this.pendingJump;
     this.historyChart.jump({ ...this.pendingJump, period: this.chartState.period });
     this.pendingJump = null;
-    if (this.historyChart.early) this.updateHistory(ts, true); // Events already knows a signal that this history does not have
+    // Events can be newer than this history: it knows a signal that has just begun, or the end of this one
+    const known = Math.max(ts, store.cache.get(SECTIONS.events.file)?.snapshot_ts || 0);
+    if (known > this.historyData.snapshot_ts) this.updateHistory(known, true);
   }
 
   /** A link with a time or a period opens the chart, any other link opens the row. Old links also had a model. */

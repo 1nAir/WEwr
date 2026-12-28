@@ -32,14 +32,16 @@ def side_of(arrows):
 def episodes(ts, arrows, scores):
     """Signals of one item: [first lit sample, last lit one, where it was closed or None, side].
 
-    An update without a score says nothing about the side, so it does not close a signal."""
+    An update without a score says nothing about the side, so it does not close a signal. An arrow that comes back
+    after a whole day begins a new one."""
     out, now = [], None
     for i, v in enumerate(arrows):
         side = side_of(v)
         if now:
-            if side == now[3]:
+            late = ts[i] - ts[now[1]] >= CLOSED_AFTER
+            if side == now[3] and not late:
                 now[1] = i
-            elif side or (scores[i] is not None and scores[i] * now[3] <= 0) or ts[i] - ts[now[1]] >= CLOSED_AFTER:
+            elif side or late or (scores[i] is not None and scores[i] * now[3] <= 0):
                 now[2], now = i, None
         if side and not now:
             now = [i, i, None, side]
@@ -232,7 +234,7 @@ def build(log_data, history, head):
         scores = []
         for t, score in zip(ts, row["s"]):
             drawn = line.get(t // BLOCK)
-            scores.append(round(score / drawn[0], 2) if drawn and drawn[0] and score is not None else None)
+            scores.append(round(score / drawn[0], 2) or 0 if drawn and drawn[0] and score is not None else None)
         found = episodes(ts, arrows, scores)
         signals = [judge(item, arrows, episode, shift) for episode in found]
         mids = item.quotes.mids[shift:]
