@@ -1008,18 +1008,42 @@ console.log('Series, freshness and slice replacement passed');
   assert.equal(ownPoints(null, 'iron', ['min_pp']), null);
 }
 
+// The line above the chart is about the signal of the card, also when old samples are thinned and its start is not among them
+{
+  const { signalPlot } = await import('../public/js/components/signalPlot.js'), { SignalChart } = await import('../public/js/components/signalChart.js'), { stamp } = await import('../public/js/utils/signals.js');
+  const HOUR = 3600, T = 1797681600, fields = ['start', 'lit', 'end', 'side', 'level', 'best', 'price', 'result', 'moved', 'high', 'high_at', 'low', 'last', 'room', 'trip', 'track'];
+  // An up signal of two hours, a quiet hour, then a down one. Of the first day only every third hour is left
+  const labels = [0, 3, 6, 9, 12, 15, 18, 21].map(h => T + h * HOUR).concat(Array.from({ length: 25 }, (_, i) => T + 24 * HOUR + i * 900));
+  const up = [T + 4 * HOUR, T + 5 * HOUR, T + 6 * HOUR - 600, 1, 2, 2, 3.41, 'with', T + 4.5 * HOUR, 3.1, T + 5 * HOUR, 0, 2.9, 1, 1.2, null];
+  const down = [T + 6 * HOUR, T + 8 * HOUR, T + 9 * HOUR, -1, 2, 2, 3.53, 'against', T + 7 * HOUR, 0, null, -1, -1, 1, -2, null];
+  const fresh = [T + 26 * HOUR, T + 27 * HOUR, null, 1, 1, 1, 3.6, 'open', null, 0, null, 0, null, 2, null, null];
+  const at = (value, inside) => labels.map(t => inside(t) ? value : 0), levels = at(-2, t => t >= down[0] && t <= down[1]).map((v, i) => labels[i] >= fresh[0] && labels[i] <= fresh[1] ? 1 : v);
+  const data = { labels, gaps: [], signal_fields: fields, items: { steak: { mid: labels.map(() => 3.53), w: labels.map(() => 10), s: levels.map(v => v / 2), t: levels, signals: [up, down, fresh] } } };
+  const element = () => { const parts = {}, attributes = {}; return { style: {}, children: [{}, {}, {}], attributes, setAttribute(k, v) { attributes[k] = v; }, getAttribute: k => attributes[k], querySelector: q => parts[q] ||= element() }; };
+  const rest = (index, hours, points = () => {}) => {
+    const root = { ...element(), clientWidth: 600, clientHeight: 300, firstElementChild: element() }, box = element(), signals = data.items.steak.signals.map(r => Object.fromEntries(fields.map((f, i) => [f, r[i]])));
+    const chart = Object.assign(Object.create(SignalChart.prototype), { mountEl: { querySelector: () => box }, chosen: signals[index] });
+    points(signalPlot(root, data, 'steak', hours, { selected: chart.chosen, onCursor: point => chart.readout(point) }), root.firstElementChild);
+    return [box.children[0].textContent, box.children[1].innerHTML.replace(/<.*?>/g, ''), box.children[2].textContent, root.firstElementChild.attributes['aria-valuetext']];
+  };
+  for (const hours of [null, 24, 6]) assert.deepEqual(rest(0, hours), [stamp(up[0]), 'From 3.410 · up 2.9%', '↑↑', `${stamp(up[0])}, price 3.410, Strong up`], `Its start is not in the file, ${hours}`);
+  assert.deepEqual(rest(1, null), [stamp(down[0]), 'From 3.530 · up 1.0%', '↓↓', `${stamp(down[0])}, price 3.530, Strong down`], 'Its start is in the file, the update after it is not');
+  assert.deepEqual(rest(2, null).slice(1, 3), ['Price 3.530 · spread 0.3%', '↑'], 'A signal without a result yet: the sample itself');
+  assert.deepEqual(rest(0, null, plot => plot.goTo(T + 6 * HOUR)).slice(1, 3), ['Price 3.530 · spread 0.3%', '↓↓'], 'Pointed at: the sample under the cursor');
+}
+
 // Signs of a change and a number from a copied text
 {
   const { delta, wholePart } = await import('../public/js/utils/format.js');
   assert.deepEqual([delta(0.2), delta(-0.2), delta(-0.004), delta(-5.14, 1), delta(0.04, 1), delta(null)], ['+0.20%', '−0.20%', '0.00%', '−5.1%', '0.0%', '—']);
-  const parts = (...texts) => texts.map(text => wholePart(text).join('|'));
-  assert.deepEqual(parts('500', '1,250', '1.250', '1 250', '1.250.000', '005', '1,2500'), ['500|', '1250|', '1250|', '1250|', '1250000|', '005|', '1|,2500'], 'Thousands');
-  assert.deepEqual(parts('300.7', '12,5', '300.', '12,345.6', '300,75 PP', '.5', '33.3333', '1,234.56789'), ['300|.7', '12|,5', '300|.', '12345|.6', '300|,75', '|.5', '33|.3333', '1234|.56789'], 'A fraction');
-  assert.deepEqual(parts('', '0', 'abc', '.'), ['|', '0|', '|', '|.']);
+  const whole = (...texts) => texts.map(wholePart);
+  assert.deepEqual(whole('500', '1,250', '1.250', '1 250', '1.250.000', '005'), ['500', '1250', '1250', '1250', '1250000', '005'], 'Thousands');
+  assert.deepEqual(whole('300.7', '12,5', '300.', '12,345.6', '300,75 PP', '.5', '1,2500', '33.3333', '1,234.56789'), ['300', '12', '300', '12345', '300', '', '1', '33', '1234'], 'A fraction');
+  assert.deepEqual(whole('', '0', 'abc', '.'), ['', '0', '', '']);
 }
 // My PP per day: whole numbers only, whatever is typed, copied or corrected
 {
-  const { ProfitabilityView } = await import('../public/js/views/profitabilityView.js');
+  const { ProfitabilityView } = await import('../public/js/views/profitabilityView.js'), { wholePart } = await import('../public/js/utils/format.js');
   const { prefs, save } = store;
   store.save = patch => Object.assign(store.prefs, patch);
   /** A text field as far as the page uses it: keys, a paste with maxlength, a caret and a selection. */
@@ -1028,31 +1052,41 @@ console.log('Series, freshness and slice replacement passed');
     addEventListener(type, call) { this.on[type] = call; }
     setSelectionRange(a, b) { this.selectionStart = a; this.selectionEnd = b; }
     setRangeText(text, a, b) { this.value = this.value.slice(0, a) + text + this.value.slice(b); this.setSelectionRange(a + text.length, a + text.length); }
-    send(type, more) { let kept = true; this.on[type]({ preventDefault() { kept = false; }, ...more }); return kept; }
-    insert(text) { this.setRangeText(text.slice(0, 11 - this.value.length + this.selectionEnd - this.selectionStart), this.selectionStart, this.selectionEnd); this.on.input(); }
+    send(type, more) { let kept = true; this.on[type]({ cancelable: true, preventDefault() { kept = false; }, ...more }); return kept; }
+    insert(text) { this.setRangeText(text.slice(0, 11 - this.value.length + this.selectionEnd - this.selectionStart), this.selectionStart, this.selectionEnd); this.send('input', { cancelable: false, data: text || null }); }
     paste(text) { if (this.send('paste', { clipboardData: { getData: () => text } })) this.insert(text); }
     key(k) {
       if (k === '*') { if (this.selectionStart === this.selectionEnd) this.selectionStart = Math.max(0, this.selectionStart - 1); this.insert(''); }
-      else if (k === '<' || k === '>') this.setSelectionRange(...Array(2).fill(Math.max(0, this.selectionStart + (k === '<' ? -1 : 1))));
+      else if (k === '<' || k === '>') this.setSelectionRange(...Array(2).fill(Math.min(this.value.length, Math.max(0, this.selectionStart + (k === '<' ? -1 : 1)))));
       else if (k === 'A') this.setSelectionRange(0, this.value.length);
       else if (k === '!') { this.on.blur(); this.setSelectionRange(this.value.length, this.value.length); }
       else if (this.send('beforeinput', { inputType: 'insertText', data: k })) this.insert(k);
     }
   }
-  // Keys one after another: * Backspace, < and > arrows, A selects everything, ! leaves the field and comes back. A text in [] is pasted
+  // Keys one after another: * Backspace, < and > arrows, A selects everything, ! leaves the field and comes back. A text in []
+  // is pasted, in {} it is put in by a keyboard that does not ask the page first
   const after = script => {
     const field = new Field(), view = Object.assign(Object.create(ProfitabilityView.prototype), { mountEl: { querySelector: () => field }, redraw() {} });
     store.prefs = { ...prefs, pp: null };
     view.bindControls();
-    for (const [, pasted, key] of script.matchAll(/\[(.*?)\]|(.)/g)) pasted == null ? field.key(key) : field.paste(pasted);
+    for (const [, pasted, put, key] of script.matchAll(/\[(.*?)\]|\{(.*?)\}|(.)/g)) pasted != null ? field.paste(pasted) : put != null ? field.insert(put) : field.key(key);
     field.key('!');
     return [store.prefs.pp, field.value];
   };
   for (const [script, pp] of Object.entries({
     '300.7': 300, '300,75': 300, '12.': 12, '.5': null, '0.5': null, '1,250': 1250, '1.250': 1250, '1 250': 1250, '1,250.5': 1250, '1x2 3': 123, '123456789012': 123456789,
+    '33.3333': 33, '12,3456': 12, '1,234.5678': 1234, '1,234,567': 1234567, '.500': 500, '.5000': null, '1000A.5000': null, '1000A33.3333': 33, '1250<<.333': 1233350, '1250<<.3333': 1250, '33.333*': 3333, '33.333>3': 33, '33.333<3': 333333,
+    '{300,7}': 300, '{1,250}': 1250, '{33.3333}': 33, '{300}': 300, '300.{75}': 300, '300.{75}0': 300750, '300.{7}5': 300, '300{,}7': 300, '12.<{3}': 132, '1000A{300,7}': 300, '1000A{x}': null, '1250!{0}': 12500, '{12}{.}{2}{5}{0}': 12250,
     '12.5*3': 13, '12.*25': 125, '12.<3': 132, '105<,>7': 1057, '1250!A7': 7, '1250!Ax': 1250, '1250!A.': 1250, '1250!A.5': null, '300.7!5': 3005,
     '[300,7]': 300, '[300.75]': 300, '1000A[300,7]': 300, '1000A[0]': null, '12[005]': 12005, '1000A[abc]': 1000, '1000A[1 250 PP]': 1250, '[33.3333]': 33, '[1,234.5678]': 1234,
     '[300,75]0': 3000, '[300,7]00': 30000, '1000A[.5]50': 50, '[300,7][5]': 3005, '300.7[5]': 3005, '[My PP: 1,250]': 1250, '[  12,345,678 ]': 12345678, '[300,7].250': 300250,
   })) assert.deepEqual(after(script), [pp, pp ? pp.toLocaleString('en-US') : ''], script);
+  // One text is one number, typed or pasted, into an empty field and over an old number
+  for (let seed = 1, i = 0; i < 4000; i++) {
+    const next = n => (seed = seed * 48271 % 2147483647) % n, text = Array.from({ length: 1 + next(10) }, () => '0123456789.,.,., '[next(17)]).join('');
+    const pp = Number(wholePart(text).slice(0, 9)) || null, had = /\d/.test(text) ? pp : 1250;
+    assert.deepEqual([text, `[${text}]`].map(way => after(way)[0]), [pp, pp], text);
+    assert.deepEqual([text, `[${text}]`].map(way => after('1250!A' + way)[0]), [had, had], `${text} over 1,250`);
+  }
   Object.assign(store, { prefs, save });
 }

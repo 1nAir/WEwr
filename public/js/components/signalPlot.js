@@ -38,8 +38,8 @@ function lineShape(points, last, x, y) {
  * Price on top, the score of the signal below, one time axis. The size comes from the element, so the
  * page decides how tall the chart is and full screen simply gives it more room.
  *
- * onCursor gets the sample under the cursor, onSelect gets a tapped signal. At rest onCursor also gets the
- * line of the selected signal: the two points its percent is counted between.
+ * onCursor gets the sample under the cursor, onSelect gets a tapped signal. `rest` is true while nobody
+ * points at the chart, then onCursor gets the selected signal and its line: the two points its percent is counted between.
  */
 export function signalPlot(root, data, code, hours, { selected = null, onCursor, onSelect } = {}) {
   const row = data.items[code], all = data.labels;
@@ -140,19 +140,19 @@ export function signalPlot(root, data, code, hours, { selected = null, onCursor,
   function show(i, quiet = false, at = null) {
     cursor = Math.max(0, Math.min(last, i));
     hidden = quiet;
-    // At rest it is the selected signal, also when it began before the range
-    const older = quiet && selected && selected.start < from ? selected : null;
-    const ts = older?.start ?? at ?? times[cursor], mid = older ? older.price : at == null ? mids[cursor] : null, missing = !ok(mid);
+    // At rest it is the selected signal. Its start can be missing here: the range begins later or old samples are thinned
+    const own = quiet && selected && selected.start !== times[cursor] ? selected : null;
+    const ts = own?.start ?? at ?? times[cursor], mid = own ? own.price : at == null ? mids[cursor] : null, missing = !ok(mid);
     svg.querySelector('[data-cursor]').setAttribute('d', quiet ? '' : `M${px(geo.x(ts))} 0V${geo.height - DATES}`);
     const dot = svg.querySelector('[data-cursor-dot]');
     dot.setAttribute('visibility', quiet || missing || !domain ? 'hidden' : 'visible');
     if (!missing && domain) { dot.setAttribute('cx', px(geo.x(ts))); dot.setAttribute('cy', px(geo.y(mid))); }
-    const level = missing ? null : older ? older.side * older.level : levels[cursor] ?? null;
+    const level = own ? own.side * own.level : missing ? null : levels[cursor] ?? null;
     // Quiet, but not closed: the signal still waits for its arrow
     const waits = level === 0 ? signalAt(signals.filter(s => ts < (s.end ?? Infinity)), ts) : null;
     svg.setAttribute('aria-valuenow', cursor);
     svg.setAttribute('aria-valuetext', stamp(ts) + (missing ? ', no data at this time' : `, price ${midText(mid)}, ${waits ? 'quiet signal' : strengthText(level)}`));
-    onCursor?.({ ts, missing, mid: missing ? null : mid, ticks: missing || older ? null : ticks?.[cursor], level, waits, index: cursor, live: cursor === last && at == null, line: quiet ? line : null });
+    onCursor?.({ ts, missing, mid: missing ? null : mid, ticks: missing || own ? null : ticks?.[cursor], level, waits, index: cursor, live: cursor === last && at == null, rest: quiet, line });
   }
 
   const rest = () => { const i = home(); show(i, true); };

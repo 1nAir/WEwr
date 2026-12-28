@@ -173,15 +173,17 @@ export class SignalChart {
   }
 
   /** The sample under the cursor. At rest it is where the price came to in the selected signal, the same as its line. */
-  readout({ ts, missing, mid, ticks, level, waits, line }) {
-    const box = this.mountEl.querySelector('.sig-readout'), s = line && this.chosen;
+  readout({ ts, missing, mid, ticks, level, waits, rest, line }) {
+    const box = this.mountEl.querySelector('.sig-readout'), s = rest && Number.isFinite(this.chosen?.last) && this.chosen;
     const [time, price, signal] = box.children, spread = spreadText(mid, ticks), [change, color] = s ? changeText(s.last * s.side, s.side) : [];
     time.textContent = stamp(ts);
-    price.innerHTML = s ? `<b>${line.map(([, value]) => midText(value)).join(' → ')}</b> · <b class="${color || 'text-muted'}">${change}</b>`
+    // The two prices can be missing among old thinned samples, the result is always known
+    const prices = line ? `<b>${line.map(([, value]) => midText(value)).join(' → ')}</b>` : `From <b>${midText(s?.price)}</b>`;
+    price.innerHTML = s ? `${prices} · <b class="${color || 'text-muted'}">${change}</b>`
       : missing ? 'No data at this time' : `Price <b>${midText(mid)}</b>${spread && ` · spread ${spread}`}`;
     signal.className = waits ? 'text-muted' : tone(level);
-    signal.textContent = missing || level == null ? '' : waits ? 'quiet' : arrowText(level);
-    signal.title = missing || level == null ? '' : waits ? 'Quiet signal' : strengthText(level);
+    signal.textContent = level == null ? '' : waits ? 'quiet' : arrowText(level);
+    signal.title = level == null ? '' : waits ? 'Quiet signal' : strengthText(level);
     if (this.plot && !this.chosen) this.updateNav();
   }
 
