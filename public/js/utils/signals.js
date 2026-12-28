@@ -1,7 +1,7 @@
 /**
  * Signals without the DOM: the signal now, navigation, chart range and what came of a signal.
- * A signal is { start, lit, end, side, level, best, … }. It is on from start to lit with short pauses,
- * then quiet, and closed at end: after three quiet hours or when the arrow turns.
+ * A signal is { start, lit, end, side, level, best, … }. It is on from start to lit with pauses, then quiet,
+ * and closed at end: when the score passes to the other side or after a day without the arrow.
  */
 import { arrowText, linePath, shortAge, strengthText, tone } from './series.js';
 
@@ -17,7 +17,6 @@ export const PERIODS = [
 ];
 
 const UPDATE = 600; // Seconds between two readings
-const CLOSED_AFTER = 3 * 3600;
 const WAIT = 12 * 3600; // Time for the first real move
 
 /** Arrows with their age. A quiet signal is pale and says since when, unless there is little space. This is HTML. */
@@ -33,7 +32,8 @@ export function signalCell(s, now, short = false) {
 export function nowText(s, now) {
   if (!s) return 'Signals appear after the next update';
   if (s.level) return `${strengthText(s.side * s.level)} · ${now - s.started < UPDATE ? 'new' : `on for ${shortAge(now - s.started)}`}`;
-  if (s.side) return `Quiet for ${shortAge(now - s.lit)}, closes in ${spell(Math.max(0, s.lit + CLOSED_AFTER - now))} unless it comes back`;
+  // A trade that begins now rarely pays, one that began with the arrow still gains while the signal is open
+  if (s.side) return `Quiet for ${shortAge(now - s.lit)}. Too late to ${s.side > 0 ? 'buy now, hold if you did' : 'sell now, wait if you did'}`;
   const [side, best, end] = s.ended || [];
   return 'No signal' + (side ? `. The last one, ${arrowText(side * best)}, closed ${shortAge(now - end)} ago` : '');
 }
@@ -140,36 +140,89 @@ const flat = n => Math.abs(n) < 0.005;
 const signed = n => (flat(n) ? '' : n > 0 ? '+' : '−') + size(flat(n) ? 0 : n);
 export const spell = s => { const m = Math.round(s / 60); return m < 60 ? m + 'm' : m < 1440 ? `${Math.floor(m / 60)}h ${m % 60}m`.replace(' 0m', '') : `${Math.floor(m / 1440)}d ${Math.floor(m / 60) % 24}h`.replace(' 0h', ''); };
 
+/** A change of the price that is called "the same". */
+export const same = n => Math.abs(n) < 0.05;
+
+/** A change of the price in words with its colour, green when it went with the arrow. A minus would read as a loss. */
+export const changeText = (move, side) => same(move) ? ['the same', ''] : [`${move > 0 ? 'up' : 'down'} ${size(move)}`, tone(move * side)];
+
+/** The first move is only one side of the story: later the price can come back or even go as far to the other side. */
+function laterOf(s) {
+  const side = s.result === 'with' ? 1 : -1, now = s.last * side; // A plus is the side of the first move
+  if (!Number.isFinite(s.last) || now > 0 && !same(now)) return '';
+  if (now > -0.5) return s.end ? ', but was back by the close' : ', but is back now';
+  return `, but ${s.end ? 'ended' : 'is now'} ${side > 0 ? 'against' : 'with'} it`;
+}
+
 /** Where the price went first, with its colour. */
 export function outcomeOf(s) {
   // The price is between Bid and Ask, so it can show 0.5% when only one of them moved or a jump did not last
   const partly = (s.high >= 0.5 && s.high_at - s.start <= WAIT) || s.low <= -0.5;
-  const way = side => side > 0 ? 'up' : 'down';
-  const after = s.moved ? ` after ${spell(s.moved - s.start)}${s.end && s.moved > s.end ? ', when it was already closed' : ''}` : '';
+  const after = s.moved ? ` after ${spell(s.moved - s.start)}${s.end && s.moved > s.end ? ', when it was already closed' : laterOf(s)}` : '';
   return {
-    with: [`Went with the arrow: ${way(s.side)} by 0.5% or more${after}`, 'text-buy'],
-    against: [`Went against the arrow: ${way(-s.side)} by 0.5% or more${after}`, 'text-sell'],
+    with: [`Went with the arrow${after}`, 'text-buy'],
+    against: [`Went against the arrow${after}`, 'text-sell'],
     still: [partly ? 'Bid and Ask did not both move by 0.5% and hold it in 12 hours' : 'The price did not move by 0.5% in 12 hours', ''],
     open: [partly ? 'Bid and Ask have not both moved by 0.5% and held it yet, there are 12 hours for it' : 'No move by 0.5% yet, it has 12 hours for it', ''],
     lost: ['Price data has a gap here, so this signal is not counted', ''],
   }[s.result] || ['Signal details unavailable', ''];
 }
 
-/** The price from the start of the signal until its close, in one sentence. */
-export function pathOf(s) {
-  if (![s.high, s.low, s.last].every(Number.isFinite)) return '';
-  const change = n => signed(n * s.side);
-  return `Price ${s.end ? 'until it closed' : 'so far'}: ` + [
-    flat(s.high) ? `never ${s.side > 0 ? 'above' : 'below'} the start` : `at best ${change(s.high)}${s.high_at ? ` after ${spell(s.high_at - s.start)}` : ''}`,
-    !flat(s.low) && `at worst ${change(s.low)}`,
-    `${s.end ? 'at the close' : 'now'} ${flat(s.last) ? 'the same as at the start' : change(s.last)}`,
-  ].filter(Boolean).join(', ') + '.';
+/** The best and the worst price for the arrow while the signal was open, as [label, words]. */
+export function extremesOf(s) {
+  if (![s.high, s.low].every(Number.isFinite)) return [];
+  const way = (n, better) => flat(n) ? `never ${better * s.side > 0 ? 'above' : 'below'} the start` : `${n * s.side > 0 ? 'up' : 'down'} ${size(n)}`;
+  return [['Best on the way', way(s.high, 1) + (s.high_at ? ` after ${spell(s.high_at - s.start)}` : '')], ['Worst on the way', way(s.low, -1)]];
 }
 
-/** A trade that waited for the close: [what, how it ended, colour]. Null when it is not closed. */
-export function tradeOf(s) {
+/** Place of the next update after a moment, the first one a player could use. -1 in a gap and among old thinned samples. */
+export function updateAfter(times, t) {
+  const i = times.findIndex(x => x > t);
+  return i >= 0 && times[i] - t < 1800 ? i : -1;
+}
+
+/**
+ * The two points a signal is counted between, as [time, price]: the update after its start and the update after its
+ * close, or the newest one so far. The price at the start itself is another one, a percent from it would not fit.
+ */
+export function countedOf(s, times, mids) {
+  const a = updateAfter(times, s.start), newest = times.length - 1;
+  let z = s.end && s.end < times[newest] ? updateAfter(times, s.end) : newest;
+  while (z > a && !Number.isFinite(mids[z])) z--;
+  if (!Number.isFinite(s.last) || a < 0 || z <= a || !(mids[a] > 0)) return null;
+  // The server cuts a jump that has not lasted for two updates from the result, the line ends on the same price
+  let low = mids[a], high = low;
+  for (let i = a + 1; i <= z; i++) {
+    const pair = [mids[i - 1], mids[i]];
+    if (!pair.every(Number.isFinite)) continue;
+    high = Math.max(high, Math.min(...pair));
+    low = Math.min(low, Math.max(...pair));
+  }
+  const last = Math.max(low, Math.min(high, mids[z]));
+  // Among old thinned samples the prices of the result can be missing, then there is no line
+  return Math.abs(100 * s.side * (last / mids[a] - 1) - s.last) < 0.011 ? [[times[a], mids[a]], [times[z], last]] : null;
+}
+
+/**
+ * The prices of a trade that waited for the close, Ask and Bid of the same two updates. `ticks` is the spread in steps
+ * of 0.001. Null when Bid stood above Ask for a moment: the trade counts the worse of them, the chart does not have it.
+ */
+export function dealOf(s, times, mids, ticks) {
+  if (!s.end || !Number.isFinite(s.trip) || !ticks) return null;
+  const [a, z] = [[s.start, s.side], [s.end, -s.side]].map(([t, side]) => {
+    const i = updateAfter(times, t);
+    return Math.round(1000 * mids[i] + side * ticks[i] / 2) / 1000;
+  });
+  return Math.abs(100 * s.side * (z / a - 1) - s.trip) < 0.011 ? [a, z] : null;
+}
+
+/** That trade: [what was done, how it ended, colour]. This is HTML. Null when the signal is not closed. */
+export function tradeOf(s, deal = null) {
   if (!Number.isFinite(s.trip)) return null;
-  return [s.side > 0 ? 'Bought at the start, sold at the close' : 'Sold at the start, bought back at the close', signed(s.trip), tone(flat(s.trip) ? 0 : s.trip)];
+  const up = s.side > 0, [a, z] = (deal || []).map(price => `<b class="sig-price">${price.toFixed(3)}</b>`);
+  const what = !deal ? `${up ? 'Bought at the start, sold' : 'Sold at the start, bought back'} at the close, after the spread`
+    : up ? `Bought at Ask ${a}, sold at Bid ${z}` : `Sold at Bid ${a}, bought back at Ask ${z}`;
+  return [what, signed(s.trip), tone(flat(s.trip) ? 0 : s.trip)];
 }
 
 /**

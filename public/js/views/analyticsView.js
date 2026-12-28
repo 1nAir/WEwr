@@ -6,6 +6,7 @@ import { tidyEvents } from '../utils/insights.js';
 import { PERIODS, ROOMS, nowText, readPref, roomIcon, signalCell } from '../utils/signals.js';
 import { arrowText, shortAge, tone } from '../utils/series.js';
 import { WIDE, hasParams, keepPlace, refreshHistory, syncParams } from '../utils/dom.js';
+import { SECTIONS } from '../utils/freshness.js';
 import {
   formatPrice,
   formatBtcShort,
@@ -17,7 +18,7 @@ import {
 const HISTORY = 'signals_history.json';
 const SORTS = ['signal', 'room', 'vol_spike_x'];
 /** The chosen order works inside each group, so signals that are on now always come first. */
-const GROUPS = [['On now', ''], ['Fading', 'closed after 3 quiet hours'], ['No signal', '']];
+const GROUPS = [['On now', ''], ['Fading', 'too late to enter'], ['No signal', '']];
 const groupOf = it => {
   const s = signalNow(it.signal);
   return !s ? GROUPS.length : s.level ? 0 : s.side ? 1 : 2;
@@ -44,6 +45,7 @@ export class AnalyticsView {
     if (SORTS.includes(field)) Object.assign(this, { sortField: field, sortDesc: desc !== false });
     this.expandedItems = new Set();
     this.reasons = new Set(); // Items with "Why this signal" open
+    this.listed = ''; // My Market as the table shows it, see listKey()
     this.historyChart = null;
     this.chartState = { item: null, ...readPref(store.prefs.chartPrefs, 'signals', { period: ['3d', PERIODS.map(p => p.key)] }) };
   }
@@ -65,25 +67,36 @@ export class AnalyticsView {
   refresh(data) {
     this.data = data;
     keepPlace(this.mountEl, () => this.refreshTable());
+    this.updateHistory();
+  }
+
+  /**
+   * Brings the chart up to the newest moment the site knows about. The table, Events and a link can be ahead of its file:
+   * they already have a signal that has just begun, or the end of one. `now` does not wait until the chart is in view.
+   */
+  updateHistory(now = false) {
+    const events = store.cache.get(SECTIONS.events.file)?.snapshot_ts || 0;
     this.stopHistory?.();
     this.stopHistory = refreshHistory(store, HISTORY,
       this.mountEl.querySelector('#analytics-history-chart-mount'), history => {
+        if (history === this.historyData) return;
         this.historyData = history;
         this.mountHistoryChart();
-      }, { minTs: data.timestamp });
+      }, { minTs: Math.max(this.data.timestamp, events, this.historyChart?.linked || 0), now, held: this.historyData });
   }
 
   async loadHistory() {
-    const data = this.data;
+    const turn = this.loading = {}; // The table can be updated while the history is on its way
     try {
       const history = await store.fetchSlice(HISTORY);
-      if (data !== this.data) return;
+      if (turn !== this.loading) return;
       this.historyData = history;
       this.mountHistoryChart();
-      if (store.state.section === 'analytics' && store.state.analyticsSubtab === 'signals') this.jump();
+      if (this.pendingJump && store.state.section === 'analytics' && store.state.analyticsSubtab === 'signals') this.jump();
+      else this.updateHistory();
     } catch {
       const mount = this.mountEl.querySelector('#analytics-history-chart-mount');
-      if (!mount || data !== this.data) return;
+      if (!mount || turn !== this.loading) return;
       mount.innerHTML = '<button class="action">Retry signal history</button>';
       mount.firstChild.onclick = () => this.loadHistory();
     }
@@ -92,16 +105,26 @@ export class AnalyticsView {
   /** Back on this screen: the item may have been chosen on another one. A link says for itself what to open. */
   resume(params) {
     const code = store.state.item, wide = this.wide.matches;
+    if (this.listed !== this.listKey()) keepPlace(this.mountEl, () => this.refreshTable()); // My Market was changed there
     if (hasParams(params) || !this.data?.items?.[code] || (code === this.chartState.item && (wide || this.expandedItems.has(code)))) return;
     this.selectItem(code);
     if (!wide) this.expandedItems.add(code);
     this.refreshTable();
   }
 
+  /** My Market, while the table shows only it. */
+  listKey() { return this.filter === 'mine' ? store.prefs.favorites.join() : ''; }
+
+  /** The star was pressed. On a phone the row stays until the next visit, so a slip can be undone. */
+  onPreferences() {
+    if (this.data && this.wide.matches && this.listed !== this.listKey()) keepPlace(this.mountEl, () => this.refreshTable());
+  }
+
   jump() {
     if (!this.pendingJump || !this.historyChart || !this.historyData) return;
     this.historyChart.jump({ ...this.pendingJump, period: this.chartState.period });
     this.pendingJump = null;
+    this.updateHistory(true);
   }
 
   /** A link with a time or a period opens the chart, any other link opens the row. Old links also had a model. */
@@ -320,7 +343,7 @@ export class AnalyticsView {
     box.onscroll = () => box.classList.toggle('has-more', box.scrollWidth - box.clientWidth - box.scrollLeft > 4);
     box.onscroll();
     box.querySelectorAll('[data-filter]').forEach(el => el.onclick = () => {
-      if (el.dataset.filter === 'mine' && !counts.mine) {
+      if (el.dataset.filter === 'mine' && !this.getFilterCounts().mine) {
         location.hash = '#favorites';
         return;
       }
@@ -332,6 +355,7 @@ export class AnalyticsView {
   refreshTable() {
     const root = this.mountEl, counts = this.getFilterCounts();
     if (['hot', 'mine'].includes(this.filter) && !counts[this.filter]) this.filter = 'all';
+    this.listed = this.listKey();
     this.renderFilters(counts);
     root.querySelector('.signals-table thead').hidden = this.filter === 'changed';
     root.querySelectorAll('th[data-sort]').forEach(th => {
@@ -351,7 +375,7 @@ export class AnalyticsView {
     const day = room.level_24h, pct = n => (n > 0 && n < 0.095 ? n.toFixed(2) : n.toFixed(1)) + '%';
     const advice = ['Better for timing your own sale or purchase than for a quick trade.', 'A quick trade needs a good moment.', 'The usual move is well above the spread.'][day];
     return `<div class="room-note">${roomIcon(day)} <b>Room to profit: ${ROOMS[day]}</b>
-      <p>Usually moves ${pct(room.move_24h)} in 24h. The spread${room.order ? ' for 1,000 ₿' : ''} is ${pct(room.spread_pct)}.${signalNow(it.signal)?.side ? ' ' + advice : ''}</p></div>`;
+      <p>Usually moves ${pct(room.move_24h)} in 24h. The spread${room.order ? ' for 1,000 ₿' : ''} is ${pct(room.spread_pct)}.${signalNow(it.signal)?.level ? ' ' + advice : ''}</p></div>`;
   }
 
   renderRow(it, meta, expanded) {

@@ -202,6 +202,11 @@ export function delta(n, digits = 2) {
   const size = Math.abs(n).toFixed(digits);
   return `${!Number(size) ? '' : n > 0 ? '+' : '−'}${size}%`;
 }
-/** A whole number the way people type it: "1,250", "1.250" and "1 250" are thousands, the tail of "300.7" and "12,5" is dropped. */
-export const typedInt = text => Number(text.trim().replace(/[.,]\d{0,2}$/, '').replace(/\D/g, '').slice(0, 9)) || null;
+/**
+ * Digits of the whole part of a typed or copied number. Three digits after the last point or comma are thousands, any
+ * other number of them is a fraction: "1,250" and "1 250" are "1250", "300,7" is "300".
+ */
+export function wholePart(text) {
+  return text.replace(/[^\d.,]/g, '').replace(/[.,](?:\d{0,2}|\d{4,})$/, '').replace(/\D/g, '');
+}
 export const pct = n => Number.isFinite(n) ? n + '%' : '—';

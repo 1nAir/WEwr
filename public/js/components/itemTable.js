@@ -430,7 +430,7 @@ export class ItemTableView {
     this.stopHistory = refreshHistory(store, this.historyFile, this.historyMount, history => {
       if (this.chartWidget?.historyData !== history) this.chartWidget?.refreshData(history);
       this.fillOwn();
-    }, { minTs: this.data.timestamp, now: this.ownBoxes.some(box => !box.hidden) });
+    }, { minTs: this.data.timestamp, now: this.ownBoxes.some(box => !box.hidden), held: this.chartWidget?.historyData });
   }
 
   setupLazyChart() {

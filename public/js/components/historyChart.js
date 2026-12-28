@@ -403,6 +403,7 @@ export class HistoryChartWidget {
     const empty = plot.querySelector('.multi-empty');
     empty.hidden = !problem;
     empty.textContent = problem;
+    plot.querySelector('.multi-rail').hidden = !!problem; // Without the plot the names have no places
     this.renderRows();
     this.syncControls(codes);
     if (window.Chart && this.times.length) this.draw();

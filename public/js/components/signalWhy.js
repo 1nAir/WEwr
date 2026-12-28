@@ -23,6 +23,7 @@ function rule(s) {
   if (!s.level && Number.isFinite(s.chance)) {
     return `Large enough for an arrow, but the chance of a 0.5% move within 6 hours is only ${s.chance}%. An arrow needs 20%.`;
   }
+  if (s.side && !s.level) return 'An arrow lights up again beyond ±1.00, at 0 the signal closes.';
   return `An arrow lights up beyond ±1.00${Number.isFinite(s.stays) ? ` and stays on beyond ±${s.stays.toFixed(2)}` : ''}.`;
 }
 

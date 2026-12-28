@@ -46,7 +46,7 @@ export class InsightsView {
     }, true);
     this.root.onclick = e => {
       const link = e.target.closest('.event-row');
-      if (link) this.returnTo = { y: window.scrollY, href: link.hash };
+      if (link) this.returnTo = { y: window.scrollY, event: link.dataset.event };
       const button = e.target.closest('button');
       if (!button) return;
       const { set, value } = button.dataset;
@@ -129,7 +129,7 @@ export class InsightsView {
       stronger: () => `<b>Stronger ${arrows(e.from)} → ${arrows(e.to)}</b>`,
       turned: () => `<b>Turned ${arrows(e.from)} → ${arrows(e.to)}</b>`,
       quiet: () => `Quiet ${arrows(e.from)}`,
-      back: () => `Back ${arrows(e.to)}`,
+      back: () => important(e) ? `<b>Back ${arrows(e.to)}</b>` : `Back ${arrows(e.to)}`,
       closed: () => {
         const [words, color] = closeOf(e) || [];
         return `<b>Closed ${arrows(e.from)}</b>${words ? ` <small class="${color}">price ${words}</small>` : ''}`;
@@ -138,7 +138,7 @@ export class InsightsView {
     }[e.kind] || (() => `${Math.abs(e.to) > Math.abs(e.from) ? 'Stronger' : 'Weaker'} ${arrows(e.from)} → ${arrows(e.to)}`))();
     const entry = (e, i, all) => {
       const last = all[i - 1], heading = day(e.ts) && day(e.ts) !== day(last?.ts ?? Date.now() / 1000) ? `<h3 class="event-day">${day(e.ts)}</h3>` : '';
-      return `${heading}<div class="event-entry"><a class="event-row" href="#analytics/signals?item=${encodeURIComponent(e.item)}&ts=${e.start ?? e.ts}">
+      return `${heading}<div class="event-entry"><a class="event-row" data-event="${escapeHtml(`${e.item} ${e.ts} ${e.kind}`)}" href="#analytics/signals?item=${encodeURIComponent(e.item)}&ts=${e.start ?? e.ts}">
         <time title="${date(e.ts)}">${clock(e.ts)}</time><img src="assets/${encodeURIComponent(e.item)}.webp" alt="" width="20" height="20" loading="lazy"><strong>${name(e.item)}</strong><span>${text(e)}</span></a></div>`;
     };
     const empty = () => {

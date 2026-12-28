@@ -1,8 +1,8 @@
 """What the site shows about the signals of src/one_signal.py: the signal now, the chart, results and events.
 
-A signal begins when the arrow lights up. It is closed when the arrow turns to the other side or has been off
-for three hours, a shorter pause still belongs to it. A player sees an update a little after it was counted,
-so every check here starts with the next one.
+A signal begins when the arrow lights up. An arrow that went out does not end it: the signal is closed when
+the score is no longer on its side, when the other arrow lights up, or after a day without its own arrow.
+A player sees an update a little after it was counted, so every check here starts with the next one.
 """
 
 from bisect import bisect_left, bisect_right
@@ -29,15 +29,19 @@ def side_of(arrows):
     return (arrows > 0) - (arrows < 0) if arrows else 0
 
 
-def episodes(ts, arrows):
-    """Signals of one item: [first lit sample, last lit one, where it was closed or None, side]."""
+def episodes(ts, arrows, scores):
+    """Signals of one item: [first lit sample, last lit one, where it was closed or None, side].
+
+    An update without a score says nothing about the side, so it does not close a signal. An arrow that comes back
+    after a whole day begins a new one."""
     out, now = [], None
     for i, v in enumerate(arrows):
         side = side_of(v)
         if now:
-            if side == now[3]:
+            late = ts[i] - ts[now[1]] >= CLOSED_AFTER
+            if side == now[3] and not late:
                 now[1] = i
-            elif side or ts[i] - ts[now[1]] >= CLOSED_AFTER:
+            elif side or late or (scores[i] is not None and scores[i] * now[3] <= 0):
                 now[2], now = i, None
         if side and not now:
             now = [i, i, None, side]
@@ -214,7 +218,9 @@ def build(log_data, history, head):
     lines = {
         group: dict(zip(journal["lines"]["block"], journal["lines"][group])) for group in GROUPS
     }
-    head = {**head, "coverage_start_ts": ts[0], "live_from": journal["live_from"]}
+    # Before this moment a signal was counted or closed afterwards. A log without the date meets the rule just now
+    live_from = max(journal["live_from"], journal.get("closing_from") or now)
+    head = {**head, "coverage_start_ts": ts[0], "live_from": live_from}
     chart = {**head, "labels": [ts[i] for i in chosen], "signal_fields": CHART_FIELDS, "items": {}}
     chart["gaps"] = cuts(chosen, [i for i in range(1, len(ts)) if ts[i] - ts[i - 1] > CHART_GAP])
     results = {**head, "signal_fields": RESULT_FIELDS, "groups": GROUPS, "items": {}}
@@ -223,21 +229,19 @@ def build(log_data, history, head):
         row, prices = journal["items"].get(code), history["items"].get(code)
         if not row or not prices:
             continue
-        item, arrows = Item(labels, prices), row["t"]
-        found = episodes(ts, arrows)
+        item, arrows, line = Item(labels, prices), row["t"], lines[group_of[code]]
+        # The score against the line where the arrow lights up. A signal is closed by the same two digits a player sees
+        scores = []
+        for t, score in zip(ts, row["s"]):
+            drawn = line.get(t // BLOCK)
+            scores.append(round(score / drawn[0], 2) or 0 if drawn and drawn[0] and score is not None else None)
+        found = episodes(ts, arrows, scores)
         signals = [judge(item, arrows, episode, shift) for episode in found]
-        line = lines[group_of[code]]
         mids = item.quotes.mids[shift:]
-
-        def relative(i, line=line, row=row):
-            """The score against the line where the arrow lights up."""
-            drawn, score = line.get(ts[i] // BLOCK), row["s"][i]
-            return score / drawn[0] if drawn and drawn[0] and score is not None else None
-
         chart["items"][code] = {
             "mid": [mids[i] / 2000 if mids[i] else None for i in chosen],
             "w": [spread_ticks(prices, i + shift) if mids[i] else None for i in chosen],
-            "s": [plain(relative(i), 2) for i in chosen],
+            "s": [scores[i] for i in chosen],
             "t": [arrows[i] for i in chosen],
             "mg": cuts(chosen, [i for i, m in enumerate(mids) if not m]),
             "signals": [[signal[name] for name in CHART_FIELDS] for signal in signals],
@@ -262,7 +266,7 @@ def build(log_data, history, head):
             "closes": last["lit"] + CLOSED_AFTER if quiet else None,
             "ended": [ended["side"], ended["best"], ended["end"]] if ended else None,
             "news": [change for change in news if change["ts"] > now - 3600],
-            "score": plain(relative(len(ts) - 1), 2),
+            "score": scores[-1],
             "stays": plain(drawn[1] / drawn[0], 2) if drawn and drawn[0] else None,
             # Percent, only while the score is large enough for an arrow
             "chance": None if likely is None else likely // 10,

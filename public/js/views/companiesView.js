@@ -126,6 +126,8 @@ export class CompaniesView extends ItemTableView {
   }
 
   mineOnly() { return this.subtab === 'items' && super.mineOnly(); }
+  /** A country that the search or "Hide empty" took out of the list does not stay on the right either. */
+  stays(code) { return this.subtab === 'items' ? super.stays(code) : this.fits(code); }
   syncUrl() {
     if (this.subtab === 'items') super.syncUrl();
     else syncParams({ item: null });
@@ -200,6 +202,7 @@ export class CompaniesView extends ItemTableView {
 
   search(query) {
     this.countrySearchQuery = query;
+    this.first = null; // The first one found
     this.mountEl.querySelector('[data-action="clear-country-search"]').hidden = !query;
     this.renderTableRows();
   }
@@ -221,14 +224,19 @@ export class CompaniesView extends ItemTableView {
     ];
   }
 
+  /** A country against the search and "Hide empty". */
+  fits(code) {
+    const country = this.items()[code], query = this.countrySearchQuery.trim().toLowerCase();
+    return !(this.hideEmptyCountries && !Number(country.companies)) &&
+      (!query || code.toLowerCase().includes(query) || String(country.name || code).toLowerCase().includes(query));
+  }
+
   getSortedCodes() {
     const rows = this.items(), countries = this.subtab === 'countries', order = this.sortDesc ? -1 : 1;
     const name = code => String((countries ? rows[code].name : store.getItemMeta(code).name) || code);
     const value = code => countries && this.sortField === 'wage_tax_hr' ? this.getCountryWageTaxHr(rows[code]) : Number(rows[code][this.sortField]) || 0;
-    const query = countries ? this.countrySearchQuery.trim().toLowerCase() : '';
     return Object.keys(rows)
-      .filter(code => !countries || ((!this.hideEmptyCountries || Number(rows[code].companies)) &&
-        (!query || code.toLowerCase().includes(query) || name(code).toLowerCase().includes(query))))
+      .filter(code => !countries || this.fits(code))
       .sort((a, b) => order * ((this.sortField === 'name' ? 0 : value(a) - value(b)) || name(a).localeCompare(name(b))));
   }
 

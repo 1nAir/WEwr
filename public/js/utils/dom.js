@@ -48,11 +48,12 @@ export function renderKeepingFocus(root, control, render) {
   if (selector) refocus(root.querySelector(selector));
 }
 
-/** Resolves when window.Chart is there, or when it will not come: then the chart says so itself. A blocker can send an empty file. */
-export const chartLibrary = () => new Promise(done => {
-  const script = document.getElementById('chart-library');
-  if (window.Chart || !script || script.ended) return done();
-  for (const end of ['load', 'error']) script.addEventListener(end, done, { once: true });
+let library = null;
+/** Chart.js comes with the first chart. Resolves when it is there, or when it will not come: then the chart says so itself. */
+export const chartLibrary = () => library ||= new Promise(done => {
+  const script = Object.assign(document.createElement('script'), { src: 'js/vendor/chart-4.4.3.umd.js', onload: done });
+  script.onerror = () => { library = null; script.remove(); done(); }; // The next chart asks again
+  document.head.append(script);
 });
 
 /** Instead of params.size: Safari has it only since version 17, so an iPhone with iOS 16 lost the item from the address. */
@@ -128,10 +129,11 @@ export function keepPlace(root, render) {
 /**
  * Keeps a history file in step with its screen: at once when the chart is near or `now` is set,
  * otherwise on the way to it. `minTs` is the time of the data on the screen: a file that already has it
- * is not loaded again. Returns a function that cancels the wait.
+ * is not loaded again. `held` is the file the chart has: while a chart waits, the store is empty, so another screen
+ * asks for a new one. Returns a function that cancels the wait.
  */
-export function refreshHistory(store, file, mount, apply, { minTs = 0, now = false } = {}) {
-  const known = store.cache.get(file);
+export function refreshHistory(store, file, mount, apply, { minTs = 0, now = false, held = null } = {}) {
+  const known = store.cache.get(file) || held;
   if (!known || !mount) return () => {};
   const shown = sliceTime(file, known);
   // The files of one snapshot are written within half a minute

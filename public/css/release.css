@@ -182,7 +182,7 @@
 .sig-readout { min-height:20px; justify-content:space-between; font-size:13px; color:var(--text-secondary); font-variant-numeric:tabular-nums; }
 .sig-readout span b:not([class]) { color:var(--text-primary); }
 .sig-readout > b { min-width:26px; text-align:right; }
-@media (max-width:360px) { .sig-chart .sig-readout { font-size:11px; gap:4px; white-space:nowrap; } }
+@media (max-width:360px) { .sig-chart .sig-readout { font-size:11px; gap:4px; white-space:nowrap; } .sig-chart .sig-readout > b { min-width:16px; } }
 .sig-chart .history-plot { height:270px; margin:0; overflow:hidden; }
 .sig-range { justify-content:space-between; flex-wrap:wrap; }
 .sig-range .segments { flex:1 1 280px; max-width:340px; }
@@ -195,6 +195,7 @@
 .sig-result p { margin:2px 0 0; }
 .sig-result strong { color:var(--text-primary); font-size:14px; }
 .sig-result .sig-outcome { font-weight:600; }
+.sig-price { color:var(--text-primary); }
 .sig-facts .perf-row { font-size:13px; }
 .sig-result .sig-before { margin-top:8px; font-size:12px; color:var(--text-muted); }
 .sig-result .sig-outcome:not([class*=text-]) { color:var(--text-primary); }
@@ -727,6 +728,8 @@
 .lb-facts td.text-btc { font-weight:600; }
 .lb-facts tbody tr { cursor:pointer; }
 .lb-facts tbody tr:hover { background:var(--bg-hover); }
+.lb-facts tbody tr.archived { background:none; cursor:default; }
+.lb-facts tr.archived td:first-child { padding-left:42px; font-weight:500; color:var(--text-secondary); }
 .lb-facts tbody tr.on { background:#1a2340; box-shadow:inset 3px 0 var(--accent-primary); }
 .lb-head { display:flex; align-items:baseline; gap:10px; margin-bottom:8px; font-size:13px; color:var(--text-secondary); }
 .lb-head b { font-size:15px; color:var(--text-primary); }
@@ -744,6 +747,8 @@ button.lb-item { cursor:pointer; }
 .lb-item[aria-expanded=true] { border-bottom:0; }
 .lb-item img { grid-row:1/3; object-fit:contain; }
 .lb-item b { font-size:14px; }
+.lb-item.archived span { grid-row:1/3; }
+.lb-item.archived b { font-weight:500; color:var(--text-secondary); }
 .lb-item strong { font:600 14px var(--font-mono); color:var(--color-btc-bright); text-align:right; }
 .lb-item small { grid-row:2; font:500 12px var(--font-mono); color:var(--text-secondary); }
 .lb-item small + small { text-align:right; }

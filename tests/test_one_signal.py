@@ -248,6 +248,16 @@ class Model(unittest.TestCase):
         self.assertEqual(found["live_from"], self.history["labels"][n - 71])
         self.assertEqual(self.journal["live_from"], self.history["labels"][-1])
 
+    def test_a_log_from_before_the_closing_rule_gets_its_date(self):
+        n, labels, log_data = len(self.history["labels"]), self.history["labels"], {}
+        model.update(log_data, head(self.history, n - 9))
+        self.assertEqual(log_data["signal"]["closing_from"], labels[n - 10])
+        del log_data["signal"]["closing_from"]
+        for k in (n - 4, n):  # The first run with the rule, then one more
+            model.update(log_data, head(self.history, k))
+            found = log_data["signal"]
+            self.assertEqual((found["live_from"], found["closing_from"]), (labels[n - 10], labels[n - 5]))
+
     def test_an_error_leaves_the_log_whole(self):
         n, log_data = len(self.history["labels"]), {}
         model.update(log_data, head(self.history, n - 5))
@@ -377,20 +387,30 @@ class RealMove(unittest.TestCase):
         self.assertEqual([model.level(p, 2) for p in (350, 349, 0)], [2, 1, 1])
 
 
+def scores_of(arrows, stays=17):
+    """After the arrow went out the score stays on its side for so many updates, then it passes to the other one."""
+    out, side, off = [], 0, 0
+    for a in arrows:
+        side, off = (feed.side_of(a), 0) if a else (side, off + 1)
+        out.append(0.5 * a if a else 0.1 * side * (1 if off <= stays else -1))
+    return out
+
+
 def log_for(arrows, prices, spread=0.002, code="steel", step=600):
     """A log with these arrows and a history with the prices of the days before it."""
     ts, bids, asks = quotes(prices, spread, step)
     n = len(ts) - len(arrows)
     zero = [0] * len(arrows)
     items = {
-        c: {"s": [0.5 * a for a in (arrows if c == code else zero)], "t": arrows if c == code else zero,
+        c: {"s": scores_of(arrows if c == code else zero), "t": arrows if c == code else zero,
             "p": [{1: 250, 2: 450}.get(abs(a or 0)) for a in (arrows if c == code else zero)]}
         for c in config.ALL_MARKET_ITEMS
     }
     blocks = sorted({t // 7200 for t in ts[n:]})
     lines = {"block": blocks, **{g: [[0.5, 0.4, 0.6]] * len(blocks) for g in GROUPS}}
     journal = {
-        "labels": ts[n:], "items": items, "lines": lines, "live_from": ts[-1], "models": [["s1", ts[n]]],
+        "labels": ts[n:], "items": items, "lines": lines, "live_from": ts[n], "closing_from": ts[n],
+        "models": [["s1", ts[n]]],
         "why": {c: {"own": 0.25} for c in items},
     }
     row = {"best_bid": bids, "best_ask": asks}
@@ -407,17 +427,34 @@ def built(*args, **kwargs):
 
 class Feed(unittest.TestCase):
     def test_where_a_signal_begins_and_ends(self):
-        ts = [T0 + i * 600 for i in range(80)]
+        ts = [T0 + i * 600 for i in range(300)]
 
         def found(*runs):
-            arrows = [a for a, n in runs for _ in range(n)]
-            return feed.episodes(ts, arrows)
+            """Each run is (arrow, score, how many updates)."""
+            arrows, scores = ([run[k] for run in runs for _ in range(run[2])] for k in (0, 1))
+            return feed.episodes(ts, arrows, scores)
 
-        self.assertEqual(found((0, 3), (1, 4), (0, 17), (2, 3), (0, 30)), [[3, 26, 44, 1]])  # A pause under three hours
-        self.assertEqual(found((0, 3), (1, 4), (0, 18), (2, 3)), [[3, 6, 24, 1], [25, 27, None, 1]])
-        self.assertEqual(found((0, 3), (1, 4), (-2, 5)), [[3, 6, 7, 1], [7, 11, None, -1]])  # A turn
-        self.assertEqual(found((0, 3), (2, 1), (0, 10)), [[3, 3, None, 1]])  # Still waiting
-        self.assertEqual(found((None, 3), (1, 2), (None, 2), (1, 1)), [[3, 7, None, 1]])
+        # A pause belongs to the signal while the score is on its side, however many hours it takes
+        self.assertEqual(found((0, 0, 3), (1, 0.5, 4), (0, 0.1, 100), (2, 1, 3), (0, 0.01, 9)), [[3, 109, None, 1]])
+        self.assertEqual(found((0, 0, 3), (-1, -0.5, 4), (0, -0.1, 100), (-1, -1, 3)), [[3, 109, None, -1]])
+        # One update on the other side closes it, a new arrow is then a new signal
+        self.assertEqual(found((1, 0.5, 4), (0, 0.1, 2), (0, -0.01, 1), (0, 0.1, 3), (1, 0.5, 2)), [[0, 3, 6, 1], [10, 11, None, 1]])
+        self.assertEqual(found((-2, -0.5, 4), (0, 0.01, 1), (-2, -0.5, 2)), [[0, 3, 4, -1], [5, 6, None, -1]])
+        self.assertEqual(found((1, 0.5, 4), (0, 0, 9)), [[0, 3, 4, 1]])  # An empty score is on neither side
+        # A day without its own arrow
+        self.assertEqual(found((1, 0.5, 2), (0, 0.1, 143)), [[0, 1, None, 1]])
+        self.assertEqual(found((1, 0.5, 2), (0, 0.1, 150)), [[0, 1, 145, 1]])
+        self.assertEqual(found((0, 0, 3), (1, 0.5, 4), (-2, -0.5, 5)), [[3, 6, 7, 1], [7, 11, None, -1]])  # A turn
+        self.assertEqual(found((1, 0.5, 2), (-1, None, 2)), [[0, 1, 2, 1], [2, 3, None, -1]])  # The other arrow is enough
+        # Updates without a score say nothing, but a day is a day
+        self.assertEqual(found((None, None, 3), (1, 0.5, 2), (None, None, 60), (1, 0.5, 1)), [[3, 65, None, 1]])
+        self.assertEqual(found((1, 0.5, 2), (None, None, 150)), [[0, 1, 145, 1]])
+        # Its arrow a second before the day is over goes on with the signal, later it is a new one, also after a hole in the data
+        for wait, side, want in ((DAY - 1, 1, [[0, 1, None, 1]]), (DAY, 1, [[0, 0, 1, 1], [1, 1, None, 1]]), (DAY, -1, [[0, 0, 1, 1], [1, 1, None, -1]]),
+                                 (3 * DAY, 1, [[0, 0, 1, 1], [1, 1, None, 1]]), (3 * DAY, 0, [[0, 0, 1, 1]])):
+            self.assertEqual(feed.episodes([T0, T0 + wait], [1, side], [0.5, side or 0.1]), want)
+        self.assertEqual(found((1, 0.5, 1), (0, 0.1, 143), (1, 0.5, 3)), [[0, 0, 144, 1], [144, 146, None, 1]])
+        self.assertEqual(found((1, 0.5, 1), (0, 0.1, 142), (1, 0.5, 3)), [[0, 145, None, 1]])
 
     def test_a_signal_that_worked(self):
         # On for an hour from update 0 of the log, the price goes up at update 4 and stays there
@@ -500,13 +537,36 @@ class Feed(unittest.TestCase):
         self.assertEqual((now["steel"]["side"], now["steel"]["score"], now["steel"]["chance"]), (0, 1.4, 19))
         self.assertIsNone(now["iron"]["chance"])
 
-    def test_a_quiet_signal_waits_for_three_hours(self):
+    def test_a_quiet_signal_waits_for_the_other_side(self):
         arrows = [0] * 3 + [2] * 5 + [0] * 4
         out, _, _ = built(arrows, [1.0] * (1200 + len(arrows)))
         now, ts = out["now"]["steel"], out["chart"]["labels"]
         self.assertEqual((now["side"], now["level"], now["best"]), (1, 0, 2))
-        self.assertEqual((now["lit"], now["closes"]), (ts[7], ts[7] + 3 * HOUR))
+        self.assertEqual((now["lit"], now["closes"]), (ts[7], ts[7] + DAY))  # At the latest
         self.assertEqual(feed.brief(now), [1, 0, ts[3], ts[7], 2])
+
+    def test_a_signal_is_closed_by_the_score_on_the_screen(self):
+        log_data, history = log_for([0] * 3 + [2] * 5 + [0] * 4, [1.0] * 1212)
+        ts, row = log_data["signal"]["labels"], log_data["signal"]["items"]["steel"]
+        for score, shown, end in ((0.003, "0.01", None), (0.002, "0", ts[9]), (-0.002, "0", ts[9])):  # The arrow lights up at 0.5
+            row["s"][9] = score
+            out = feed.build(log_data, history, {"snapshot_ts": ts[-1]})["chart"]["items"]["steel"]
+            signal = dict(zip(feed.CHART_FIELDS, out["signals"][0]))
+            self.assertEqual((str(out["s"][9]), signal["end"]), (shown, end))
+
+    def test_the_day_of_the_newest_rule_is_on_the_site(self):
+        log_data, history = log_for([0] * 3 + [2] * 5 + [0] * 4, [1.0] * 1212)
+        journal = log_data["signal"]
+        ts = journal["labels"]
+
+        def shown():
+            out = feed.build(log_data, history, {"snapshot_ts": ts[-1]})
+            return out["chart"]["live_from"], out["results"]["live_from"]
+
+        journal.update(live_from=ts[2], closing_from=ts[5])
+        self.assertEqual(shown(), (ts[5], ts[5]))
+        del journal["closing_from"]  # The files can be built before the first reading with the rule
+        self.assertEqual(shown(), (ts[-1], ts[-1]))
 
     def test_old_samples_are_thinned_but_signals_stay_exact(self):
         ts = [T0 + i * 1800 for i in range(40 * 48)]

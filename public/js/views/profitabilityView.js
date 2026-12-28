@@ -1,6 +1,6 @@
 import { store } from '../store.js';
 import { signalNow } from '../contracts.js';
-import { formatInt, formatPrice, formatPPPrice, escapeHtml, typedInt } from '../utils/format.js';
+import { formatInt, formatPrice, formatPPPrice, escapeHtml, wholePart } from '../utils/format.js';
 import { arrowText, tone } from '../utils/series.js';
 import { nowText, signalCell } from '../utils/signals.js';
 import { ItemTableView } from '../components/itemTable.js';
@@ -51,17 +51,58 @@ export class ProfitabilityView extends ItemTableView {
   }
 
   bindControls() {
-    const input = this.mountEl.querySelector('.pp-day input');
-    let ours = false; // The comma of "1,250" was put by the site, so one Backspace makes 125 of it and not 1
-    input.addEventListener('focus', () => { ours = input.value.includes(','); });
-    input.addEventListener('input', () => {
-      ours &&= input.value.includes(',');
-      const pp = typedInt(ours ? input.value.replaceAll(',', '') : input.value);
+    const input = this.mountEl.querySelector('.pp-day input'), digits = text => text.replace(/\D/g, '').slice(0, 9);
+    const save = () => {
+      const pp = Number(digits(input.value)) || null;
       if (pp === store.prefs.pp) return;
       store.save({ pp });
       this.redraw();
+    };
+    // Whole numbers only: a point, a comma or a letter does not stay. The site puts its commas when the field is left
+    const read = () => {
+      const value = digits(input.value), caret = digits(input.value.slice(0, input.selectionStart)).length;
+      if (value !== input.value) {
+        input.value = value;
+        input.setSelectionRange(caret, caret);
+      }
+      save();
+    };
+    // Of "300,7" only 300 gets in. The field never shows the point, so all that is typed from it on is kept here with the
+    // field before it. Every key counts it again: ",333" are thousands, ",3333" is a fraction, the same as in a pasted number
+    let typing = null;
+    const here = () => [input.value, input.selectionStart, input.selectionEnd].join();
+    const put = (e, text, typed = false) => {
+      const from = typed && typing?.place === here() ? typing : { text: '', value: input.value, start: input.selectionStart, end: input.selectionEnd };
+      const full = from.text + text, whole = wholePart(full);
+      typing = null;
+      if (whole === full && e.cancelable) return; // The browser puts digits in
+      e.preventDefault();
+      if (/\d/.test(full)) {
+        input.value = from.value;
+        input.setRangeText(whole, from.start, from.end, 'end');
+        read();
+      }
+      if (typed && /[.,]/.test(full)) typing = { ...from, text: full, place: here() };
+    };
+    input.addEventListener('input', e => {
+      // Some keyboards put a text in without asking first. It is taken out and goes the way of the others
+      const text = e.data || '', end = input.selectionStart, start = end - text.length;
+      if ((typing || /\D/.test(text)) && text && input.value.slice(start, end) === text) {
+        input.setRangeText('', start, end, 'end');
+        save();
+        put(e, text, true);
+        return;
+      }
+      typing = null;
+      read();
     });
-    const tidy = () => { input.value = store.prefs.pp ? formatInt(store.prefs.pp) : ''; };
+    input.addEventListener('beforeinput', e => { if (e.data && e.inputType === 'insertText') put(e, e.data, true); });
+    input.addEventListener('paste', e => put(e, e.clipboardData.getData('text')));
+    input.addEventListener('drop', e => put(e, e.dataTransfer.getData('text')));
+    const tidy = () => {
+      typing = null;
+      input.value = store.prefs.pp ? formatInt(store.prefs.pp) : '';
+    };
     input.addEventListener('blur', tidy);
     input.addEventListener('keydown', e => { if (e.key === 'Enter') input.blur(); });
   }
