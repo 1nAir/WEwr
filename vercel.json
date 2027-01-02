@@ -1,0 +1,26 @@
+{
+  "outputDirectory": "public",
+  "git": {
+    "deploymentEnabled": false
+  },
+  "rewrites": [
+    {
+      "source": "/data/:file",
+      "destination": "https://raw.githubusercontent.com/1nAir/WEwr/data/public/data/:file"
+    },
+    {
+      "source": "/live/:file*",
+      "destination": "https://raw.githubusercontent.com/1nAir/WEwr/data/public/data/:file*"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/assets/(ammo|bread|case1|case2|coca|cocain|concrete|cookedFish|fish|grain|guide|heavyAmmo|iron|lead|lightAmmo|limestone|livestock|oil|paper|petroleum|ru_warship|scraps|steak|steel|wood).webp",
+      "headers": [{ "key": "Cache-Control", "value": "public, max-age=604800" }]
+    },
+    {
+      "source": "/favicon.webp",
+      "headers": [{ "key": "Cache-Control", "value": "public, max-age=604800" }]
+    }
+  ]
+}
